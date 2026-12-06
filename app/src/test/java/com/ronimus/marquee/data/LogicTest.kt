@@ -74,7 +74,7 @@ class LogicTest {
         ))
         val t = Rows.playTarget(show, state)
         assertEquals(show.episodes[2], t.episode)
-        assertEquals(600_000, t.startMs)
+        assertEquals(600_000L, t.startMs)
     }
 
     @Test fun finishedShowLeavesContinueWatching() {
@@ -113,8 +113,8 @@ class LogicTest {
         )
         val ab = StateMerge.merge(a, b)
         assertEquals(ab, StateMerge.merge(b, a))
-        assertEquals(80, ab.progress["x"]?.positionMs)
-        assertEquals(50, ab.progress["y"]?.positionMs)
+        assertEquals(80L, ab.progress["x"]?.positionMs)
+        assertEquals(50L, ab.progress["y"]?.positionMs)
         assertFalse(ab.isFavorite("m:a"))
         assertEquals(ab, StateMerge.merge(ab, b))
     }
