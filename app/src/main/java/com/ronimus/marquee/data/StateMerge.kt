@@ -1,0 +1,27 @@
+package com.ronimus.marquee.data
+
+import com.ronimus.marquee.model.UserState
+
+/** Merge used by NAS sync: per key, the newer write wins. Commutative and idempotent. */
+object StateMerge {
+    fun merge(a: UserState, b: UserState): UserState = UserState(
+        progress = mergeMaps(a.progress, b.progress) { x, y ->
+            when {
+                y.updatedMs != x.updatedMs -> if (y.updatedMs > x.updatedMs) y else x
+                else -> if (y.positionMs > x.positionMs) y else x // deterministic tie-break
+            }
+        },
+        favorites = mergeMaps(a.favorites, b.favorites) { x, y ->
+            if (y.updatedMs != x.updatedMs) (if (y.updatedMs > x.updatedMs) y else x) else if (y.on) y else x
+        },
+    )
+
+    private inline fun <V> mergeMaps(a: Map<String, V>, b: Map<String, V>, pick: (V, V) -> V): Map<String, V> {
+        if (b.isEmpty()) return a
+        if (a.isEmpty()) return b
+        val out = HashMap<String, V>(a.size + b.size)
+        out.putAll(a)
+        for ((k, v) in b) out[k] = out[k]?.let { pick(it, v) } ?: v
+        return out
+    }
+}

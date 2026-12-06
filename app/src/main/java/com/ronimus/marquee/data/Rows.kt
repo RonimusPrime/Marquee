@@ -1,0 +1,106 @@
+package com.ronimus.marquee.data
+
+import com.ronimus.marquee.model.Episode
+import com.ronimus.marquee.model.Library
+import com.ronimus.marquee.model.Movie
+import com.ronimus.marquee.model.Progress
+import com.ronimus.marquee.model.Show
+import com.ronimus.marquee.model.Title
+import com.ronimus.marquee.model.UserState
+
+enum class HomeTab { HOME, MOVIES, SHOWS, MY_LIST }
+
+data class Row(val title: String, val items: List<Title>)
+
+/** What "Play" means for a title right now: the file and where to start. */
+data class PlayTarget(val title: Title, val episode: Episode?, val startMs: Long) {
+    val file get() = episode?.file ?: (title as Movie).file
+}
+
+object Rows {
+    const val WATCHED_FRACTION = 0.92f
+    private const val ROW_LIMIT = 40
+
+    fun isWatched(positionMs: Long, durationMs: Long): Boolean =
+        durationMs > 0 && (positionMs >= durationMs * WATCHED_FRACTION ||
+            (positionMs > durationMs / 2 && durationMs - positionMs < 120_000))
+
+    fun build(library: Library, state: UserState, tab: HomeTab): List<Row> {
+        val pool: List<Title> = when (tab) {
+            HomeTab.HOME, HomeTab.MY_LIST -> library.titles
+            HomeTab.MOVIES -> library.movies
+            HomeTab.SHOWS -> library.shows
+        }
+        if (tab == HomeTab.MY_LIST) {
+            val fav = favorites(pool, state)
+            return if (fav.isEmpty()) emptyList() else listOf(Row("My List", fav))
+        }
+        val rows = mutableListOf<Row>()
+        continueWatching(pool, state).takeIf { it.isNotEmpty() }?.let { rows += Row("Continue Watching", it) }
+        favorites(pool, state).takeIf { it.isNotEmpty() }?.let { rows += Row("My List", it) }
+        rows += Row("Recently Added", pool.sortedByDescending { it.addedMs }.take(ROW_LIMIT))
+        pool.filter { (it.meta?.rating ?: 0.0) > 0 }
+            .sortedByDescending { it.meta!!.rating }
+            .take(ROW_LIMIT)
+            .takeIf { it.size >= 5 }
+            ?.let { rows += Row("Top Rated", it) }
+        val byGenre = pool.flatMap { t -> t.meta?.genres.orEmpty().map { it to t } }.groupBy({ it.first }, { it.second })
+        byGenre.entries.filter { it.value.size >= 3 }
+            .sortedByDescending { it.value.size }
+            .take(12)
+            .forEach { (genre, titles) -> rows += Row(genre, titles.sortedByDescending { it.addedMs }.take(ROW_LIMIT)) }
+        rows += Row("A–Z", pool.sortedBy { sortKey(it.displayTitle) })
+        return rows.filter { it.items.isNotEmpty() }
+    }
+
+    fun sortKey(title: String): String =
+        FilenameParser.normalize(title).removePrefix("the ").removePrefix("a ").removePrefix("an ")
+
+    private fun favorites(pool: List<Title>, state: UserState): List<Title> =
+        pool.filter { state.isFavorite(it.id) }
+            .sortedByDescending { state.favorites[it.id]?.updatedMs ?: 0 }
+
+    /** Titles with something half-watched, or a show whose next episode is queued up, most recent first. */
+    fun continueWatching(pool: List<Title>, state: UserState): List<Title> =
+        pool.mapNotNull { t ->
+            when (t) {
+                is Movie -> state.progress[t.file.key]?.takeIf { it.inProgress }?.let { t to it.updatedMs }
+                is Show -> {
+                    val last = lastActivity(t, state) ?: return@mapNotNull null
+                    val (ep, p) = last
+                    val hasNext = p.inProgress || t.episodes.indexOf(ep) < t.episodes.lastIndex
+                    if (hasNext) t to p.updatedMs else null
+                }
+            }
+        }.sortedByDescending { it.second }.map { it.first }.take(ROW_LIMIT)
+
+    private fun lastActivity(show: Show, state: UserState): Pair<Episode, Progress>? =
+        show.episodes.mapNotNull { e -> state.progress[e.file.key]?.let { e to it } }.maxByOrNull { it.second.updatedMs }
+
+    fun playTarget(title: Title, state: UserState): PlayTarget = when (title) {
+        is Movie -> {
+            val p = state.progress[title.file.key]
+            PlayTarget(title, null, if (p?.inProgress == true) p.positionMs else 0L)
+        }
+        is Show -> {
+            val ep = nextUp(title, state)
+            val p = state.progress[ep.file.key]
+            PlayTarget(title, ep, if (p?.inProgress == true) p.positionMs else 0L)
+        }
+    }
+
+    /** In-progress episode if any; otherwise the one after the last watched; otherwise the first. */
+    fun nextUp(show: Show, state: UserState): Episode {
+        val last = lastActivity(show, state) ?: return show.episodes.first()
+        val (ep, p) = last
+        if (!p.watched) return ep
+        val idx = show.episodes.indexOf(ep)
+        return show.episodes.getOrNull(idx + 1) ?: show.episodes.first()
+    }
+
+    /** The episodes from [from] to the end of the show, for auto-advance. */
+    fun queueFrom(show: Show, from: Episode): List<Episode> {
+        val idx = show.episodes.indexOf(from).coerceAtLeast(0)
+        return show.episodes.drop(idx)
+    }
+}

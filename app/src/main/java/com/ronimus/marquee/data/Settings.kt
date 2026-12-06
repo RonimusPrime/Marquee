@@ -1,0 +1,115 @@
+package com.ronimus.marquee.data
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import com.ronimus.marquee.model.Source
+import com.ronimus.marquee.player.PlayerChoice
+import com.ronimus.marquee.smb.SmbCredentials
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/** What to do when the built-in player can't decode a file's audio or video. */
+enum class FallbackMode(val label: String) { ASK("Ask"), AUTO("Switch to my external player automatically") }
+
+@Serializable
+data class AppSettings(
+    val sources: List<Source> = emptyList(),
+    val tmdbKey: String = "",
+    val player: PlayerChoice = PlayerChoice.BUILT_IN,
+    /** External player used for "Play in…" and for fallback when [player] is built-in. */
+    val externalPlayer: PlayerChoice = PlayerChoice.VLC,
+    val fallback: FallbackMode = FallbackMode.ASK,
+    val syncViaNas: Boolean = true,
+    val skipSeconds: Int = 10,
+)
+
+/**
+ * Settings in SharedPreferences as one JSON blob, exposed as a StateFlow. NAS passwords are
+ * stored separately, AES-GCM encrypted with a key held in the Android Keystore.
+ */
+class SettingsStore(context: Context) {
+    private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    private val secrets = SecretBox(context.getSharedPreferences("secrets", Context.MODE_PRIVATE))
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+    private val _settings = MutableStateFlow(load())
+    val settings: StateFlow<AppSettings> = _settings.asStateFlow()
+    val current: AppSettings get() = _settings.value
+
+    private fun load(): AppSettings = prefs.getString(KEY, null)
+        ?.let { runCatching { json.decodeFromString(AppSettings.serializer(), it) }.getOrNull() }
+        ?: AppSettings()
+
+    @Synchronized
+    fun update(transform: (AppSettings) -> AppSettings) {
+        val next = transform(_settings.value)
+        prefs.edit().putString(KEY, json.encodeToString(AppSettings.serializer(), next)).apply()
+        _settings.value = next
+    }
+
+    fun setPassword(host: String, username: String, password: String) =
+        secrets.put(secretKey(host, username), password)
+
+    fun hasPassword(host: String, username: String): Boolean = secrets.get(secretKey(host, username)) != null
+
+    /** Credentials for a host come from the first source on that host that has a username. */
+    fun credentialsFor(host: String): SmbCredentials {
+        val src = current.sources.firstOrNull { it.host.equals(host, true) && it.username.isNotBlank() }
+            ?: return SmbCredentials.GUEST
+        return SmbCredentials(src.username, secrets.get(secretKey(src.host, src.username)).orEmpty(), src.domain)
+    }
+
+    private fun secretKey(host: String, username: String) = "${host.lowercase()}|${username.lowercase()}"
+
+    companion object {
+        private const val KEY = "app_settings_v2"
+    }
+}
+
+class SecretBox(private val prefs: android.content.SharedPreferences) {
+    private val alias = "marquee_secrets"
+
+    private fun key(): SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getEntry(alias, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
+        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        gen.init(
+            KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .build(),
+        )
+        return gen.generateKey()
+    }
+
+    @Synchronized
+    fun put(name: String, value: String) {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
+        val ct = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
+        val blob = cipher.iv + ct
+        prefs.edit().putString(name, Base64.encodeToString(blob, Base64.NO_WRAP)).apply()
+    }
+
+    @Synchronized
+    fun get(name: String): String? {
+        val blob = prefs.getString(name, null)?.let { Base64.decode(it, Base64.NO_WRAP) } ?: return null
+        return try {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, blob, 0, 12))
+            String(cipher.doFinal(blob, 12, blob.size - 12), Charsets.UTF_8)
+        } catch (_: Exception) {
+            // Keystore key lost (e.g. restored backup on a new device): the user re-enters the password.
+            null
+        }
+    }
+}

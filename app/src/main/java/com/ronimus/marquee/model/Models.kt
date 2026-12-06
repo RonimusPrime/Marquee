@@ -1,0 +1,132 @@
+package com.ronimus.marquee.model
+
+import kotlinx.serialization.Serializable
+
+enum class SourceKind { MOVIES, TV }
+
+/** A folder on an SMB share that holds one kind of media. The password lives in [com.ronimus.marquee.data.SecretBox]. */
+@Serializable
+data class Source(
+    val id: String,
+    val host: String,
+    val share: String,
+    /** Folder inside the share, forward slashes, no leading slash. Empty = share root. */
+    val path: String,
+    val kind: SourceKind,
+    val username: String = "",
+    val domain: String = "",
+) {
+    val label: String get() = "\\\\$host\\$share" + if (path.isEmpty()) "" else "\\" + path.replace('/', '\\')
+}
+
+/**
+ * One video file. [key] is "share/path" lower-cased: stable across devices even when one
+ * device reaches the NAS by IP and another by name, so synced progress lines up.
+ */
+@Serializable
+data class VideoFile(
+    val key: String,
+    val sourceId: String,
+    val host: String,
+    val share: String,
+    /** Path within the share, forward slashes. */
+    val path: String,
+    val size: Long,
+    val modifiedMs: Long,
+    /** Sidecar subtitle paths within the same share. */
+    val subtitles: List<String> = emptyList(),
+) {
+    val fileName: String get() = path.substringAfterLast('/')
+}
+
+@Serializable
+data class Meta(
+    val tmdbId: Int,
+    val overview: String = "",
+    val poster: String? = null,
+    val backdrop: String? = null,
+    val rating: Double? = null,
+    val genres: List<String> = emptyList(),
+    val tmdbTitle: String? = null,
+    val year: Int? = null,
+)
+
+sealed interface Title {
+    val id: String
+    val title: String
+    val year: Int?
+    val meta: Meta?
+    val addedMs: Long
+    val displayTitle: String get() = meta?.tmdbTitle ?: title
+    val displayYear: Int? get() = meta?.year ?: year
+}
+
+@Serializable
+data class Movie(
+    override val id: String,
+    override val title: String,
+    override val year: Int?,
+    val file: VideoFile,
+    override val meta: Meta? = null,
+) : Title {
+    override val addedMs: Long get() = file.modifiedMs
+}
+
+@Serializable
+data class Episode(
+    val season: Int,
+    val episode: Int,
+    val file: VideoFile,
+    val name: String? = null,
+    val overview: String? = null,
+    val still: String? = null,
+) {
+    val code: String get() = "S%02dE%02d".format(season, episode)
+}
+
+@Serializable
+data class Show(
+    override val id: String,
+    override val title: String,
+    override val year: Int?,
+    /** Sorted by (season, episode). */
+    val episodes: List<Episode>,
+    override val meta: Meta? = null,
+) : Title {
+    override val addedMs: Long get() = episodes.maxOfOrNull { it.file.modifiedMs } ?: 0L
+    val seasons: List<Int> get() = episodes.map { it.season }.distinct().sorted()
+}
+
+@Serializable
+data class Library(
+    val movies: List<Movie> = emptyList(),
+    val shows: List<Show> = emptyList(),
+    val scannedAtMs: Long = 0L,
+) {
+    val titles: List<Title> get() = movies + shows
+    fun find(id: String): Title? = movies.firstOrNull { it.id == id } ?: shows.firstOrNull { it.id == id }
+}
+
+/** Last-writer-wins per key, so two devices syncing through the NAS converge. */
+@Serializable
+data class Progress(
+    val positionMs: Long,
+    val durationMs: Long,
+    val updatedMs: Long,
+    val watched: Boolean = false,
+) {
+    val fraction: Float get() = if (durationMs <= 0) 0f else (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
+    val inProgress: Boolean get() = !watched && positionMs > 30_000
+}
+
+/** Favorites keep tombstones ([on] = false) so a removal on one device isn't undone by another. */
+@Serializable
+data class Favorite(val on: Boolean, val updatedMs: Long)
+
+@Serializable
+data class UserState(
+    val progress: Map<String, Progress> = emptyMap(),
+    val favorites: Map<String, Favorite> = emptyMap(),
+) {
+    fun isFavorite(titleId: String): Boolean = favorites[titleId]?.on == true
+}

@@ -1,0 +1,120 @@
+package com.ronimus.marquee.data
+
+import java.text.Normalizer
+import java.util.Locale
+
+data class ParsedName(
+    val title: String,
+    val year: Int?,
+    val season: Int? = null,
+    val episode: Int? = null,
+    val episodeTitle: String? = null,
+) {
+    val isEpisode: Boolean get() = season != null && episode != null
+}
+
+/** Turns release-style paths into titles. Pure: unit-tested without Android. */
+object FilenameParser {
+    val VIDEO_EXTENSIONS = setOf("mkv", "mp4", "m4v", "avi", "mov", "wmv", "ts", "m2ts", "mpg", "mpeg", "webm", "flv", "iso")
+    val SUBTITLE_EXTENSIONS = setOf("srt", "ass", "ssa", "vtt", "sub")
+
+    private val SXXEXX = Regex("""(?i)\bS(\d{1,2})[ ._-]?E(\d{1,3})(?:[ ._-]?E\d{1,3})*\b""")
+    private val NXNN = Regex("""(?i)\b(\d{1,2})x(\d{2,3})\b""")
+    private val SEASON_FOLDER = Regex("""(?i)^(?:season|series|staffel|saison|s)[ ._-]*(\d{1,2})$""")
+    private val EPISODE_ONLY = Regex("""(?i)(?:^|[ ._-])(?:e|ep|episode)[ ._-]?(\d{1,3})\b""")
+    private val LEADING_NUMBER = Regex("""^(\d{1,3})(?:[ ._-]|$)""")
+    private val YEAR = Regex("""(?:^|[ (\[])((?:19|20)\d{2})(?:[ )\]]|$)""")
+    private val BRACKETS = Regex("""\[[^]]*]|\{[^}]*}""")
+    private val JUNK = Regex(
+        """(?i)\b(2160p|1080p|1080i|720p|576p|480p|4k|uhd|hdr10\+?|hdr|dv|dolby ?vision|bluray|blu-ray|bdrip|brrip|""" +
+            """web-?dl|webrip|web|hdtv|dvdrip|dvd|remux|x264|x265|h ?264|h ?265|hevc|avc|xvid|divx|aac\d?(?: \d\.\d)?|ac3|eac3|""" +
+            """ddp?\d?(?: \d\.\d)?|dts(?:-hd)?|truehd|atmos|flac|10bit|8bit|proper|repack|extended|unrated|remastered|""" +
+            """imax|internal|limited|multi|subbed|dubbed|complete)\b.*$""",
+    )
+
+    fun extension(name: String): String = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+    fun isVideo(name: String): Boolean = extension(name) in VIDEO_EXTENSIONS
+    fun isSubtitle(name: String): Boolean = extension(name) in SUBTITLE_EXTENSIONS
+
+    /** [path] is the file path relative to the source root, forward slashes. */
+    fun parse(path: String, preferEpisode: Boolean): ParsedName {
+        val segments = path.split('/').filter { it.isNotBlank() }
+        val fileName = segments.lastOrNull() ?: return ParsedName("", null)
+        val folders = segments.dropLast(1)
+        val stem = fileName.substringBeforeLast('.')
+
+        episodeFrom(stem, folders, preferEpisode)?.let { return it }
+
+        val fromFile = movieFrom(stem)
+        // "Movie (2010)/movie.mkv" or "Movie (2010)/CD1.mkv": the folder is more reliable when the file lacks a year.
+        val folder = folders.lastOrNull()?.let { movieFrom(it) }
+        return when {
+            folder != null && folder.year != null && fromFile.year == null -> folder
+            fromFile.title.isBlank() && folder != null -> folder
+            else -> fromFile
+        }
+    }
+
+    private fun episodeFrom(stem: String, folders: List<String>, preferEpisode: Boolean): ParsedName? {
+        val showFolders = folders.filterNot { SEASON_FOLDER.matches(it.trim()) }
+        val folderSeason = folders.asReversed().firstNotNullOfOrNull { SEASON_FOLDER.matchEntire(it.trim())?.groupValues?.get(1)?.toInt() }
+
+        val match = SXXEXX.find(stem) ?: NXNN.find(stem)?.takeIf { YEAR.find(it.value) == null }
+        if (match != null) {
+            val season = match.groupValues[1].toInt()
+            val episode = match.groupValues[2].toInt()
+            val before = clean(stem.substring(0, match.range.first))
+            val after = cleanEpisodeTitle(stem.substring(match.range.last + 1))
+            val (title, year) = splitYear(before.ifBlank { showFolders.lastOrNull()?.let(::clean).orEmpty() })
+            return ParsedName(title, year, season, episode, after)
+        }
+
+        if (!preferEpisode && folderSeason == null) return null
+        val episode = EPISODE_ONLY.find(stem)?.groupValues?.get(1)?.toInt()
+            ?: LEADING_NUMBER.find(stem.trim())?.groupValues?.get(1)?.toInt()
+            ?: return null
+        val showName = showFolders.lastOrNull()?.let(::clean) ?: return null
+        val (title, year) = splitYear(showName)
+        val epTitle = cleanEpisodeTitle(
+            stem.replace(EPISODE_ONLY, " ").replaceFirst(LEADING_NUMBER, " "),
+        )?.takeUnless { normalize(it) == normalize(title) }
+        return ParsedName(title, year, folderSeason ?: 1, episode, epTitle)
+    }
+
+    private fun movieFrom(stem: String): ParsedName {
+        val (title, year) = splitYear(clean(stem))
+        return ParsedName(title, year)
+    }
+
+    private fun splitYear(text: String): Pair<String, Int?> {
+        // Take the last year so "2001 A Space Odyssey 1968" keeps its title.
+        val matches = YEAR.findAll(text).toList()
+        val m = matches.lastOrNull { it.range.first > 0 } ?: return text.trim() to null
+        val title = text.substring(0, m.range.first).trim().trimEnd('(', '[', '-', ' ')
+        return if (title.isBlank()) text.trim() to null else title to m.groupValues[1].toInt()
+    }
+
+    private fun clean(raw: String): String {
+        var s = raw.replace(BRACKETS, " ")
+        // Dots/underscores are word separators in release names, but keep "Mr. Robot"-style abbreviations readable.
+        s = s.replace('_', ' ').replace(Regex("""(?<=\S)\.(?=\S)"""), " ")
+        s = s.replace(JUNK, " ")
+        s = s.replace(Regex("""\s+-\s*$"""), " ").replace(Regex("""\s+"""), " ")
+        return s.trim().trim('-', ' ', '.')
+    }
+
+    private fun cleanEpisodeTitle(raw: String): String? =
+        clean(raw).trim('-', ' ').takeIf { it.length >= 2 && it.any(Char::isLetter) }
+
+    /** Lower-case ASCII folding used for ids and search. */
+    fun normalize(s: String): String {
+        val folded = Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("""\p{M}+"""), "")
+        return folded.lowercase(Locale.ROOT)
+            .replace("&", " and ")
+            .replace(Regex("""[^a-z0-9]+"""), " ")
+            .trim()
+    }
+
+    fun movieId(title: String, year: Int?): String = "m:" + normalize(title).replace(' ', '-') + (year?.let { "-$it" } ?: "")
+    fun showId(title: String): String = "s:" + normalize(title).replace(' ', '-')
+}

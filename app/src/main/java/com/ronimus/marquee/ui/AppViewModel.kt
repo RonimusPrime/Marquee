@@ -1,0 +1,240 @@
+package com.ronimus.marquee.ui
+
+import android.app.Application
+import android.content.Intent
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.ronimus.marquee.MarqueeApp
+import com.ronimus.marquee.data.AppSettings
+import com.ronimus.marquee.data.FallbackMode
+import com.ronimus.marquee.data.HomeTab
+import com.ronimus.marquee.data.Rows
+import com.ronimus.marquee.model.Episode
+import com.ronimus.marquee.model.Movie
+import com.ronimus.marquee.model.Show
+import com.ronimus.marquee.model.Source
+import com.ronimus.marquee.model.Title
+import com.ronimus.marquee.model.VideoFile
+import com.ronimus.marquee.player.ExternalPlayers
+import com.ronimus.marquee.player.ExternalResult
+import com.ronimus.marquee.player.PlayerChoice
+import com.ronimus.marquee.stream.HttpRange
+import com.ronimus.marquee.stream.StreamService
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+sealed interface Screen {
+    data class Home(val tab: HomeTab = HomeTab.HOME) : Screen
+    data class Details(val titleId: String) : Screen
+    data object Search : Screen
+    data object Settings : Screen
+    data class Player(val request: PlayRequest) : Screen
+}
+
+/** A request to play [titleId] starting at [episodeKey] (shows) from [startMs]. */
+data class PlayRequest(val titleId: String, val episodeKey: String?, val startMs: Long)
+
+/** Shown when the user must pick a player ("Ask every time", or built-in can't decode). */
+data class PlayerPrompt(val request: PlayRequest, val reason: String?, val includeBuiltIn: Boolean)
+
+class AppViewModel(app: Application) : AndroidViewModel(app) {
+    private val c = (app as MarqueeApp).container
+    val settings: StateFlow<AppSettings> = c.settings.settings
+    val library = c.library.library
+    val scan = c.library.scan
+    val userState = c.userState.state
+    val syncError = c.userState.lastSyncError
+
+    private val _backStack = MutableStateFlow<List<Screen>>(listOf(Screen.Home()))
+    val backStack: StateFlow<List<Screen>> = _backStack.asStateFlow()
+
+    private val _prompt = MutableStateFlow<PlayerPrompt?>(null)
+    val prompt: StateFlow<PlayerPrompt?> = _prompt.asStateFlow()
+
+    private val _message = MutableStateFlow<String?>(null)
+    val message: StateFlow<String?> = _message.asStateFlow()
+
+    val searchQuery = MutableStateFlow("")
+
+    /** Intents for MainActivity to launch for a result. */
+    private val _launches = Channel<Intent>(Channel.BUFFERED)
+    val launches = _launches.receiveAsFlow()
+
+    private data class PendingExternal(val fileKey: String, val player: PlayerChoice, val startMs: Long)
+    private var pendingExternal: PendingExternal? = null
+
+    init {
+        val stale = System.currentTimeMillis() - library.value.scannedAtMs > 6 * 3_600_000L
+        if (settings.value.sources.isNotEmpty() && stale) rescan()
+    }
+
+    // --- navigation
+
+    fun navigate(screen: Screen) = _backStack.update { it + screen }
+
+    fun replaceTop(screen: Screen) = _backStack.update { it.dropLast(1) + screen }
+
+    /** @return false when already at the root, so the activity can finish. */
+    fun back(): Boolean {
+        if (_backStack.value.size <= 1) return false
+        _backStack.update { it.dropLast(1) }
+        return true
+    }
+
+    fun setTab(tab: HomeTab) = _backStack.update { listOf(Screen.Home(tab)) }
+
+    fun showMessage(text: String?) { _message.value = text }
+
+    // --- library / state
+
+    fun rescan() = viewModelScope.launch {
+        c.library.scan()
+        c.userState.syncNow()
+    }
+
+    fun onForeground() = viewModelScope.launch(Dispatchers.IO) { c.userState.syncNow() }
+
+    fun toggleFavorite(titleId: String) = c.userState.toggleFavorite(titleId)
+
+    fun setWatched(title: Title, watched: Boolean) {
+        val keys = when (title) {
+            is Movie -> listOf(title.file.key)
+            is Show -> title.episodes.map { it.file.key }
+        }
+        c.userState.setWatched(keys, watched)
+    }
+
+    fun setEpisodeWatched(episode: Episode, watched: Boolean) = c.userState.setWatched(listOf(episode.file.key), watched)
+
+    fun recordProgress(fileKey: String, positionMs: Long, durationMs: Long) =
+        c.userState.recordProgress(fileKey, positionMs, durationMs)
+
+    fun rematch(titleId: String) {
+        c.library.forgetMetadata(titleId)
+        rescan()
+    }
+
+    // --- playback
+
+    /** Resolves what Play means for [title] and starts it with the user's default player. */
+    fun play(title: Title, episode: Episode? = null, fromStart: Boolean = false, choice: PlayerChoice? = null) {
+        val target = Rows.playTarget(title, userState.value)
+        val ep = episode ?: target.episode
+        val start = when {
+            fromStart -> 0L
+            episode != null -> userState.value.progress[episode.file.key]?.takeIf { it.inProgress }?.positionMs ?: 0L
+            else -> target.startMs
+        }
+        start(PlayRequest(title.id, ep?.file?.key, start), choice ?: settings.value.player, reason = null)
+    }
+
+    fun start(request: PlayRequest, choice: PlayerChoice, reason: String?) {
+        _prompt.value = null
+        when (choice) {
+            PlayerChoice.BUILT_IN -> navigate(Screen.Player(request))
+            PlayerChoice.ASK -> _prompt.value = PlayerPrompt(request, reason, includeBuiltIn = true)
+            else -> launchExternal(request, choice)
+        }
+    }
+
+    fun dismissPrompt() { _prompt.value = null }
+
+    /** Called by the built-in player when it can't decode the file (e.g. TrueHD/DTS-HD audio on many TVs). */
+    fun builtInCannotPlay(request: PlayRequest, reason: String) {
+        if (_backStack.value.lastOrNull() is Screen.Player) back()
+        val s = settings.value
+        val ext = s.externalPlayer.takeIf { it != PlayerChoice.BUILT_IN && it != PlayerChoice.ASK && ExternalPlayers.isAvailable(getApplication(), it) }
+        if (s.fallback == FallbackMode.AUTO && ext != null) {
+            _message.value = "$reason — opening in ${ext.label}"
+            launchExternal(request, ext)
+        } else {
+            _prompt.value = PlayerPrompt(request, reason, includeBuiltIn = false)
+        }
+    }
+
+    fun installedExternalPlayers(): List<PlayerChoice> = ExternalPlayers.installed(getApplication()) + PlayerChoice.OTHER
+
+    private fun launchExternal(request: PlayRequest, choice: PlayerChoice) {
+        val file = fileFor(request) ?: return
+        val app = getApplication<Application>()
+        if (!ExternalPlayers.isAvailable(app, choice)) {
+            _message.value = "${choice.label} isn't installed"
+            return
+        }
+        StreamService.start(app)
+        val server = c.streamServer
+        val video = server.urlFor(file.host, file.share, file.path)
+        val subs = file.subtitles.map { server.urlFor(file.host, file.share, it) }
+        val title = titleText(request, file)
+        val launch = ExternalPlayers.intent(app, choice, video, title, request.startMs, HttpRange.mimeType(file.path), subs)
+        if (launch == null) {
+            _message.value = "Couldn't start ${choice.label}"
+            return
+        }
+        pendingExternal = PendingExternal(file.key, choice, request.startMs)
+        _launches.trySend(launch.intent)
+    }
+
+    /** MainActivity reports the external player's result here. */
+    fun onExternalResult(data: Intent?) {
+        val pending = pendingExternal ?: return
+        pendingExternal = null
+        val r: ExternalResult = ExternalPlayers.parseResult(pending.player, data)
+        when {
+            r.completed -> c.userState.recordProgress(pending.fileKey, 0, r.durationMs ?: 0, forceWatched = true)
+            r.positionMs != null && r.durationMs != null -> c.userState.recordProgress(pending.fileKey, r.positionMs, r.durationMs)
+            r.positionMs != null -> {
+                val dur = userState.value.progress[pending.fileKey]?.durationMs ?: 0
+                if (dur > 0) c.userState.recordProgress(pending.fileKey, r.positionMs, dur)
+            }
+        }
+        // VLC/MX/Just return when the user leaves them; a chooser-picked app may still be streaming.
+        if (pending.player != PlayerChoice.OTHER) StreamService.stop(getApplication())
+    }
+
+    fun onExternalLaunchFailed() {
+        pendingExternal = null
+        _message.value = "That player couldn't be opened"
+        StreamService.stop(getApplication())
+    }
+
+    fun fileFor(request: PlayRequest): VideoFile? = when (val t = library.value.find(request.titleId)) {
+        is Movie -> t.file
+        is Show -> t.episodes.firstOrNull { it.file.key == request.episodeKey }?.file ?: t.episodes.firstOrNull()?.file
+        null -> null
+    }
+
+    private fun titleText(request: PlayRequest, file: VideoFile): String = when (val t = library.value.find(request.titleId)) {
+        is Show -> t.episodes.firstOrNull { it.file.key == file.key }?.let { "${t.displayTitle} ${it.code}" + (it.name?.let { n -> " · $n" } ?: "") } ?: t.displayTitle
+        is Movie -> t.displayTitle
+        null -> file.fileName
+    }
+
+    // --- settings
+
+    fun updateSettings(transform: (AppSettings) -> AppSettings) = c.settings.update(transform)
+
+    fun saveSource(source: Source, password: String?) {
+        if (password != null && source.username.isNotBlank()) c.settings.setPassword(source.host, source.username, password)
+        c.settings.update { s ->
+            val others = s.sources.filterNot { it.id == source.id }
+            val idx = s.sources.indexOfFirst { it.id == source.id }
+            s.copy(sources = if (idx < 0) others + source else others.toMutableList().apply { add(idx, source) })
+        }
+        c.smb.invalidate(source.host)
+        rescan()
+    }
+
+    fun deleteSource(id: String) {
+        c.settings.update { s -> s.copy(sources = s.sources.filterNot { it.id == id }) }
+        rescan()
+    }
+
+    fun hasPassword(source: Source) = c.settings.hasPassword(source.host, source.username)
+}

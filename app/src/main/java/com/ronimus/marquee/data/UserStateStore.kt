@@ -1,0 +1,106 @@
+package com.ronimus.marquee.data
+
+import android.util.Log
+import com.ronimus.marquee.model.Favorite
+import com.ronimus.marquee.model.Progress
+import com.ronimus.marquee.model.UserState
+import com.ronimus.marquee.smb.SmbPool
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.io.File
+
+/**
+ * Watch progress and My List. Saved locally on every change and, when enabled, merged with
+ * `.marquee/state.json` on the first source's share so every device in the house shares it.
+ * No account, no cloud: the NAS is the sync point.
+ */
+class UserStateStore(
+    dir: File,
+    private val pool: SmbPool,
+    private val settings: SettingsStore,
+    private val scope: CoroutineScope,
+) {
+    private val local = JsonFile(File(dir, "state.json"), UserState.serializer())
+    private val _state = MutableStateFlow(local.read() ?: UserState())
+    val state: StateFlow<UserState> = _state.asStateFlow()
+
+    private val syncLock = Mutex()
+    private var pendingSync: Job? = null
+    private val _lastSyncError = MutableStateFlow<String?>(null)
+    val lastSyncError: StateFlow<String?> = _lastSyncError.asStateFlow()
+
+    fun recordProgress(key: String, positionMs: Long, durationMs: Long, forceWatched: Boolean = false) {
+        if (durationMs <= 0 && !forceWatched) return
+        val watched = forceWatched || Rows.isWatched(positionMs, durationMs)
+        val p = Progress(if (watched) 0 else positionMs, durationMs, System.currentTimeMillis(), watched)
+        mutate { it.copy(progress = it.progress + (key to p)) }
+    }
+
+    fun setWatched(keys: List<String>, watched: Boolean) {
+        val now = System.currentTimeMillis()
+        mutate { s ->
+            s.copy(progress = s.progress + keys.associateWith { k ->
+                Progress(0, s.progress[k]?.durationMs ?: 0, now, watched)
+            })
+        }
+    }
+
+    fun toggleFavorite(titleId: String) = mutate { s ->
+        s.copy(favorites = s.favorites + (titleId to Favorite(!s.isFavorite(titleId), System.currentTimeMillis())))
+    }
+
+    private fun mutate(f: (UserState) -> UserState) {
+        _state.update(f)
+        scope.launch(Dispatchers.IO) { local.write(_state.value) }
+        scheduleSync()
+    }
+
+    /** Debounced so scrubbing through a film doesn't hammer the NAS. */
+    private fun scheduleSync() {
+        pendingSync?.cancel()
+        pendingSync = scope.launch(Dispatchers.IO) {
+            delay(15_000)
+            syncNow()
+        }
+    }
+
+    suspend fun syncNow() = syncLock.withLock {
+        val s = settings.current
+        val target = s.sources.firstOrNull()
+        if (!s.syncViaNas || target == null) return@withLock
+        try {
+            val remote = if (pool.exists(target.host, target.share, REMOTE_PATH)) {
+                runCatching {
+                    JsonFile.JSON.decodeFromString(UserState.serializer(), pool.readAll(target.host, target.share, REMOTE_PATH).decodeToString())
+                }.getOrNull()
+            } else null
+            val merged = if (remote == null) _state.value else StateMerge.merge(_state.value, remote)
+            // Merge again with the live value: changes made while we were reading must not be lost.
+            _state.update { StateMerge.merge(it, merged) }
+            local.write(_state.value)
+            if (_state.value != remote) {
+                val bytes = JsonFile.JSON.encodeToString(UserState.serializer(), _state.value).encodeToByteArray()
+                pool.writeAtomically(target.host, target.share, REMOTE_PATH, bytes)
+            }
+            _lastSyncError.value = null
+        } catch (e: Exception) {
+            // Read-only share or NAS offline: progress is still kept locally.
+            Log.w(TAG, "NAS sync failed", e)
+            _lastSyncError.value = e.message ?: e.javaClass.simpleName
+        }
+    }
+
+    companion object {
+        private const val TAG = "UserStateStore"
+        const val REMOTE_PATH = ".marquee/state.json"
+    }
+}

@@ -1,0 +1,8 @@
+# CI runs on Linux: shell scripts keep LF even when committed from Windows.
+* text=auto
+gradlew text eol=lf
+*.sh text eol=lf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+*.jar binary
+*.jks binary
