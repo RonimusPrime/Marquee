@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.Marquee" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#FF141414</item>
+        <item name="android:statusBarColor">#00000000</item>
+        <item name="android:navigationBarColor">#FF141414</item>
+    </style>
+</resources>

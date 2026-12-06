@@ -94,6 +94,7 @@ dependencies {
     val media3 = "1.5.1"
     implementation("androidx.media3:media3-exoplayer:$media3")
     implementation("androidx.media3:media3-ui:$media3")
+    implementation("androidx.media3:media3-effect:$media3")
 
     implementation("com.hierynomus:smbj:0.14.0")
     implementation("org.bouncycastle:bcprov-jdk18on:1.79")

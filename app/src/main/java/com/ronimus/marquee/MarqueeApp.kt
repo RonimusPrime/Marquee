@@ -1,6 +1,9 @@
 package com.ronimus.marquee
 
 import android.app.Application
+import coil.ImageLoader
+import coil.ImageLoaderFactory
+import com.ronimus.marquee.smb.SmbImageFetcher
 import com.ronimus.marquee.data.LibraryRepository
 import com.ronimus.marquee.data.SettingsStore
 import com.ronimus.marquee.data.UserStateStore
@@ -26,7 +29,7 @@ class AppContainer(app: Application) {
     val streamServer = LocalStreamServer(smb)
 }
 
-class MarqueeApp : Application() {
+class MarqueeApp : Application(), ImageLoaderFactory {
     lateinit var container: AppContainer
         private set
 
@@ -34,4 +37,9 @@ class MarqueeApp : Application() {
         super.onCreate()
         container = AppContainer(this)
     }
+
+    override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
+        .components { add(SmbImageFetcher.Factory(container.smb)) }
+        .crossfade(true)
+        .build()
 }

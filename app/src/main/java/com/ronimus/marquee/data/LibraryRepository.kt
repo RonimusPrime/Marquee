@@ -10,6 +10,7 @@ import com.ronimus.marquee.model.Source
 import com.ronimus.marquee.model.SourceKind
 import com.ronimus.marquee.model.VideoFile
 import com.ronimus.marquee.smb.SmbPool
+import com.ronimus.marquee.smb.SmbUri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -89,26 +90,55 @@ class LibraryRepository(
         store.write(lib)
     }
 
-    private suspend fun walk(src: Source, dir: String, depth: Int, out: MutableList<Pair<Source, VideoFile>>) {
+    /** Artwork inherited by sub-folders, so "Show/poster.jpg" covers "Show/Season 1/…". */
+    private data class Art(val poster: String?, val backdrop: String?)
+
+    private suspend fun walk(
+        src: Source,
+        dir: String,
+        depth: Int,
+        out: MutableList<Pair<Source, VideoFile>>,
+        inherited: Art = Art(null, null),
+    ) {
         coroutineContext.ensureActive()
         if (depth > MAX_DEPTH) return
         val entries = pool.list(src.host, src.share, dir)
-        val subtitleNames = entries.filter { !it.isDirectory && FilenameParser.isSubtitle(it.name) }.map { it.name }
+        val files = entries.filter { !it.isDirectory }
+        val subtitleNames = files.filter { FilenameParser.isSubtitle(it.name) }.map { it.name }
+        val images = files.filter { it.name.substringAfterLast('.').lowercase() in IMAGE_EXTENSIONS }
+            .associateBy { it.name.substringBeforeLast('.').lowercase() }
+        fun uri(name: String) = SmbUri.build(src.host, src.share, if (dir.isEmpty()) name else "$dir/$name").toString()
+        fun image(vararg stems: String): String? = stems.firstNotNullOfOrNull { images[it] }?.let { uri(it.name) }
+
+        // Movie-per-folder libraries can't inherit a parent's art: a "Movies/poster.jpg" isn't every film's poster.
+        val here = Art(image("poster", "folder", "cover", "show"), image("fanart", "backdrop", "background", "art"))
+        val forChildren = if (src.kind == SourceKind.TV) Art(here.poster ?: inherited.poster, here.backdrop ?: inherited.backdrop) else Art(null, null)
+
         for (e in entries) {
             if (e.name.startsWith('.') || e.name.startsWith('@') || e.name.startsWith('#') || e.name.equals("\$RECYCLE.BIN", true)) continue
             val path = if (dir.isEmpty()) e.name else "$dir/${e.name}"
             if (e.isDirectory) {
-                if (!e.name.equals("extras", true) && !e.name.equals("featurettes", true)) walk(src, path, depth + 1, out)
+                if (!e.name.equals("extras", true) && !e.name.equals("featurettes", true)) walk(src, path, depth + 1, out, forChildren)
                 continue
             }
             if (!FilenameParser.isVideo(e.name)) continue
             if (e.name.contains("sample", true) && e.size < 300L * 1024 * 1024) continue
             val stem = e.name.substringBeforeLast('.')
+            val lstem = stem.lowercase()
             val subs = subtitleNames.filter { it.startsWith(stem, ignoreCase = true) }.map { if (dir.isEmpty()) it else "$dir/$it" }
+            val (poster, backdrop) = if (src.kind == SourceKind.TV) {
+                (here.poster ?: inherited.poster) to (here.backdrop ?: inherited.backdrop)
+            } else {
+                // Folder-level art only counts for movies when this folder holds a single film.
+                val single = files.count { FilenameParser.isVideo(it.name) } == 1 && dir.isNotEmpty()
+                (image("$lstem-poster", lstem) ?: here.poster?.takeIf { single }) to
+                    (image("$lstem-fanart", "$lstem-backdrop") ?: here.backdrop?.takeIf { single })
+            }
             out += src to VideoFile(
                 key = "${src.share}/$path".lowercase(),
                 sourceId = src.id, host = src.host, share = src.share, path = path,
                 size = e.size, modifiedMs = e.modifiedMs, subtitles = subs,
+                localPoster = poster, localBackdrop = backdrop,
             )
             if (out.size % 50 == 0) _scan.value = ScanState.Scanning("Reading ${src.label}", out.size)
         }
@@ -221,5 +251,6 @@ class LibraryRepository(
     companion object {
         private const val TAG = "LibraryRepository"
         private const val MAX_DEPTH = 6
+        private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp")
     }
 }

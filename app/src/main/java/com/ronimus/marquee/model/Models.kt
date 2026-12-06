@@ -35,6 +35,9 @@ data class VideoFile(
     val modifiedMs: Long,
     /** Sidecar subtitle paths within the same share. */
     val subtitles: List<String> = emptyList(),
+    /** Artwork found on the NAS next to the file (smb:// URIs), used before TMDB art. */
+    val localPoster: String? = null,
+    val localBackdrop: String? = null,
 ) {
     val fileName: String get() = path.substringAfterLast('/')
 }
@@ -59,6 +62,10 @@ sealed interface Title {
     val addedMs: Long
     val displayTitle: String get() = meta?.tmdbTitle ?: title
     val displayYear: Int? get() = meta?.year ?: year
+    val localPoster: String?
+    val localBackdrop: String?
+    val posterUrl: String? get() = localPoster ?: meta?.poster
+    val backdropUrl: String? get() = localBackdrop ?: meta?.backdrop ?: posterUrl
 }
 
 @Serializable
@@ -70,6 +77,8 @@ data class Movie(
     override val meta: Meta? = null,
 ) : Title {
     override val addedMs: Long get() = file.modifiedMs
+    override val localPoster: String? get() = file.localPoster
+    override val localBackdrop: String? get() = file.localBackdrop
 }
 
 @Serializable
@@ -95,6 +104,9 @@ data class Show(
 ) : Title {
     override val addedMs: Long get() = episodes.maxOfOrNull { it.file.modifiedMs } ?: 0L
     val seasons: List<Int> get() = episodes.map { it.season }.distinct().sorted()
+    // Show-level art lives in the show folder; every episode file carries the same inherited value.
+    override val localPoster: String? get() = episodes.firstNotNullOfOrNull { it.file.localPoster }
+    override val localBackdrop: String? get() = episodes.firstNotNullOfOrNull { it.file.localBackdrop }
 }
 
 @Serializable

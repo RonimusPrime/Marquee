@@ -1,0 +1,268 @@
+package com.ronimus.marquee.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.ronimus.marquee.BuildConfig
+import com.ronimus.marquee.data.FallbackMode
+import com.ronimus.marquee.data.ScanState
+import com.ronimus.marquee.model.Source
+import com.ronimus.marquee.model.SourceKind
+import com.ronimus.marquee.player.ExternalPlayers
+import com.ronimus.marquee.player.PlayerChoice
+import com.ronimus.marquee.smb.DiscoveredNas
+import com.ronimus.marquee.smb.NasDiscovery
+import java.util.UUID
+
+private sealed interface SettingsDialog {
+    data class EditSource(val source: Source?) : SettingsDialog
+    data object TmdbKey : SettingsDialog
+    data object DefaultPlayer : SettingsDialog
+    data object ExternalPlayer : SettingsDialog
+    data object Fallback : SettingsDialog
+    data object Skip : SettingsDialog
+}
+
+@Composable
+fun SettingsScreen(vm: AppViewModel) {
+    val settings by vm.settings.collectAsState()
+    val scan by vm.scan.collectAsState()
+    val syncError by vm.syncError.collectAsState()
+    var dialog by remember { mutableStateOf<SettingsDialog?>(null) }
+    val context = LocalContext.current
+    val installed = remember { ExternalPlayers.installed(context) }
+    val first = remember { FocusRequester() }
+
+    LazyColumn(
+        Modifier.fillMaxSize().background(Surface).statusBarsPadding(),
+        contentPadding = PaddingValues(horizontal = 32.dp, vertical = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        item { Text("Settings", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Black) }
+
+        item { Header("Media folders") }
+        settings.sources.forEachIndexed { i, src ->
+            item(key = src.id) {
+                SettingRow(
+                    "${if (src.kind == SourceKind.TV) "TV" else "Movies"} — ${src.label}",
+                    if (src.username.isBlank()) "Guest access" else "Signed in as ${src.username}",
+                    modifier = if (i == 0) Modifier.focusRequester(first) else Modifier,
+                ) { dialog = SettingsDialog.EditSource(src) }
+            }
+        }
+        item {
+            SettingRow("Add a folder", "An SMB share and folder holding movies or TV shows",
+                modifier = if (settings.sources.isEmpty()) Modifier.focusRequester(first) else Modifier) { dialog = SettingsDialog.EditSource(null) }
+        }
+
+        item { Header("Library") }
+        item {
+            SettingRow("TMDB API key", if (settings.tmdbKey.isBlank()) "Not set: no posters or descriptions" else "Set") { dialog = SettingsDialog.TmdbKey }
+        }
+        item {
+            val status = when (val s = scan) {
+                is ScanState.Scanning -> "${s.phase} — ${s.found}"
+                is ScanState.Done -> if (s.warnings.isEmpty()) "Last scan finished cleanly" else s.warnings.joinToString("\n")
+                ScanState.Idle -> "Scans automatically every 6 hours"
+            }
+            SettingRow("Rescan library", status) { vm.rescan() }
+        }
+
+        item { Header("Playback") }
+        item { SettingRow("Default player", settings.player.label) { dialog = SettingsDialog.DefaultPlayer } }
+        item {
+            val ok = ExternalPlayers.isAvailable(context, settings.externalPlayer)
+            SettingRow("External player", settings.externalPlayer.label + if (!ok) " (not installed)" else "") { dialog = SettingsDialog.ExternalPlayer }
+        }
+        item { SettingRow("When the built-in player can't play a file", settings.fallback.label) { dialog = SettingsDialog.Fallback } }
+        item { SettingRow("Skip forward/back", "${settings.skipSeconds} seconds") { dialog = SettingsDialog.Skip } }
+
+        item { Header("Sync") }
+        item {
+            SettingRow(
+                "Sync progress and My List through the NAS",
+                (if (settings.syncViaNas) "On — stored in .marquee on your first share" else "Off") + (syncError?.let { "\nLast sync failed: $it" } ?: ""),
+            ) { vm.updateSettings { it.copy(syncViaNas = !it.syncViaNas) } }
+        }
+
+        item { Header("About") }
+        item { SettingRow("Marquee ${BuildConfig.VERSION_NAME}", "Installed players: " + (installed.joinToString { it.label }.ifEmpty { "none" })) {} }
+    }
+    LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+
+    when (val d = dialog) {
+        is SettingsDialog.EditSource -> SourceDialog(vm, d.source) { dialog = null }
+        SettingsDialog.TmdbKey -> TextDialog("TMDB API key", "Free from themoviedb.org → Settings → API. A v3 key or a v4 read token both work.", settings.tmdbKey) { v ->
+            if (v != null) { vm.updateSettings { it.copy(tmdbKey = v.trim()) }; vm.rescan() }
+            dialog = null
+        }
+        SettingsDialog.DefaultPlayer -> ChoiceDialog(
+            "Default player",
+            listOf(PlayerChoice.BUILT_IN) + installed + listOf(PlayerChoice.OTHER, PlayerChoice.ASK),
+            settings.player, { it.label },
+        ) { v -> if (v != null) vm.updateSettings { it.copy(player = v) }; dialog = null }
+        SettingsDialog.ExternalPlayer -> ChoiceDialog(
+            "External player",
+            (installed + PlayerChoice.OTHER).ifEmpty { listOf(PlayerChoice.VLC, PlayerChoice.OTHER) },
+            settings.externalPlayer, { it.label },
+        ) { v -> if (v != null) vm.updateSettings { it.copy(externalPlayer = v) }; dialog = null }
+        SettingsDialog.Fallback -> ChoiceDialog("When the built-in player can't play a file", FallbackMode.entries, settings.fallback, { it.label }) { v ->
+            if (v != null) vm.updateSettings { it.copy(fallback = v) }; dialog = null
+        }
+        SettingsDialog.Skip -> ChoiceDialog("Skip forward/back", listOf(5, 10, 15, 30), settings.skipSeconds, { "$it seconds" }) { v ->
+            if (v != null) vm.updateSettings { it.copy(skipSeconds = v) }; dialog = null
+        }
+        null -> {}
+    }
+}
+
+@Composable
+private fun Header(text: String) =
+    Text(text.uppercase(), color = Accent, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 18.dp, bottom = 2.dp))
+
+@Composable
+fun SettingRow(title: String, value: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Focusable(onClick = onClick, focusScale = 1.01f, modifier = modifier.fillMaxWidth()) { focused ->
+        Column(Modifier.fillMaxWidth().background(if (focused) Color(0x33FFFFFF) else SurfaceRaised).padding(horizontal = 18.dp, vertical = 12.dp)) {
+            Text(title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            if (value.isNotEmpty()) Text(value, color = TextDim, fontSize = 13.sp, modifier = Modifier.padding(top = 2.dp))
+        }
+    }
+}
+
+@Composable
+fun <T> ChoiceDialog(title: String, options: List<T>, selected: T?, label: (T) -> String, onDone: (T?) -> Unit) {
+    val first = remember { FocusRequester() }
+    AlertDialog(
+        onDismissRequest = { onDone(null) },
+        title = { Text(title) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                options.forEachIndexed { i, o ->
+                    Focusable(onClick = { onDone(o) }, focusScale = 1.02f, shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier.fillMaxWidth().then(if (o == selected || (selected == null && i == 0)) Modifier.focusRequester(first) else Modifier)) { focused ->
+                        Text(
+                            (if (o == selected) "● " else "○ ") + label(o),
+                            color = if (focused) Color.Black else Color.White,
+                            modifier = Modifier.fillMaxWidth().background(if (focused) Color.White else Color.Transparent).padding(12.dp),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onDone(null) }) { Text("Cancel") } },
+    )
+    LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+}
+
+@Composable
+private fun TextDialog(title: String, help: String, initial: String, onDone: (String?) -> Unit) {
+    var value by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = { onDone(null) },
+        title = { Text(title) },
+        text = {
+            Column {
+                Text(help, color = TextDim, fontSize = 13.sp)
+                OutlinedTextField(value, { value = it }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
+            }
+        },
+        confirmButton = { TextButton(onClick = { onDone(value) }) { Text("Save") } },
+        dismissButton = { TextButton(onClick = { onDone(null) }) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun SourceDialog(vm: AppViewModel, existing: Source?, onClose: () -> Unit) {
+    val context = LocalContext.current
+    var host by remember { mutableStateOf(existing?.host ?: "") }
+    var share by remember { mutableStateOf(existing?.share ?: "") }
+    var path by remember { mutableStateOf(existing?.path ?: "") }
+    var kind by remember { mutableStateOf(existing?.kind ?: SourceKind.MOVIES) }
+    var user by remember { mutableStateOf(existing?.username ?: "") }
+    var password by remember { mutableStateOf("") }
+    var domain by remember { mutableStateOf(existing?.domain ?: "") }
+    var discovering by remember { mutableStateOf(false) }
+    val hadPassword = remember { existing?.let { vm.hasPassword(it) } ?: false }
+
+    // "\\nas\share\Movies" pasted from Windows fills all three fields.
+    fun applyUnc(text: String): Boolean {
+        val parts = text.trim().replace('\\', '/').trimStart('/').removePrefix("smb://").split('/').filter { it.isNotBlank() }
+        if (parts.size < 2) return false
+        host = parts[0]; share = parts[1]; path = parts.drop(2).joinToString("/")
+        return true
+    }
+
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(if (existing == null) "Add folder" else "Edit folder") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()).widthIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ActionButton("Movies", null, { kind = SourceKind.MOVIES }, primary = kind == SourceKind.MOVIES)
+                    ActionButton("TV shows", null, { kind = SourceKind.TV }, primary = kind == SourceKind.TV)
+                }
+                OutlinedTextField(host, { if (!(it.contains('\\') || it.startsWith("smb://")) || !applyUnc(it)) host = it.trim() },
+                    label = { Text("NAS address (IP, name, or \\\\nas\\share\\folder)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+                if (!discovering) {
+                    ActionButton("Find NAS on my network", null, { discovering = true })
+                } else {
+                    val found by remember { NasDiscovery(context).discover() }.collectAsState(initial = emptyList<DiscoveredNas>())
+                    if (found.isEmpty()) Text("Searching… (NAS units that advertise SMB over Bonjour/mDNS appear here)", color = TextDim, fontSize = 13.sp)
+                    found.forEach { nas -> ActionButton("${nas.name} — ${nas.host}", null, { host = nas.host; discovering = false }) }
+                }
+                OutlinedTextField(share, { share = it.trim() }, label = { Text("Share name (e.g. video)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(path, { path = it.trim().replace('\\', '/').trim('/') }, label = { Text("Folder inside the share (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(user, { user = it.trim() }, label = { Text("Username (blank for guest)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(password, { password = it }, label = { Text(if (hadPassword) "Password (leave blank to keep)" else "Password") },
+                    singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+                OutlinedTextField(domain, { domain = it.trim() }, label = { Text("Domain/workgroup (usually blank)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                if (existing != null) ActionButton("Remove this folder", null, { vm.deleteSource(existing.id); onClose() })
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = host.isNotBlank() && share.isNotBlank(), onClick = {
+                val src = Source(existing?.id ?: UUID.randomUUID().toString(), host, share.trim('/'), path, kind, user, domain)
+                vm.saveSource(src, password.takeIf { it.isNotEmpty() || !hadPassword })
+                onClose()
+            }) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } },
+    )
+}

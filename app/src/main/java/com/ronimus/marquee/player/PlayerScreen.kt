@@ -1,0 +1,675 @@
+package com.ronimus.marquee.player
+
+import android.app.Activity
+import android.content.ContentValues
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
+import android.graphics.Bitmap
+import android.media.audiofx.Equalizer
+import android.media.audiofx.LoudnessEnhancer
+import android.os.Build
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
+import android.view.KeyEvent
+import android.view.PixelCopy
+import android.view.SurfaceView
+import android.view.View
+import android.view.ViewGroup
+import androidx.annotation.OptIn
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.Effect
+import androidx.media3.common.Format
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
+import androidx.media3.effect.Brightness
+import androidx.media3.effect.Contrast
+import androidx.media3.effect.HslAdjustment
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import androidx.media3.ui.SubtitleView
+import com.ronimus.marquee.MainActivity
+import com.ronimus.marquee.MarqueeApp
+import com.ronimus.marquee.data.FilenameParser
+import com.ronimus.marquee.data.Rows
+import com.ronimus.marquee.model.Movie
+import com.ronimus.marquee.model.Show
+import com.ronimus.marquee.model.VideoFile
+import com.ronimus.marquee.smb.SmbDataSource
+import com.ronimus.marquee.smb.SmbUri
+import com.ronimus.marquee.ui.AppViewModel
+import com.ronimus.marquee.ui.Focusable
+import com.ronimus.marquee.ui.LocalIsTv
+import com.ronimus.marquee.ui.PlayRequest
+import com.ronimus.marquee.ui.SurfaceRaised
+import com.ronimus.marquee.ui.TextDim
+import kotlinx.coroutines.delay
+import java.io.File
+import java.io.FileOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
+private val SUB_SIZES = listOf("Small" to 0.75f, "Normal" to 1f, "Large" to 1.3f, "Huge" to 1.7f)
+private val ASPECTS = listOf(
+    "Fit" to AspectRatioFrameLayout.RESIZE_MODE_FIT,
+    "Zoom (crop)" to AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
+    "Stretch" to AspectRatioFrameLayout.RESIZE_MODE_FILL,
+    "Fill width" to AspectRatioFrameLayout.RESIZE_MODE_FIXED_WIDTH,
+)
+private val BOOSTS = listOf("Off" to 0, "+3 dB" to 300, "+6 dB" to 600, "+9 dB" to 900, "+12 dB" to 1200)
+private val PICTURE_STEPS = listOf(0f, 0.1f, 0.2f, 0.3f, -0.3f, -0.2f, -0.1f)
+private val SLEEP = listOf("Off" to 0, "15 min" to 15, "30 min" to 30, "45 min" to 45, "60 min" to 60, "90 min" to 90, "End of this video" to -1)
+
+private enum class Panel { MAIN, SPEED, AUDIO, SUBS, SUB_SIZE, ASPECT, EQ, BOOST, SLEEP }
+
+/** State of the picture/audio adjustments, kept across items in the queue. */
+private class Tweaks {
+    var speed by mutableFloatStateOf(1f)
+    var subSize by mutableIntStateOf(1)
+    var aspect by mutableIntStateOf(0)
+    var eqPreset by mutableIntStateOf(-1)
+    var boost by mutableIntStateOf(0)
+    var brightness by mutableFloatStateOf(0f)
+    var contrast by mutableFloatStateOf(0f)
+    var saturation by mutableFloatStateOf(0f)
+    var sleepMinutes by mutableIntStateOf(0)
+    var sleepStartedMs by mutableLongStateOf(0L)
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
+    val context = LocalContext.current
+    val activity = context.findActivity() as MainActivity
+    val container = (context.applicationContext as MarqueeApp).container
+    val isTv = LocalIsTv.current
+    val settings = vm.settings.value
+    val title = remember(request.titleId) { vm.library.value.find(request.titleId) }
+    if (title == null) {
+        LaunchedEffect(Unit) { vm.back() }
+        return
+    }
+
+    // Queue: a film is one item; a show plays from the chosen episode to the end, auto-advancing.
+    val queue: List<VideoFile> = remember(request) {
+        when (title) {
+            is Movie -> listOf(title.file)
+            is Show -> {
+                val start = title.episodes.firstOrNull { it.file.key == request.episodeKey } ?: title.episodes.first()
+                Rows.queueFrom(title, start).map { it.file }
+            }
+        }
+    }
+    val labels: List<String> = remember(queue) {
+        queue.map { f ->
+            when (title) {
+                is Show -> title.episodes.first { it.file.key == f.key }.let { "${title.displayTitle} · ${it.code}" + (it.name?.let { n -> " · $n" } ?: "") }
+                is Movie -> title.displayTitle
+            }
+        }
+    }
+
+    val tweaks = remember { Tweaks() }
+    var panel by remember { mutableStateOf<Panel?>(null) }
+    var toast by remember { mutableStateOf<String?>(null) }
+    var ioError by remember { mutableStateOf<String?>(null) }
+    var controllerVisible by remember { mutableStateOf(false) }
+    val audioSession = remember { Util.generateAudioSessionIdV21(context) }
+    var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
+
+    val player = remember {
+        ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(SmbDataSource.Factory(container.smb)))
+            .setSeekBackIncrementMs(settings.skipSeconds * 1000L)
+            .setSeekForwardIncrementMs(settings.skipSeconds * 1000L)
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
+            .setHandleAudioBecomingNoisy(true)
+            .build()
+            .apply {
+                setAudioSessionId(audioSession)
+                setMediaItems(queue.mapIndexed { i, f -> mediaItem(f, labels[i]) }, 0, request.startMs)
+                prepare()
+                playWhenReady = true
+            }
+    }
+
+    fun currentRequest(): PlayRequest {
+        val f = queue.getOrNull(player.currentMediaItemIndex) ?: queue.first()
+        return PlayRequest(request.titleId, f.key.takeIf { title is Show }, player.currentPosition.coerceAtLeast(0))
+    }
+
+    fun saveProgress() {
+        val f = queue.getOrNull(player.currentMediaItemIndex) ?: return
+        val dur = player.duration
+        if (dur != C.TIME_UNSET && dur > 0) vm.recordProgress(f.key, player.currentPosition, dur)
+    }
+
+    // Audio effects bound to our fixed session id.
+    val equalizer = remember { runCatching { Equalizer(0, audioSession) }.getOrNull() }
+    val loudness = remember { runCatching { LoudnessEnhancer(audioSession) }.getOrNull() }
+    LaunchedEffect(tweaks.eqPreset) {
+        equalizer?.runCatching {
+            if (tweaks.eqPreset < 0) enabled = false else { usePreset(tweaks.eqPreset.toShort()); enabled = true }
+        }
+    }
+    LaunchedEffect(tweaks.boost) {
+        loudness?.runCatching {
+            val gain = BOOSTS[tweaks.boost].second
+            setTargetGain(gain)
+            enabled = gain > 0
+        }
+    }
+    LaunchedEffect(tweaks.speed) { player.setPlaybackSpeed(tweaks.speed) }
+    LaunchedEffect(tweaks.aspect, playerViewRef) { playerViewRef?.resizeMode = ASPECTS[tweaks.aspect].second }
+    LaunchedEffect(tweaks.subSize, playerViewRef) {
+        playerViewRef?.subtitleView?.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * SUB_SIZES[tweaks.subSize].second)
+    }
+    // Picture adjustment runs frames through a GL pipeline; only enabled when the user changes it.
+    var effectsApplied by remember { mutableStateOf(false) }
+    LaunchedEffect(tweaks.brightness, tweaks.contrast, tweaks.saturation) {
+        val effects = buildList<Effect> {
+            if (tweaks.brightness != 0f) add(Brightness(tweaks.brightness))
+            if (tweaks.contrast != 0f) add(Contrast(tweaks.contrast))
+            if (tweaks.saturation != 0f) add(HslAdjustment.Builder().adjustSaturation(tweaks.saturation * 100f).build())
+        }
+        if (effects.isEmpty() && !effectsApplied) return@LaunchedEffect
+        effectsApplied = effects.isNotEmpty()
+        val idx = player.currentMediaItemIndex
+        val pos = player.currentPosition
+        player.setVideoEffects(effects)
+        // Effects attach when the video renderer is enabled, so restart the pipeline at the same spot.
+        player.stop()
+        player.prepare()
+        player.seekTo(idx, pos)
+    }
+    LaunchedEffect(tweaks.sleepMinutes, tweaks.sleepStartedMs) {
+        val m = tweaks.sleepMinutes
+        if (m > 0) {
+            delay(m * 60_000L)
+            player.pause()
+            toast = "Sleep timer: paused"
+            tweaks.sleepMinutes = 0
+        }
+    }
+
+    DisposableEffect(player) {
+        var checkedItem = -1
+        var lastIndex = player.currentMediaItemIndex
+        val listener = object : Player.Listener {
+            override fun onTracksChanged(tracks: Tracks) {
+                val idx = player.currentMediaItemIndex
+                if (idx == checkedItem || tracks.groups.isEmpty()) return
+                checkedItem = idx
+                val audio = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+                val video = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
+                val reason = when {
+                    video.isNotEmpty() && video.none { it.isSupported } -> "This TV can't decode the video (${describeCodec(video.first().getTrackFormat(0))})"
+                    audio.isNotEmpty() && audio.none { it.isSupported } -> "This TV can't decode the audio (${describeCodec(audio.first().getTrackFormat(0))})"
+                    else -> null
+                }
+                if (reason != null) {
+                    player.pause()
+                    vm.builtInCannotPlay(currentRequest(), reason)
+                }
+            }
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                    queue.getOrNull(lastIndex)?.let { vm.recordProgress(it.key, 1, 1) } // finished → watched
+                    if (tweaks.sleepMinutes == -1) {
+                        player.pause()
+                        tweaks.sleepMinutes = 0
+                        toast = "Sleep timer: paused"
+                    }
+                }
+                lastIndex = player.currentMediaItemIndex
+            }
+
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_ENDED) {
+                    queue.getOrNull(player.currentMediaItemIndex)?.let { vm.recordProgress(it.key, 1, 1) }
+                    vm.back()
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                if (error.errorCode in 2000..2999) {
+                    ioError = "Lost the connection to the NAS (${error.errorCodeName})."
+                } else {
+                    vm.builtInCannotPlay(currentRequest(), "The built-in player failed: ${error.errorCodeName}")
+                }
+            }
+        }
+        player.addListener(listener)
+        onDispose {
+            saveProgress()
+            player.removeListener(listener)
+            player.release()
+            runCatching { equalizer?.release() }
+            runCatching { loudness?.release() }
+        }
+    }
+
+    LaunchedEffect(player) {
+        while (true) {
+            delay(10_000)
+            if (player.isPlaying) saveProgress()
+        }
+    }
+    LaunchedEffect(toast) { if (toast != null) { delay(1500); toast = null } }
+
+    // Fullscreen; phones rotate to landscape.
+    DisposableEffect(Unit) {
+        val window = activity.window
+        val insets = WindowCompat.getInsetsController(window, window.decorView)
+        insets.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        insets.hide(WindowInsetsCompat.Type.systemBars())
+        val oldOrientation = activity.requestedOrientation
+        if (!isTv) activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        activity.playerActive = true
+        onDispose {
+            insets.show(WindowInsetsCompat.Type.systemBars())
+            activity.requestedOrientation = oldOrientation
+            activity.playerActive = false
+        }
+    }
+
+    // D-pad: with controls hidden, Left/Right skip, OK pauses, Down/Menu open Options.
+    DisposableEffect(player) {
+        activity.keyInterceptor = handler@{ event ->
+            if (event.action != KeyEvent.ACTION_DOWN || panel != null) return@handler false
+            val view = playerViewRef ?: return@handler false
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_SETTINGS -> { panel = Panel.MAIN; true }
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { if (player.isPlaying) player.pause() else player.play(); true }
+                KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { player.seekForward(); true }
+                KeyEvent.KEYCODE_MEDIA_REWIND -> { player.seekBack(); true }
+                else -> if (view.isControllerFullyVisible) false else when (event.keyCode) {
+                    KeyEvent.KEYCODE_DPAD_LEFT -> { player.seekBack(); toast = "−${settings.skipSeconds}s  ${fmt(player.currentPosition)}"; true }
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> { player.seekForward(); toast = "+${settings.skipSeconds}s  ${fmt(player.currentPosition)}"; true }
+                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                        if (player.isPlaying) { player.pause(); view.showController() } else player.play()
+                        true
+                    }
+                    KeyEvent.KEYCODE_DPAD_DOWN -> { panel = Panel.MAIN; true }
+                    else -> false
+                }
+            }
+        }
+        onDispose { activity.keyInterceptor = null }
+    }
+
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                PlayerView(ctx).apply {
+                    layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                    this.player = player
+                    keepScreenOn = true
+                    setShowSubtitleButton(true)
+                    setShowNextButton(queue.size > 1)
+                    setShowPreviousButton(queue.size > 1)
+                    controllerShowTimeoutMs = 4000
+                    setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+                    setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { v -> controllerVisible = v == View.VISIBLE })
+                    playerViewRef = this
+                }
+            },
+        )
+
+        if (controllerVisible && panel == null && !activity.inPip) {
+            Focusable(onClick = { panel = Panel.MAIN }, shape = RoundedCornerShape(16.dp), modifier = Modifier.align(Alignment.TopEnd).padding(16.dp)) {
+                Text("Options", color = Color.White, modifier = Modifier.background(Color(0x99000000)).padding(horizontal = 14.dp, vertical = 8.dp))
+            }
+            Text(labels.getOrElse(player.currentMediaItemIndex) { "" }, color = Color.White, fontSize = 16.sp,
+                modifier = Modifier.align(Alignment.TopStart).padding(20.dp))
+        }
+
+        toast?.let {
+            Text(it, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.align(Alignment.Center).background(Color(0x99000000), RoundedCornerShape(8.dp)).padding(horizontal = 20.dp, vertical = 10.dp))
+        }
+
+        panel?.let { p ->
+            OptionsPanel(
+                panel = p, player = player, tweaks = tweaks, equalizer = equalizer, hasLoudness = loudness != null,
+                onNavigate = { panel = it },
+                onClose = { panel = null },
+                onScreenshot = {
+                    panel = null
+                    val sv = playerViewRef?.videoSurfaceView as? SurfaceView
+                    if (sv == null) toast = "Screenshot isn't available" else takeScreenshot(context, sv, labels.getOrElse(player.currentMediaItemIndex) { "Marquee" }) { toast = it }
+                },
+                onExternal = {
+                    panel = null
+                    saveProgress()
+                    player.pause()
+                    val r = currentRequest()
+                    vm.back()
+                    vm.start(r, PlayerChoice.ASK, reason = null)
+                },
+                modifier = Modifier.align(Alignment.CenterEnd),
+            )
+        }
+
+        ioError?.let { msg ->
+            AlertDialog(
+                onDismissRequest = { ioError = null },
+                title = { Text("Playback interrupted") },
+                text = { Text(msg) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        ioError = null
+                        container.smb.invalidate(queue[player.currentMediaItemIndex].host)
+                        val pos = player.currentPosition
+                        player.prepare()
+                        player.seekTo(pos)
+                        player.play()
+                    }) { Text("Retry") }
+                },
+                dismissButton = { TextButton(onClick = { ioError = null; vm.back() }) { Text("Exit") } },
+            )
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+private fun OptionsPanel(
+    panel: Panel,
+    player: ExoPlayer,
+    tweaks: Tweaks,
+    equalizer: Equalizer?,
+    hasLoudness: Boolean,
+    onNavigate: (Panel?) -> Unit,
+    onClose: () -> Unit,
+    onScreenshot: () -> Unit,
+    onExternal: () -> Unit,
+    modifier: Modifier,
+) {
+    val first = remember(panel) { FocusRequester() }
+    var firstUsed = false
+    fun Modifier.firstFocus(): Modifier = if (!firstUsed) { firstUsed = true; this.focusRequester(first) } else this
+    val back: () -> Unit = { if (panel == Panel.MAIN) onClose() else onNavigate(Panel.MAIN) }
+    androidx.activity.compose.BackHandler(onBack = back)
+
+    Column(
+        modifier.fillMaxHeight().width(380.dp).background(Color(0xEE111111)).verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            when (panel) {
+                Panel.MAIN -> "Options"; Panel.SPEED -> "Playback speed"; Panel.AUDIO -> "Audio track"; Panel.SUBS -> "Subtitles"
+                Panel.SUB_SIZE -> "Subtitle size"; Panel.ASPECT -> "Aspect ratio"; Panel.EQ -> "Equalizer"; Panel.BOOST -> "Volume boost"
+                Panel.SLEEP -> "Sleep timer"
+            },
+            color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp),
+        )
+        val tracks = player.currentTracks
+        when (panel) {
+            Panel.MAIN -> {
+                OptionRow("Playback speed", "${tweaks.speed}×", Modifier.firstFocus()) { onNavigate(Panel.SPEED) }
+                OptionRow("Audio track", selectedLabel(tracks, C.TRACK_TYPE_AUDIO) ?: "Default") { onNavigate(Panel.AUDIO) }
+                OptionRow("Subtitles", selectedLabel(tracks, C.TRACK_TYPE_TEXT) ?: "Off") { onNavigate(Panel.SUBS) }
+                OptionRow("Subtitle size", SUB_SIZES[tweaks.subSize].first) { onNavigate(Panel.SUB_SIZE) }
+                OptionRow("Aspect ratio", ASPECTS[tweaks.aspect].first) { onNavigate(Panel.ASPECT) }
+                if (equalizer != null) OptionRow("Equalizer", if (tweaks.eqPreset < 0) "Off" else equalizer.getPresetName(tweaks.eqPreset.toShort())) { onNavigate(Panel.EQ) }
+                if (hasLoudness) OptionRow("Volume boost", BOOSTS[tweaks.boost].first) { onNavigate(Panel.BOOST) }
+                OptionRow("Brightness", signed(tweaks.brightness)) { tweaks.brightness = nextStep(tweaks.brightness) }
+                OptionRow("Contrast", signed(tweaks.contrast)) { tweaks.contrast = nextStep(tweaks.contrast) }
+                OptionRow("Saturation", signed(tweaks.saturation)) { tweaks.saturation = nextStep(tweaks.saturation) }
+                if (tweaks.brightness != 0f || tweaks.contrast != 0f || tweaks.saturation != 0f) {
+                    OptionRow("Reset picture", "") { tweaks.brightness = 0f; tweaks.contrast = 0f; tweaks.saturation = 0f }
+                }
+                OptionRow("Sleep timer", sleepLabel(tweaks)) { onNavigate(Panel.SLEEP) }
+                OptionRow("Screenshot", "Saved to Pictures/Marquee", onClick = onScreenshot)
+                OptionRow("Open in another player", "Continues from here", onClick = onExternal)
+            }
+            Panel.SPEED -> SPEEDS.forEach { s ->
+                OptionRow("${s}×", if (s == tweaks.speed) "✓" else "", if (s == tweaks.speed) Modifier.firstFocus() else Modifier) { tweaks.speed = s; onNavigate(Panel.MAIN) }
+            }
+            Panel.AUDIO -> {
+                val groups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+                if (groups.isEmpty()) Text("No audio tracks", color = TextDim)
+                groups.forEach { g ->
+                    for (i in 0 until g.length) {
+                        val f = g.getTrackFormat(i)
+                        val supported = g.isTrackSupported(i)
+                        OptionRow(describeTrack(f), (if (g.isTrackSelected(i)) "✓ " else "") + if (supported) "" else "not supported here",
+                            if (g.isTrackSelected(i)) Modifier.firstFocus() else Modifier) {
+                            if (supported) {
+                                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                                    .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i)).build()
+                                onNavigate(Panel.MAIN)
+                            }
+                        }
+                    }
+                }
+            }
+            Panel.SUBS -> {
+                val off = player.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)
+                OptionRow("Off", if (off) "✓" else "", Modifier.firstFocus()) {
+                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+                    onNavigate(Panel.MAIN)
+                }
+                tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }.forEach { g ->
+                    for (i in 0 until g.length) {
+                        OptionRow(describeTrack(g.getTrackFormat(i)), if (!off && g.isTrackSelected(i)) "✓" else "") {
+                            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                                .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i)).build()
+                            onNavigate(Panel.MAIN)
+                        }
+                    }
+                }
+            }
+            Panel.SUB_SIZE -> SUB_SIZES.forEachIndexed { i, (name, _) ->
+                OptionRow(name, if (i == tweaks.subSize) "✓" else "", if (i == tweaks.subSize) Modifier.firstFocus() else Modifier) { tweaks.subSize = i; onNavigate(Panel.MAIN) }
+            }
+            Panel.ASPECT -> ASPECTS.forEachIndexed { i, (name, _) ->
+                OptionRow(name, if (i == tweaks.aspect) "✓" else "", if (i == tweaks.aspect) Modifier.firstFocus() else Modifier) { tweaks.aspect = i; onNavigate(Panel.MAIN) }
+            }
+            Panel.EQ -> {
+                OptionRow("Off", if (tweaks.eqPreset < 0) "✓" else "", Modifier.firstFocus()) { tweaks.eqPreset = -1; onNavigate(Panel.MAIN) }
+                val count = equalizer?.runCatching { numberOfPresets.toInt() }?.getOrNull() ?: 0
+                for (i in 0 until count) {
+                    OptionRow(equalizer!!.getPresetName(i.toShort()), if (i == tweaks.eqPreset) "✓" else "") { tweaks.eqPreset = i; onNavigate(Panel.MAIN) }
+                }
+            }
+            Panel.BOOST -> BOOSTS.forEachIndexed { i, (name, _) ->
+                OptionRow(name, if (i == tweaks.boost) "✓" else "", if (i == tweaks.boost) Modifier.firstFocus() else Modifier) { tweaks.boost = i; onNavigate(Panel.MAIN) }
+            }
+            Panel.SLEEP -> SLEEP.forEach { (name, minutes) ->
+                OptionRow(name, if (minutes == tweaks.sleepMinutes) "✓" else "", if (minutes == tweaks.sleepMinutes) Modifier.firstFocus() else Modifier) {
+                    tweaks.sleepMinutes = minutes
+                    tweaks.sleepStartedMs = System.currentTimeMillis()
+                    onNavigate(Panel.MAIN)
+                }
+            }
+        }
+    }
+    LaunchedEffect(panel) { runCatching { first.requestFocus() } }
+}
+
+@Composable
+private fun OptionRow(title: String, value: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Focusable(onClick = onClick, focusScale = 1.02f, shape = RoundedCornerShape(6.dp), modifier = modifier.fillMaxWidth()) { focused ->
+        Row(Modifier.fillMaxWidth().background(if (focused) Color.White else SurfaceRaised).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, color = if (focused) Color.Black else Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
+            if (value.isNotEmpty()) Text(value, color = if (focused) Color.DarkGray else TextDim, fontSize = 13.sp)
+        }
+    }
+}
+
+private fun nextStep(v: Float): Float {
+    val i = PICTURE_STEPS.indexOfFirst { kotlin.math.abs(it - v) < 0.001f }
+    return PICTURE_STEPS[(i + 1).mod(PICTURE_STEPS.size)]
+}
+
+private fun signed(v: Float): String = if (v == 0f) "Normal" else "%+d".format((v * 100).toInt())
+
+private fun sleepLabel(t: Tweaks): String = when (t.sleepMinutes) {
+    0 -> "Off"
+    -1 -> "End of this video"
+    else -> {
+        val left = t.sleepMinutes - ((System.currentTimeMillis() - t.sleepStartedMs) / 60_000).toInt()
+        "${left.coerceAtLeast(0)} min left"
+    }
+}
+
+private fun selectedLabel(tracks: Tracks, type: Int): String? =
+    tracks.groups.filter { it.type == type }.firstNotNullOfOrNull { g ->
+        (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { describeTrack(g.getTrackFormat(it)) }
+    }
+
+private fun describeTrack(f: Format): String {
+    val lang = f.language?.takeIf { it != "und" }?.let { Locale.forLanguageTag(it).displayLanguage }
+    val channels = when (f.channelCount) { Format.NO_VALUE -> null; 1 -> "mono"; 2 -> "stereo"; 6 -> "5.1"; 8 -> "7.1"; else -> "${f.channelCount}ch" }
+    return listOfNotNull(f.label, lang, describeCodec(f).takeIf { it.isNotEmpty() }, channels).distinct().joinToString(" · ").ifEmpty { "Track" }
+}
+
+private fun describeCodec(f: Format): String = when (f.sampleMimeType) {
+    MimeTypes.AUDIO_TRUEHD -> "TrueHD"
+    MimeTypes.AUDIO_DTS -> "DTS"
+    MimeTypes.AUDIO_DTS_HD -> "DTS-HD"
+    MimeTypes.AUDIO_DTS_EXPRESS -> "DTS Express"
+    MimeTypes.AUDIO_AC3 -> "Dolby Digital"
+    MimeTypes.AUDIO_E_AC3, MimeTypes.AUDIO_E_AC3_JOC -> "Dolby Digital Plus"
+    MimeTypes.AUDIO_AC4 -> "AC-4"
+    MimeTypes.AUDIO_AAC -> "AAC"
+    MimeTypes.AUDIO_OPUS -> "Opus"
+    MimeTypes.AUDIO_FLAC -> "FLAC"
+    MimeTypes.AUDIO_MPEG -> "MP3"
+    MimeTypes.VIDEO_H265 -> "HEVC"
+    MimeTypes.VIDEO_H264 -> "H.264"
+    MimeTypes.VIDEO_AV1 -> "AV1"
+    MimeTypes.VIDEO_VP9 -> "VP9"
+    MimeTypes.VIDEO_DOLBY_VISION -> "Dolby Vision"
+    MimeTypes.APPLICATION_SUBRIP -> "SRT"
+    MimeTypes.TEXT_SSA -> "SSA/ASS"
+    MimeTypes.APPLICATION_PGS -> "PGS"
+    MimeTypes.APPLICATION_VOBSUB -> "VobSub"
+    else -> f.sampleMimeType?.substringAfter('/')?.uppercase() ?: ""
+}
+
+private fun mediaItem(f: VideoFile, label: String): MediaItem {
+    val subs = f.subtitles.mapNotNull { path ->
+        val mime = when (FilenameParser.extension(path)) {
+            "srt" -> MimeTypes.APPLICATION_SUBRIP
+            "ass", "ssa" -> MimeTypes.TEXT_SSA
+            "vtt" -> MimeTypes.TEXT_VTT
+            else -> return@mapNotNull null // MicroDVD .sub needs a frame rate; not supported by Media3
+        }
+        // "Movie.en.forced.srt" → language "en", label "en forced"
+        val tags = path.substringAfterLast('/').removePrefix(f.fileName.substringBeforeLast('.')).substringBeforeLast('.').trim('.', ' ', '_', '-')
+        val lang = tags.split('.', '_', '-', ' ').firstOrNull { it.length in 2..3 && it.all(Char::isLetter) }
+        MediaItem.SubtitleConfiguration.Builder(SmbUri.build(f.host, f.share, path))
+            .setMimeType(mime)
+            .setLanguage(lang)
+            .setLabel(tags.ifEmpty { "External" })
+            .setSelectionFlags(if (tags.contains("forced", true)) C.SELECTION_FLAG_FORCED else 0)
+            .build()
+    }
+    return MediaItem.Builder()
+        .setUri(SmbUri.build(f.host, f.share, f.path))
+        .setMediaId(f.key)
+        .setMediaMetadata(MediaMetadata.Builder().setTitle(label).build())
+        .setSubtitleConfigurations(subs)
+        .build()
+}
+
+private fun fmt(ms: Long): String {
+    val s = ms / 1000
+    return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s % 3600 / 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
+}
+
+private fun takeScreenshot(context: Context, view: SurfaceView, label: String, onDone: (String) -> Unit) {
+    if (view.width == 0 || view.height == 0) return onDone("Screenshot failed")
+    val bmp = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+    PixelCopy.request(view, bmp, { result ->
+        if (result != PixelCopy.SUCCESS) return@request onDone("Screenshot failed (protected or not ready)")
+        val name = label.replace(Regex("""[^\w .-]+"""), "_").take(60) + " " + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()) + ".png"
+        val ok = runCatching { savePng(context, bmp, name) }.isSuccess
+        onDone(if (ok) "Screenshot saved" else "Couldn't save screenshot")
+    }, Handler(Looper.getMainLooper()))
+}
+
+private fun savePng(context: Context, bmp: Bitmap, name: String) {
+    if (Build.VERSION.SDK_INT >= 29) {
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, name)
+            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+            put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Marquee")
+        }
+        val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: error("insert failed")
+        context.contentResolver.openOutputStream(uri)!!.use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    } else {
+        // Pre-Android 10 needs a storage permission for shared Pictures; use the app's own folder instead.
+        val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_PICTURES), "Marquee").apply { mkdirs() }
+        FileOutputStream(File(dir, name)).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+}
+
+fun Context.findActivity(): Activity {
+    var c = this
+    while (c is ContextWrapper) {
+        if (c is Activity) return c
+        c = c.baseContext
+    }
+    error("No activity")
+}

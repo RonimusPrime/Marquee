@@ -101,7 +101,7 @@ fun PosterCard(
     Column(modifier.width(width)) {
         Focusable(onClick = onClick, onFocused = onFocused, modifier = Modifier.width(width).height(width * 1.5f)) {
             Box(Modifier.fillMaxSize().background(SurfaceRaised)) {
-                val poster = title.meta?.poster
+                val poster = title.posterUrl
                 if (poster != null) {
                     AsyncImage(model = poster, contentDescription = title.displayTitle, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 } else {
