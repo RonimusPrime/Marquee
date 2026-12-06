@@ -149,7 +149,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun builtInCannotPlay(request: PlayRequest, reason: String) {
         if (_backStack.value.lastOrNull() is Screen.Player) back()
         val s = settings.value
-        val ext = s.externalPlayer.takeIf { it != PlayerChoice.BUILT_IN && it != PlayerChoice.ASK && ExternalPlayers.isAvailable(getApplication(), it) }
+        val ext = s.externalPlayer.takeIf { it != PlayerChoice.BUILT_IN && it != PlayerChoice.ASK && ExternalPlayers.isAvailable(getApplication<Application>(), it) }
         if (s.fallback == FallbackMode.AUTO && ext != null) {
             _message.value = "$reason — opening in ${ext.label}"
             launchExternal(request, ext)
@@ -158,7 +158,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun installedExternalPlayers(): List<PlayerChoice> = ExternalPlayers.installed(getApplication()) + PlayerChoice.OTHER
+    fun installedExternalPlayers(): List<PlayerChoice> = ExternalPlayers.installed(getApplication<Application>()) + PlayerChoice.OTHER
 
     private fun launchExternal(request: PlayRequest, choice: PlayerChoice) {
         val file = fileFor(request) ?: return
@@ -195,13 +195,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         // VLC/MX/Just return when the user leaves them; a chooser-picked app may still be streaming.
-        if (pending.player != PlayerChoice.OTHER) StreamService.stop(getApplication())
+        if (pending.player != PlayerChoice.OTHER) StreamService.stop(getApplication<Application>())
     }
 
     fun onExternalLaunchFailed() {
         pendingExternal = null
         _message.value = "That player couldn't be opened"
-        StreamService.stop(getApplication())
+        StreamService.stop(getApplication<Application>())
     }
 
     fun fileFor(request: PlayRequest): VideoFile? = when (val t = library.value.find(request.titleId)) {

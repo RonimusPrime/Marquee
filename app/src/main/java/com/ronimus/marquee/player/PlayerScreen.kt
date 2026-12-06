@@ -1,3 +1,5 @@
+@file:OptIn(UnstableApi::class)
+
 package com.ronimus.marquee.player
 
 import android.app.Activity
@@ -203,14 +205,14 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
     val loudness = remember { runCatching { LoudnessEnhancer(audioSession) }.getOrNull() }
     LaunchedEffect(tweaks.eqPreset) {
         equalizer?.runCatching {
-            if (tweaks.eqPreset < 0) enabled = false else { usePreset(tweaks.eqPreset.toShort()); enabled = true }
+            if (tweaks.eqPreset < 0) setEnabled(false) else { usePreset(tweaks.eqPreset.toShort()); setEnabled(true) }
         }
     }
     LaunchedEffect(tweaks.boost) {
         loudness?.runCatching {
             val gain = BOOSTS[tweaks.boost].second
             setTargetGain(gain)
-            enabled = gain > 0
+            setEnabled(gain > 0)
         }
     }
     LaunchedEffect(tweaks.speed) { player.setPlaybackSpeed(tweaks.speed) }

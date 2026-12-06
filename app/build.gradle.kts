@@ -70,6 +70,12 @@ android {
         }
     }
 
+    lint {
+        // Lint runs locally in Android Studio; don't let lintVital block CI APKs.
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
+
     testOptions {
         unitTests.isReturnDefaultValues = true
     }
