@@ -58,6 +58,21 @@ jobs:
           path: out/*.apk
           if-no-files-found: error
 
+      # Every main build refreshes the "latest" release, so the APK is one tap away on any device:
+      # https://github.com/<owner>/<repo>/releases/latest
+      - name: Refresh "latest" release
+        if: github.ref == 'refs/heads/main'
+        run: cp out/*.apk out-latest.apk && mkdir -p latest && mv out-latest.apk latest/marquee.apk
+      - uses: softprops/action-gh-release@v2
+        if: github.ref == 'refs/heads/main'
+        with:
+          tag_name: latest
+          name: Marquee (latest build)
+          target_commitish: ${{ github.sha }}
+          make_latest: true
+          body: "Build ${{ env.MARQUEE_VERSION_NAME }} from ${{ github.sha }}. Download marquee.apk below."
+          files: latest/marquee.apk
+
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2

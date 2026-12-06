@@ -21,7 +21,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -194,7 +194,7 @@ private fun TvNavRail(vm: AppViewModel, tab: HomeTab) {
         RailIcon(Icons.Filled.Search, "Search", false) { vm.navigate(Screen.Search) }
         RailIcon(Icons.Filled.Home, "Home", tab == HomeTab.HOME) { vm.setTab(HomeTab.HOME) }
         RailIcon(Icons.Filled.PlayArrow, "Movies", tab == HomeTab.MOVIES) { vm.setTab(HomeTab.MOVIES) }
-        RailIcon(Icons.Filled.List, "Shows", tab == HomeTab.SHOWS) { vm.setTab(HomeTab.SHOWS) }
+        RailIcon(Icons.AutoMirrored.Filled.List, "Shows", tab == HomeTab.SHOWS) { vm.setTab(HomeTab.SHOWS) }
         RailIcon(Icons.Filled.Star, "My List", tab == HomeTab.MY_LIST) { vm.setTab(HomeTab.MY_LIST) }
         Spacer(Modifier.weight(1f))
         RailIcon(Icons.Filled.Refresh, "Rescan", false) { vm.rescan() }
