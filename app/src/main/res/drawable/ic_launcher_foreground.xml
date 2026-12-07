@@ -2,5 +2,24 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#E50914" android:pathData="M32,30h12l10,28l10,-28h12v48h-10v-30l-8,22h-8l-8,-22v30h-10z" />
+    <path android:fillColor="#E50914" android:pathData="M24.00,32.00L34.36,32.00L43.00,57.67L51.64,32.00L62.00,32.00L62.00,76.00L53.36,76.00L53.36,48.50L46.45,68.67L39.55,68.67L32.64,48.50L32.64,76.00L24.00,76.00Z" />
+    <path android:fillColor="#E8E8E8" android:pathData="M69.50,27.00h14.00a2.5,2.5 0 0 1 2.5,2.5v49.00a2.5,2.5 0 0 1 -2.5,2.5h-14.00a2.5,2.5 0 0 1 -2.5,-2.5v-49.00a2.5,2.5 0 0 1 2.5,-2.5z" />
+    <path android:fillColor="#141414" android:pathData="M69.13,31.71h1.44a0.8,0.8 0 0 1 0.8,0.8v1.83a0.8,0.8 0 0 1 -0.8,0.8h-1.44a0.8,0.8 0 0 1 -0.8,-0.8v-1.83a0.8,0.8 0 0 1 0.8,-0.8z" />
+    <path android:fillColor="#141414" android:pathData="M82.43,31.71h1.44a0.8,0.8 0 0 1 0.8,0.8v1.83a0.8,0.8 0 0 1 -0.8,0.8h-1.44a0.8,0.8 0 0 1 -0.8,-0.8v-1.83a0.8,0.8 0 0 1 0.8,-0.8z" />
+    <path android:fillColor="#141414" android:pathData="M69.13,38.57h1.44a0.8,0.8 0 0 1 0.8,0.8v1.83a0.8,0.8 0 0 1 -0.8,0.8h-1.44a0.8,0.8 0 0 1 -0.8,-0.8v-1.83a0.8,0.8 0 0 1 0.8,-0.8z" />
+    <path android:fillColor="#141414" android:pathData="M82.43,38.57h1.44a0.8,0.8 0 0 1 0.8,0.8v1.83a0.8,0.8 0 0 1 -0.8,0.8h-1.44a0.8,0.8 0 0 1 -0.8,-0.8v-1.83a0.8,0.8 0 0 1 0.8,-0.8z" />
+    <path android:fillColor="#141414" android:pathData="M69.13,45.43h1.44a0.8,0.8 0 0 1 0.8,0.8v1.83a0.8,0.8 0 0 1 -0.8,0.8h-1.44a0.8,0.8 0 0 1 -0.8,-0.8v-1.83a0.8,0.8 0 0 1 0.8,-0.8z" />
+    <path android:fillColor="#141414" android:pathData="M82.43,45.43h1.44a0.8,0.8 0 0 1 0.8,0.8v1.83a0.8,0.8 0 0 1 -0.8,0.8h-1.44a0.8,0.8 0 0 1 -0.8,-0.8v-1.83a0.8,0.8 0 0 1 0.8,-0.8z" />
+    <path android:fillColor="#141414" android:pathData="M69.13,52.29h1.44a0.8,0.8 0 0 1 0.8,0.8v1.83a0.8,0.8 0 0 1 -0.8,0.8h-1.44a0.8,0.8 0 0 1 -0.8,-0.8v-1.83a0.8,0.8 0 0 1 0.8,-0.8z" />
+    <path android:fillColor="#141414" android:pathData="M82.43,52.29h1.44a0.8,0.8 0 0 1 0.8,0.8v1.83a0.8,0.8 0 0 1 -0.8,0.8h-1.44a0.8,0.8 0 0 1 -0.8,-0.8v-1.83a0.8,0.8 0 0 1 0.8,-0.8z" />
+    <path android:fillColor="#141414" android:pathData="M69.13,59.14h1.44a0.8,0.8 0 0 1 0.8,0.8v1.83a0.8,0.8 0 0 1 -0.8,0.8h-1.44a0.8,0.8 0 0 1 -0.8,-0.8v-1.83a0.8,0.8 0 0 1 0.8,-0.8z" />
+    <path android:fillColor="#141414" android:pathData="M82.43,59.14h1.44a0.8,0.8 0 0 1 0.8,0.8v1.83a0.8,0.8 0 0 1 -0.8,0.8h-1.44a0.8,0.8 0 0 1 -0.8,-0.8v-1.83a0.8,0.8 0 0 1 0.8,-0.8z" />
+    <path android:fillColor="#141414" android:pathData="M69.13,66.00h1.44a0.8,0.8 0 0 1 0.8,0.8v1.83a0.8,0.8 0 0 1 -0.8,0.8h-1.44a0.8,0.8 0 0 1 -0.8,-0.8v-1.83a0.8,0.8 0 0 1 0.8,-0.8z" />
+    <path android:fillColor="#141414" android:pathData="M82.43,66.00h1.44a0.8,0.8 0 0 1 0.8,0.8v1.83a0.8,0.8 0 0 1 -0.8,0.8h-1.44a0.8,0.8 0 0 1 -0.8,-0.8v-1.83a0.8,0.8 0 0 1 0.8,-0.8z" />
+    <path android:fillColor="#141414" android:pathData="M69.13,72.86h1.44a0.8,0.8 0 0 1 0.8,0.8v1.83a0.8,0.8 0 0 1 -0.8,0.8h-1.44a0.8,0.8 0 0 1 -0.8,-0.8v-1.83a0.8,0.8 0 0 1 0.8,-0.8z" />
+    <path android:fillColor="#141414" android:pathData="M82.43,72.86h1.44a0.8,0.8 0 0 1 0.8,0.8v1.83a0.8,0.8 0 0 1 -0.8,0.8h-1.44a0.8,0.8 0 0 1 -0.8,-0.8v-1.83a0.8,0.8 0 0 1 0.8,-0.8z" />
+    <path android:fillColor="#2B2B2B" android:pathData="M73.90,31.00h5.20a1.2,1.2 0 0 1 1.2,1.2v10.93a1.2,1.2 0 0 1 -1.2,1.2h-5.20a1.2,1.2 0 0 1 -1.2,-1.2v-10.93a1.2,1.2 0 0 1 1.2,-1.2z" />
+    <path android:fillColor="#2B2B2B" android:pathData="M73.90,47.33h5.20a1.2,1.2 0 0 1 1.2,1.2v10.93a1.2,1.2 0 0 1 -1.2,1.2h-5.20a1.2,1.2 0 0 1 -1.2,-1.2v-10.93a1.2,1.2 0 0 1 1.2,-1.2z" />
+    <path android:fillColor="#2B2B2B" android:pathData="M73.90,63.67h5.20a1.2,1.2 0 0 1 1.2,1.2v10.93a1.2,1.2 0 0 1 -1.2,1.2h-5.20a1.2,1.2 0 0 1 -1.2,-1.2v-10.93a1.2,1.2 0 0 1 1.2,-1.2z" />
+    <path android:fillColor="#E50914" android:fillAlpha="0.85" android:pathData="M73.90,47.33h5.20a1.2,1.2 0 0 1 1.2,1.2v10.93a1.2,1.2 0 0 1 -1.2,1.2h-5.20a1.2,1.2 0 0 1 -1.2,-1.2v-10.93a1.2,1.2 0 0 1 1.2,-1.2z" />
 </vector>
