@@ -89,7 +89,7 @@ class LogicTest {
         val rows = Rows.build(lib, state, HomeTab.HOME).associate { it.title to it.items }
         assertEquals(listOf(movies[0]), rows["My List"])
         assertEquals(5, rows["Drama"]?.size)
-        assertEquals(movies[4], rows["Top Rated"]?.first())
+        assertEquals(movies[4], rows["Top Rated Movies"]?.first())
         assertEquals(6, rows["A–Z"]?.size)
     }
 
