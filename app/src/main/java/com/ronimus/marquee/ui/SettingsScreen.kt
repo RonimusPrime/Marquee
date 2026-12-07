@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ronimus.marquee.BuildConfig
 import com.ronimus.marquee.data.FallbackMode
+import com.ronimus.marquee.data.LibraryRepository
 import com.ronimus.marquee.data.defaultPlayer
 import com.ronimus.marquee.data.externalOption
 import com.ronimus.marquee.data.ScanState
@@ -143,7 +144,7 @@ fun SettingsScreen(vm: AppViewModel) {
             ) { organizeChooser = vm.organizeFolders() }
         }
         item {
-            SettingRow("Remove Archos leftovers", "Finds the .archos.nfo and -poster/-fanart.archos.jpg files an old player app left beside your videos. Shows the count before deleting.") { vm.findLeftovers() }
+            SettingRow("Remove leftover files", "Archos player files, .nfo files Marquee left where a video used to be, and empty folders. Shows what it found before deleting.") { vm.findLeftovers() }
         }
         item {
             val st by vm.auditStatus.collectAsState()
@@ -663,12 +664,18 @@ private fun CleanupDialogs(vm: AppViewModel, ui: AppViewModel.CleanupUi) {
         is AppViewModel.CleanupUi.Finding -> ProgressDialog("Looking…", 0, 0, "Checked ${ui.seen} files", "Nothing is deleted yet.")
         is AppViewModel.CleanupUi.Confirm -> AlertDialog(
             onDismissRequest = { vm.dismissCleanup() },
-            title = { Text(if (ui.items.isEmpty()) "Nothing to remove" else "Delete ${ui.items.size} Archos files?") },
+            title = { Text(if (ui.items.isEmpty()) "Nothing to remove" else "Delete ${ui.items.size} leftovers?") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()).widthIn(max = 640.dp)) {
-                    val nfo = ui.items.count { it.path.endsWith(".nfo", true) }
-                    Text("$nfo .archos.nfo and ${ui.items.size - nfo} .archos.jpg files. Marquee doesn't use them; your videos, subtitles, other artwork and Marquee's own .nfo files aren't touched. This can't be undone.")
-                    ListBlock("Examples", ui.items.take(30).map { it.path }, limit = 30)
+                    val by = ui.items.groupBy { it.kind }
+                    Text("Archos files: ${by[LibraryRepository.LeftoverKind.ARCHOS]?.size ?: 0}   " +
+                        "Old .nfo files Marquee wrote: ${by[LibraryRepository.LeftoverKind.ORPHAN_NFO]?.size ?: 0}   " +
+                        "Empty folders: ${by[LibraryRepository.LeftoverKind.EMPTY_FOLDER]?.size ?: 0}")
+                    Text("Videos, subtitles, artwork and any .nfo from another program are never touched. Each item is checked again just before it's deleted. This can't be undone.",
+                        color = TextDim, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+                    ListBlock("Old .nfo files", by[LibraryRepository.LeftoverKind.ORPHAN_NFO].orEmpty().map { it.path }, limit = 200)
+                    ListBlock("Empty folders", by[LibraryRepository.LeftoverKind.EMPTY_FOLDER].orEmpty().map { it.path }, limit = 200)
+                    ListBlock("Archos files (examples)", by[LibraryRepository.LeftoverKind.ARCHOS].orEmpty().take(20).map { it.path }, limit = 20)
                 }
             },
             confirmButton = { if (ui.items.isNotEmpty()) TextButton(onClick = { vm.deleteLeftovers(ui.items) }) { Text("Delete ${ui.items.size}") } },

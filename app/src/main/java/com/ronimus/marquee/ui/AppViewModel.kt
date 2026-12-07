@@ -576,7 +576,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         cleanupJob = viewModelScope.launch {
             _cleanupUi.value = CleanupUi.Finding(0)
             _cleanupUi.value = try {
-                CleanupUi.Confirm(c.library.findArchosLeftovers { _cleanupUi.value = CleanupUi.Finding(it) })
+                CleanupUi.Confirm(c.library.findLeftovers { _cleanupUi.value = CleanupUi.Finding(it) })
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 CleanupUi.Done(0, listOf(e.message ?: e.javaClass.simpleName))
             }

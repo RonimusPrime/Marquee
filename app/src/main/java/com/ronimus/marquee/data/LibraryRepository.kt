@@ -141,6 +141,16 @@ class LibraryRepository(
      * after the rename has finished.
      */
     private data class Remap(val movie: Movie, val atMs: Long)
+
+    /** Where [path] is after [moves] (folder moves first, then files addressed by their new folder). */
+    private fun afterMoves(path: String?, moves: List<FileMove>): String? {
+        var p = path ?: return null
+        for (m in moves) {
+            if (m.isFolder) { if (p.startsWith(m.from + "/")) p = m.to + p.removePrefix(m.from) }
+            else if (p == m.from) p = m.to
+        }
+        return p
+    }
     private val remaps = java.util.concurrent.ConcurrentHashMap<String, Remap>()
     private val idRedirects = java.util.concurrent.ConcurrentHashMap<String, String>()
     /** Renamed shows, keyed by their old id; same lifetime rules as [remaps]. */
@@ -190,7 +200,9 @@ class LibraryRepository(
         // the folder's film when it holds just one, and aren't a folder to scan.
         val subsDirs = entries.filter { it.isDirectory && it.name.lowercase() in SUBS_DIRS }
         val singleVideo = files.count { FilenameParser.isVideo(it.name) } == 1
-        val folderSubs = if (!singleVideo) emptyList() else subsDirs.flatMap { d ->
+        val videoStems = files.filter { FilenameParser.isVideo(it.name) }.map { it.name.substringBeforeLast('.').lowercase() }
+        val looseSubs = if (!singleVideo) emptyList() else subtitleNames.filter { n -> videoStems.none { n.lowercase().startsWith(it) } }
+        val folderSubs = if (!singleVideo) emptyList() else looseSubs + subsDirs.flatMap { d ->
             runCatching { fs.list(src.host, src.share, if (dir.isEmpty()) d.name else "$dir/${d.name}") }.getOrDefault(emptyList())
                 .filter { !it.isDirectory && FilenameParser.isSubtitle(it.name) }.map { "${d.name}/${it.name}" }
         }
@@ -646,7 +658,7 @@ class LibraryRepository(
         val title = m.tmdbTitle ?: t.title
         val year = m.year ?: t.year
         val (path, isShow) = when (t) {
-            is Movie -> (f.nfo ?: (f.path.substringBeforeLast('.') + ".nfo")) to false
+            is Movie -> (f.nfo?.takeIf { pool.exists(f.host, f.share, it) } ?: (f.path.substringBeforeLast('.') + ".nfo")) to false
             is Show -> (t.episodes.firstNotNullOfOrNull { e -> e.file.nfo?.takeIf { it.substringAfterLast('/').equals("tvshow.nfo", true) } }
                 ?: showOwnFolder(t)?.let { "$it/tvshow.nfo" }
                 ?: return NfoOutcome.Skipped("episodes aren't in a folder of their own")) to true
@@ -736,44 +748,76 @@ class LibraryRepository(
         "\\\\${target.host}\\${target.share}\\" + path.replace('/', '\\')
     }
 
-    // --- Leftovers from the Archos player app: "<name>.archos.nfo", "<name>-poster.archos.jpg", "-fanart.archos.jpg".
+    // --- Leftover files: Archos player files, .nfo files Marquee wrote whose video has moved on, empty folders.
 
-    data class Leftover(val host: String, val share: String, val path: String)
+    enum class LeftoverKind { ARCHOS, ORPHAN_NFO, EMPTY_FOLDER }
+    data class Leftover(val host: String, val share: String, val path: String, val kind: LeftoverKind)
 
     private fun isArchosLeftover(name: String): Boolean {
         val n = name.lowercase()
         return n.endsWith(".archos.nfo") || ARCHOS_ART.matches(n)
     }
 
-    /** Every Archos leftover on the NAS folders. Read-only. */
-    suspend fun findArchosLeftovers(onProgress: (Int) -> Unit): List<Leftover> = withContext(Dispatchers.IO) {
+    /** A .nfo Marquee wrote (marker inside) with no video of that name beside it. */
+    private fun isOrphanMarqueeNfo(host: String, share: String, path: String, siblings: List<String>): Boolean {
+        val name = path.substringAfterLast('/')
+        if (!name.endsWith(".nfo", true) || name.equals("tvshow.nfo", true) || name.equals("movie.nfo", true) || isArchosLeftover(name)) return false
+        val stem = name.substringBeforeLast('.').lowercase()
+        if (siblings.any { FilenameParser.isVideo(it) && it.substringBeforeLast('.').lowercase() == stem }) return false
+        val text = runCatching { pool.readAll(host, share, path) }.getOrNull()?.takeIf { it.size < 64 * 1024 }?.decodeToString() ?: return false
+        return text.contains(NfoWriter.MARKER)
+    }
+
+    /** Every leftover on the NAS folders. Read-only. */
+    suspend fun findLeftovers(onProgress: (Int) -> Unit): List<Leftover> = withContext(Dispatchers.IO) {
         val out = mutableListOf<Leftover>()
         var seen = 0
         for (src in settings.current.sources.filter { it.type == com.ronimus.marquee.model.SourceType.SMB }.distinctBy { "${it.host}|${it.share}|${it.path}" }) {
+            val root = src.path.trim('/')
             fun walkAll(dir: String, depth: Int) {
                 if (depth > 12) return
-                for (e in pool.list(src.host, src.share, dir)) {
+                val entries = pool.list(src.host, src.share, dir).filter { !it.name.startsWith(".") && !it.name.equals("\$RECYCLE.BIN", true) && !it.name.equals("System Volume Information", true) }
+                if (entries.isEmpty() && dir.isNotEmpty() && dir != root) { out += Leftover(src.host, src.share, dir, LeftoverKind.EMPTY_FOLDER); return }
+                val names = entries.filter { !it.isDirectory }.map { it.name }
+                for (e in entries) {
                     coroutineContext.ensureActive()
-                    if (e.name.startsWith(".") || e.name.equals("\$RECYCLE.BIN", true)) continue
                     val p = if (dir.isEmpty()) e.name else "$dir/${e.name}"
-                    if (e.isDirectory) walkAll(p, depth + 1)
-                    else if (isArchosLeftover(e.name)) out += Leftover(src.host, src.share, p)
+                    when {
+                        e.isDirectory -> walkAll(p, depth + 1)
+                        isArchosLeftover(e.name) -> out += Leftover(src.host, src.share, p, LeftoverKind.ARCHOS)
+                        isOrphanMarqueeNfo(src.host, src.share, p, names) -> out += Leftover(src.host, src.share, p, LeftoverKind.ORPHAN_NFO)
+                    }
                     if (++seen % 500 == 0) onProgress(seen)
                 }
             }
-            walkAll(src.path.trim('/'), 0)
+            walkAll(root, 0)
         }
         out.distinct()
     }
 
-    /** Deletes the confirmed leftovers; returns the ones that couldn't be deleted. Only Archos names are ever touched. */
+    /**
+     * Deletes the confirmed leftovers, re-checking each just before: only Archos names, only .nfo files
+     * Marquee wrote with still no video beside them, and folders only if empty (rmdir refuses otherwise).
+     */
     suspend fun deleteLeftovers(items: List<Leftover>, onProgress: (Int, Int) -> Unit): List<String> = withContext(Dispatchers.IO) {
         val failed = mutableListOf<String>()
-        items.forEachIndexed { i, l ->
+        // Files first, so folders they emptied can go too; deepest folders first.
+        val ordered = items.filter { it.kind != LeftoverKind.EMPTY_FOLDER } + items.filter { it.kind == LeftoverKind.EMPTY_FOLDER }.sortedByDescending { it.path.count { c -> c == '/' } }
+        ordered.forEachIndexed { i, l ->
             coroutineContext.ensureActive()
-            onProgress(i + 1, items.size)
-            check(isArchosLeftover(l.path.substringAfterLast('/'))) { "Refusing to delete ${l.path}" }
-            try { pool.deleteFile(l.host, l.share, l.path) } catch (e: Exception) {
+            onProgress(i + 1, ordered.size)
+            try {
+                when (l.kind) {
+                    LeftoverKind.ARCHOS -> { check(isArchosLeftover(l.path.substringAfterLast('/'))) { "not an Archos file" }; pool.deleteFile(l.host, l.share, l.path) }
+                    LeftoverKind.ORPHAN_NFO -> {
+                        val dir = l.path.substringBeforeLast('/', "")
+                        val siblings = pool.list(l.host, l.share, dir).filter { !it.isDirectory }.map { it.name }
+                        check(isOrphanMarqueeNfo(l.host, l.share, l.path, siblings)) { "its video is back, kept" }
+                        pool.deleteFile(l.host, l.share, l.path)
+                    }
+                    LeftoverKind.EMPTY_FOLDER -> pool.rmdir(l.host, l.share, l.path)
+                }
+            } catch (e: Exception) {
                 failed += "${l.path}: ${e.message ?: e.javaClass.simpleName}"
                 if (failed.size >= 5 && failed.size == i + 1) return@withContext failed // read-only share: stop early
             }
@@ -862,11 +906,14 @@ class LibraryRepository(
                 .map { old -> plan.moves.firstOrNull { it.isFolder && old.startsWith(it.from + "/") }?.let { m -> m.to + old.removePrefix(m.from) } ?: old },
             localPoster = mapArt(f.localPoster),
             localBackdrop = mapArt(f.localBackdrop),
+            // The .nfo moved with the video (or its folder); pointing at the old place made the next
+            // .nfo write recreate it there.
+            nfo = afterMoves(f.nfo, plan.moves),
         )
         val versionKeys = mutableMapOf<String, String>()
         val newVersions = movie.versions.map { v ->
             val to = plan.newVersionPaths[v.path] ?: return@map v
-            val moved = v.copy(key = "${v.share}/$to".lowercase(), path = to, subtitles = plan.versionSubtitles[v.path] ?: v.subtitles,
+            val moved = v.copy(key = "${v.share}/$to".lowercase(), path = to, subtitles = plan.versionSubtitles[v.path] ?: v.subtitles, nfo = afterMoves(v.nfo, plan.moves),
                 localPoster = mapArt(v.localPoster), localBackdrop = mapArt(v.localBackdrop))
             versionKeys[v.key] = moved.key
             moved
@@ -947,6 +994,7 @@ class LibraryRepository(
                 key = newKey, path = newPath,
                 subtitles = plan.newSubtitles[e.file.path] ?: e.file.subtitles,
                 localPoster = mapArt(e.file.localPoster), localBackdrop = mapArt(e.file.localBackdrop),
+                nfo = afterMoves(e.file.nfo, plan.allSteps),
             ))
         }
         val newId = FilenameParser.showId(show.displayTitle)

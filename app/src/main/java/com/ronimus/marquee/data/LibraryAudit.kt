@@ -83,6 +83,7 @@ object LibraryAudit {
                 val folderOwned = stems.size == 1
                 inDir.filter { f ->
                     val n = f.path.substringAfterLast('/')
+                    if (folderOwned && FilenameParser.isSubtitle(n)) return@filter false
                     val ext = FilenameParser.extension(n)
                     (FilenameParser.isSubtitle(n) || ext == "nfo") && !n.equals("tvshow.nfo", true) &&
                         !(ext == "nfo" && n.equals("movie.nfo", true) && folderOwned) &&
