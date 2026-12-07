@@ -16,8 +16,9 @@ import java.io.IOException
 
 /** smb://host/share/path/to/file.mkv — path segments are URI-encoded. */
 object SmbUri {
+    /** smb://host/share/path, or local://local/<sourceId>/path for device folders. */
     fun build(host: String, share: String, path: String): Uri = Uri.Builder()
-        .scheme("smb")
+        .scheme(if (host == LocalFs.HOST) "local" else "smb")
         .encodedAuthority(Uri.encode(host, ":[]"))
         .appendPath(share)
         .apply { path.trim('/').split('/').filter { it.isNotEmpty() }.forEach { appendPath(it) } }
@@ -26,7 +27,7 @@ object SmbUri {
     data class Parts(val host: String, val share: String, val path: String)
 
     fun parse(uri: Uri): Parts {
-        require(uri.scheme == "smb") { "Not an smb:// URI: $uri" }
+        require(uri.scheme == "smb" || uri.scheme == "local") { "Not an smb:// or local:// URI: $uri" }
         val segs = uri.pathSegments
         require(uri.host != null && segs.isNotEmpty()) { "Malformed smb:// URI: $uri" }
         return Parts(uri.host!!, segs[0], segs.drop(1).joinToString("/"))
@@ -127,11 +128,47 @@ class SmbDataSource(private val pool: SmbPool) : BaseDataSource(/* isNetwork = *
         }
     }
 
-    class Factory(private val pool: SmbPool) : DataSource.Factory {
-        override fun createDataSource(): DataSource = SmbDataSource(pool)
+    /** Routes smb:// to SMB, local:// to device storage, anything else (e.g. content://) to Media3's default. */
+    class Factory(private val context: android.content.Context, private val fs: MediaFs) : DataSource.Factory {
+        override fun createDataSource(): DataSource = RoutingDataSource(context, fs)
     }
 
     companion object {
         const val BUFFER = 1 shl 20
+    }
+}
+
+@OptIn(UnstableApi::class)
+private class RoutingDataSource(context: android.content.Context, private val fs: MediaFs) : DataSource {
+    private val smb = SmbDataSource(fs.smb)
+    private val other = androidx.media3.datasource.DefaultDataSource(context, false)
+    private var active: DataSource? = null
+    private var originalUri: Uri? = null
+
+    override fun addTransferListener(transferListener: androidx.media3.datasource.TransferListener) {
+        smb.addTransferListener(transferListener)
+        other.addTransferListener(transferListener)
+    }
+
+    override fun open(dataSpec: DataSpec): Long {
+        originalUri = dataSpec.uri
+        return when (dataSpec.uri.scheme) {
+            "smb" -> smb.also { active = it }.open(dataSpec)
+            "local" -> {
+                val p = SmbUri.parse(dataSpec.uri)
+                val content = try { fs.local.documentUri(p.share, p.path) } catch (e: Exception) {
+                    throw DataSourceException(e, PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND)
+                }
+                other.also { active = it }.open(dataSpec.buildUpon().setUri(content).build())
+            }
+            else -> other.also { active = it }.open(dataSpec)
+        }
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int = active!!.read(buffer, offset, length)
+    override fun getUri(): Uri? = originalUri
+    override fun getResponseHeaders(): Map<String, List<String>> = active?.responseHeaders ?: emptyMap()
+    override fun close() {
+        try { active?.close() } finally { active = null }
     }
 }

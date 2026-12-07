@@ -18,8 +18,18 @@ enum class SortOrder(val label: String) { ADDED("Recently added"), TITLE("A–Z"
 
 data class Row(val title: String, val items: List<Title>)
 
-/** Movies from one TMDB collection that are in the library. */
-data class MovieCollection(val id: Int, val name: String, val poster: String?, val backdrop: String?, val movies: List<Movie>)
+/**
+ * A group of titles: a TMDB movie collection ("tmdb:<id>") or one the user made ("user:<id>"),
+ * which can mix movies and shows.
+ */
+data class MovieCollection(val id: String, val name: String, val poster: String?, val backdrop: String?, val titles: List<Title>) {
+    val isUser: Boolean get() = id.startsWith("user:")
+    val countLabel: String get() = when {
+        titles.all { it is Movie } -> "${titles.size} films"
+        titles.all { it is Show } -> "${titles.size} shows"
+        else -> "${titles.size} titles"
+    }
+}
 
 /** What "Play" means for a title right now: the file and where to start. */
 data class PlayTarget(val title: Title, val episode: Episode?, val startMs: Long) {
@@ -29,6 +39,7 @@ data class PlayTarget(val title: Title, val episode: Episode?, val startMs: Long
 object Rows {
     const val WATCHED_FRACTION = 0.92f
     private const val ROW_LIMIT = 40
+    private val ALWAYS_SHOWN_GENRES = setOf("Documentary")
 
     fun isWatched(positionMs: Long, durationMs: Long): Boolean =
         durationMs > 0 && (positionMs >= durationMs * WATCHED_FRACTION ||
@@ -54,10 +65,10 @@ object Rows {
             .takeIf { it.size >= 5 }
             ?.let { rows += Row("Top Rated", it) }
         val byGenre = pool.flatMap { t -> t.meta?.genres.orEmpty().map { it to t } }.groupBy({ it.first }, { it.second })
-        byGenre.entries.filter { it.value.size >= 3 }
-            .sortedByDescending { it.value.size }
-            .take(12)
-            .forEach { (genre, titles) -> rows += Row(genre, titles.sortedByDescending { it.addedMs }.take(ROW_LIMIT)) }
+        val genreRows = byGenre.entries.filter { it.value.size >= 3 }.sortedByDescending { it.value.size }.take(12).map { it.key }.toMutableList()
+        // Documentaries are easy to lose among bigger genres; always give them a row when there are any.
+        byGenre.keys.filter { it in ALWAYS_SHOWN_GENRES && it !in genreRows }.forEach { genreRows += it }
+        genreRows.forEach { genre -> rows += Row(if (genre == "Documentary") "Documentaries" else genre, byGenre.getValue(genre).sortedByDescending { it.addedMs }.take(ROW_LIMIT)) }
         rows += Row("A–Z", pool.sortedBy { sortKey(it.displayTitle) })
         // Lazy lists crash on duplicate keys; guard against a title appearing twice in a row or two rows sharing a name.
         return rows.map { it.copy(items = it.items.distinctBy { t -> t.id }) }
@@ -116,20 +127,27 @@ object Rows {
         }
     }
 
-    /** Collections with at least two films in the library, biggest first; films in release order. */
-    fun collections(library: Library, state: UserState): List<MovieCollection> =
-        library.movies.filter { it.meta?.collectionId != null && !state.isHidden(it.id) }
+    /** TMDB collections with 2+ films in the library, then the user's own collections. */
+    fun collections(library: Library, state: UserState): List<MovieCollection> {
+        val tmdb = library.movies.filter { it.meta?.collectionId != null && !state.isHidden(it.id) }
             .groupBy { it.meta!!.collectionId!! }
             .filterValues { it.size >= 2 }
             .map { (id, movies) ->
                 val m = movies.first().meta!!
                 MovieCollection(
-                    id, (m.collectionName ?: movies.first().displayTitle).removeSuffix(" Collection").trim() + " Collection",
+                    "tmdb:$id", (m.collectionName ?: movies.first().displayTitle).removeSuffix(" Collection").trim() + " Collection",
                     m.collectionPoster ?: movies.first().posterUrl, m.collectionBackdrop,
                     movies.sortedBy { it.displayYear ?: 9999 },
                 )
             }
-            .sortedWith(compareByDescending<MovieCollection> { it.movies.size }.thenBy { it.name })
+            .sortedWith(compareByDescending<MovieCollection> { it.titles.size }.thenBy { it.name })
+        val byId = library.titles.associateBy { it.id }
+        val user = state.collections.filterValues { !it.deleted }.map { (id, c) ->
+            val titles = c.titleIds.mapNotNull { byId[it] }.filterNot { state.isHidden(it.id) }
+            MovieCollection(id, c.name, titles.firstOrNull()?.posterUrl, titles.firstOrNull()?.backdropUrl, titles)
+        }.sortedBy { it.name.lowercase() }
+        return user + tmdb
+    }
 
     fun sortKey(title: String): String =
         FilenameParser.normalize(title).removePrefix("the ").removePrefix("a ").removePrefix("an ")

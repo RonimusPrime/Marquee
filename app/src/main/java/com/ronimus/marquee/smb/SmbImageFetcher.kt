@@ -20,7 +20,7 @@ import okio.Buffer
 class SmbImageFetcher(
     private val uri: Uri,
     private val options: Options,
-    private val pool: SmbPool,
+    private val fs: MediaFs,
     private val diskCache: DiskCache?,
 ) : Fetcher {
 
@@ -40,7 +40,7 @@ class SmbImageFetcher(
         }
 
         val p = SmbUri.parse(uri)
-        val bytes = pool.readAll(p.host, p.share, p.path)
+        val bytes = fs.readAll(p.host, p.share, p.path)
 
         if (diskCache != null && writeCache) {
             diskCache.openEditor(key)?.let { editor ->
@@ -61,9 +61,9 @@ class SmbImageFetcher(
         SourceResult(source = ImageSource(Buffer().write(bytes), options.context), mimeType = null, dataSource = DataSource.NETWORK)
     }
 
-    class Factory(private val pool: SmbPool) : Fetcher.Factory<Uri> {
+    class Factory(private val fs: MediaFs) : Fetcher.Factory<Uri> {
         override fun create(data: Uri, options: Options, imageLoader: ImageLoader): Fetcher? =
-            if (data.scheme == "smb") SmbImageFetcher(data, options, pool, imageLoader.diskCache) else null
+            if (data.scheme == "smb" || data.scheme == "local") SmbImageFetcher(data, options, fs, imageLoader.diskCache) else null
     }
 
 }

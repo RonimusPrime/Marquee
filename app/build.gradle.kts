@@ -25,6 +25,8 @@ android {
         // App-level OpenSubtitles key (identifies Marquee, like Nova's built-in key), from a CI secret.
         val osKey = (System.getenv("OPENSUBTITLES_API_KEY") ?: "").replace("\"", "")
         buildConfigField("String", "OPENSUBTITLES_API_KEY", "\"$osKey\"")
+        buildConfigField("String", "TRAKT_CLIENT_ID", "\"${(System.getenv("TRAKT_CLIENT_ID") ?: "").replace("\"", "")}\"")
+        buildConfigField("String", "TRAKT_CLIENT_SECRET", "\"${(System.getenv("TRAKT_CLIENT_SECRET") ?: "").replace("\"", "")}\"")
     }
 
     signingConfigs {

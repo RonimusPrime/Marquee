@@ -52,6 +52,7 @@ class LibraryRepository(
     private val pool: SmbPool,
     private val settings: SettingsStore,
     private val http: OkHttpClient,
+    private val fs: com.ronimus.marquee.smb.MediaFs,
 ) {
     private val store = JsonFile(File(dir, "library.json"), Library.serializer())
     private val _library = MutableStateFlow(store.read() ?: Library())
@@ -163,7 +164,7 @@ class LibraryRepository(
     ) {
         coroutineContext.ensureActive()
         if (depth > MAX_DEPTH) return
-        val entries = pool.list(src.host, src.share, dir)
+        val entries = fs.list(src.host, src.share, dir)
         val files = entries.filter { !it.isDirectory }
         val subtitleNames = files.filter { FilenameParser.isSubtitle(it.name) }.map { it.name }
         val images = files.filter { it.name.substringAfterLast('.').lowercase() in IMAGE_EXTENSIONS }
@@ -416,6 +417,7 @@ class LibraryRepository(
         val file = lib.movies.firstOrNull { it.file.key == fileKey }?.file
             ?: lib.shows.flatMap { it.episodes }.firstOrNull { it.file.key == fileKey }?.file
             ?: throw IllegalStateException("Video no longer in the library")
+        fs.requireNas(file.host, "Saving downloaded subtitles")
         val stem = file.path.substringBeforeLast('.')
         val lang = language.lowercase().filter { it.isLetter() }.take(3).ifEmpty { "und" }
         var path = "$stem.$lang.srt"
@@ -433,6 +435,7 @@ class LibraryRepository(
     /** The movie's video plus its subtitles and same-name artwork: exactly what Delete would remove. */
     suspend fun filesToDelete(movie: Movie): List<String> = withContext(Dispatchers.IO) {
         val f = movie.file
+        fs.requireNas(f.host, "Deleting files")
         val dir = f.path.substringBeforeLast('/', "")
         val stem = f.fileName.substringBeforeLast('.')
         val companions = pool.list(f.host, f.share, dir).filter { !it.isDirectory }.map { it.name }.filter { name ->
@@ -486,6 +489,7 @@ class LibraryRepository(
     /** Lists the video's folder and plans the rename, for the preview. */
     suspend fun planRename(movie: Movie, ownFolder: Boolean): RenamePlan = withContext(Dispatchers.IO) {
         val f = movie.file
+        fs.requireNas(f.host, "Renaming files")
         val src = settings.current.sources.firstOrNull { it.id == f.sourceId } ?: throw IllegalStateException("Its source folder was removed")
         val dir = f.path.substringBeforeLast('/', "")
         val names = pool.list(f.host, f.share, dir).filter { !it.isDirectory }.map { it.name }
@@ -549,6 +553,7 @@ class LibraryRepository(
 
     suspend fun planShowRename(show: Show): ShowRenamePlan = withContext(Dispatchers.IO) {
         val first = show.episodes.first().file
+        fs.requireNas(first.host, "Renaming files")
         val src = settings.current.sources.firstOrNull { it.id == first.sourceId } ?: throw IllegalStateException("Its source folder was removed")
         if (show.episodes.any { it.file.sourceId != first.sourceId }) throw IllegalStateException("This show spans several folders; rename isn't supported for it")
         val dirs = show.episodes.map { it.file.path.substringBeforeLast('/', "") }.distinct()

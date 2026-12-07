@@ -2,7 +2,6 @@ package com.ronimus.marquee.stream
 
 import android.net.Uri
 import android.util.Log
-import com.ronimus.marquee.smb.SmbPool
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.IOException
@@ -24,7 +23,7 @@ import java.util.concurrent.atomic.AtomicLong
  * password to another app. Through this server any player works (MX, Just Player, Kodi, mpv) and
  * credentials never leave Marquee. Bound to loopback only; each file gets an unguessable token.
  */
-class LocalStreamServer(private val pool: SmbPool) {
+class LocalStreamServer(private val fs: com.ronimus.marquee.smb.MediaFs) {
 
     private data class Entry(val host: String, val share: String, val path: String)
 
@@ -104,13 +103,13 @@ class LocalStreamServer(private val pool: SmbPool) {
 
     private fun serve(entry: Entry, headOnly: Boolean, rangeHeader: String?, out: OutputStream) {
         val file = try {
-            pool.openRead(entry.host, entry.share, entry.path)
+            fs.open(entry.host, entry.share, entry.path)
         } catch (e: Exception) {
             Log.w(TAG, "open failed: ${entry.path}", e)
             return respondStatus(out, 502, "Bad Gateway")
         }
         file.use { f ->
-            val size = pool.size(f)
+            val size = f.size
             val mime = HttpRange.mimeType(entry.path)
             val (status, range) = when (val r = HttpRange.parse(rangeHeader, size)) {
                 RangeResult.Full -> "200 OK" to ByteRange(0, size - 1)

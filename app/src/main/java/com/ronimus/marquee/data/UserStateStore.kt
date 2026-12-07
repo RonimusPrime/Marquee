@@ -2,6 +2,7 @@ package com.ronimus.marquee.data
 
 import android.util.Log
 import com.ronimus.marquee.model.Favorite
+import com.ronimus.marquee.model.CustomCollection
 import com.ronimus.marquee.model.Progress
 import com.ronimus.marquee.model.UserState
 import com.ronimus.marquee.smb.SmbPool
@@ -63,6 +64,28 @@ class UserStateStore(
         s.copy(hidden = s.hidden.mapValues { Favorite(false, now) })
     }
 
+    fun createCollection(name: String, firstTitleId: String?): String {
+        val id = "user:" + java.util.UUID.randomUUID().toString().take(8)
+        mutate { s -> s.copy(collections = s.collections + (id to CustomCollection(name.trim(), listOfNotNull(firstTitleId), System.currentTimeMillis()))) }
+        return id
+    }
+
+    fun toggleInCollection(collectionId: String, titleId: String) = mutate { s ->
+        val c = s.collections[collectionId] ?: return@mutate s
+        val ids = if (titleId in c.titleIds) c.titleIds - titleId else c.titleIds + titleId
+        s.copy(collections = s.collections + (collectionId to c.copy(titleIds = ids, updatedMs = System.currentTimeMillis())))
+    }
+
+    fun renameCollection(collectionId: String, name: String) = mutate { s ->
+        val c = s.collections[collectionId] ?: return@mutate s
+        s.copy(collections = s.collections + (collectionId to c.copy(name = name.trim(), updatedMs = System.currentTimeMillis())))
+    }
+
+    fun deleteCollection(collectionId: String) = mutate { s ->
+        val c = s.collections[collectionId] ?: return@mutate s
+        s.copy(collections = s.collections + (collectionId to c.copy(deleted = true, titleIds = emptyList(), updatedMs = System.currentTimeMillis())))
+    }
+
     fun toggleFavorite(titleId: String) = mutate { s ->
         s.copy(favorites = s.favorites + (titleId to Favorite(!s.isFavorite(titleId), System.currentTimeMillis())))
     }
@@ -109,7 +132,7 @@ class UserStateStore(
 
     suspend fun syncNow() = syncLock.withLock {
         val s = settings.current
-        val target = s.sources.firstOrNull()
+        val target = s.sources.firstOrNull { it.type == com.ronimus.marquee.model.SourceType.SMB }
         if (!s.syncViaNas || target == null) return@withLock
         try {
             val remote = if (pool.exists(target.host, target.share, REMOTE_PATH)) {

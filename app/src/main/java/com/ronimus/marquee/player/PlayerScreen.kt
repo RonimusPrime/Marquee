@@ -176,7 +176,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
 
     val player = remember {
         ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true))
-            .setMediaSourceFactory(DefaultMediaSourceFactory(SmbDataSource.Factory(container.smb)))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(SmbDataSource.Factory(context, container.fs)))
             .setSeekBackIncrementMs(settings.skipSeconds * 1000L)
             .setSeekForwardIncrementMs(settings.skipSeconds * 1000L)
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
@@ -258,7 +258,15 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
     DisposableEffect(player) {
         var checkedItem = -1
         var lastIndex = player.currentMediaItemIndex
+        fun pct(): Float = player.duration.takeIf { it > 0 && it != C.TIME_UNSET }?.let { player.currentPosition * 100f / it } ?: 0f
+        fun keyAt(i: Int) = queue.getOrNull(i)?.key
         val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                val key = keyAt(player.currentMediaItemIndex) ?: return
+                if (isPlaying) vm.scrobble("start", request.titleId, key, pct())
+                else if (player.playbackState != Player.STATE_ENDED) vm.scrobble("pause", request.titleId, key, pct())
+            }
+
             override fun onTracksChanged(tracks: Tracks) {
                 val idx = player.currentMediaItemIndex
                 if (idx == checkedItem || tracks.groups.isEmpty()) return
@@ -278,7 +286,10 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
-                    queue.getOrNull(lastIndex)?.let { vm.recordProgress(it.key, 1, 1) } // finished → watched
+                    queue.getOrNull(lastIndex)?.let {
+                        vm.recordProgress(it.key, 1, 1) // finished → watched
+                        vm.scrobble("stop", request.titleId, it.key, 100f)
+                    }
                     if (tweaks.sleepMinutes == -1) {
                         player.pause()
                         tweaks.sleepMinutes = 0
@@ -290,7 +301,10 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
 
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_ENDED) {
-                    queue.getOrNull(player.currentMediaItemIndex)?.let { vm.recordProgress(it.key, 1, 1) }
+                    queue.getOrNull(player.currentMediaItemIndex)?.let {
+                        vm.recordProgress(it.key, 1, 1)
+                        vm.scrobble("stop", request.titleId, it.key, 100f)
+                    }
                     vm.back()
                 }
             }
@@ -306,6 +320,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
         player.addListener(listener)
         onDispose {
             saveProgress()
+            if (player.playbackState != Player.STATE_ENDED) keyAt(player.currentMediaItemIndex)?.let { vm.scrobble("stop", request.titleId, it, pct()) }
             player.removeListener(listener)
             player.release()
             runCatching { equalizer?.release() }

@@ -212,7 +212,7 @@ fun CollectionCard(c: MovieCollection, cardWidth: Int, onClick: () -> Unit) {
                 Text(c.name, color = Color.White, fontWeight = FontWeight.SemiBold, modifier = Modifier.align(Alignment.Center).padding(8.dp), maxLines = 4)
                 c.poster?.let { AsyncImage(com.ronimus.marquee.ArtworkWarmer.cardUrl(it), c.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
                 Text(
-                    "${c.movies.size} films", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                    c.countLabel, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp).background(Color(0xCC000000), RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
                 )
             }

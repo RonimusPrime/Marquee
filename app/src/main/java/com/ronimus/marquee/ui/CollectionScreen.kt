@@ -18,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -33,14 +34,24 @@ import com.ronimus.marquee.data.Rows
 
 /** All films of one collection in release order, with "Play next" for the first unwatched. */
 @Composable
-fun CollectionScreen(vm: AppViewModel, id: Int) {
+fun CollectionScreen(vm: AppViewModel, id: String) {
     val library by vm.library.collectAsState()
     val state by vm.userState.collectAsState()
     val collection = remember(library, state) { Rows.collections(library, state).firstOrNull { it.id == id } }
         ?: return EmptyState("Collection not found", "Its films may have been removed or re-matched.", "Back") { vm.back() }
     val isTv = LocalIsTv.current
+    var renaming by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    if (renaming) {
+        var name by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(collection.name) }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { renaming = false },
+            title = { Text("Rename collection") },
+            text = { androidx.compose.material3.OutlinedTextField(name, { name = it }, singleLine = true) },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { if (name.isNotBlank()) vm.renameCollection(collection.id, name); renaming = false }) { Text("Save") } },
+        )
+    }
     val cardWidth = if (isTv) 140 else 110
-    val next = collection.movies.firstOrNull { !Rows.watched(it, state) } ?: collection.movies.first()
+    val next = collection.titles.firstOrNull { !Rows.watched(it, state) } ?: collection.titles.firstOrNull()
 
     Box(Modifier.fillMaxSize().background(Surface)) {
         collection.backdrop?.let { AsyncImage(it, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().alpha(0.3f)) }
@@ -54,14 +65,18 @@ fun CollectionScreen(vm: AppViewModel, id: Int) {
                 Column(Modifier.statusBarsPadding()) {
                     TopNav(vm)
                     Text(collection.name, color = Color.White, fontSize = if (isTv) 34.sp else 26.sp, fontWeight = FontWeight.Black, modifier = Modifier.padding(top = 12.dp))
-                    Text("${collection.movies.size} films in your library", color = TextDim, fontSize = 14.sp)
-                    ActionButton(
-                        "Play ${next.displayTitle}", Icons.Filled.PlayArrow, { vm.play(next) }, primary = true,
-                        modifier = Modifier.padding(top = 14.dp, bottom = 8.dp),
-                    )
+                    Text("${collection.countLabel} in your library", color = TextDim, fontSize = 14.sp)
+                    androidx.compose.foundation.layout.Row(Modifier.padding(top = 14.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (next != null) ActionButton("Play ${next.displayTitle}", Icons.Filled.PlayArrow, { vm.play(next) }, primary = true)
+                        if (collection.isUser) {
+                            ActionButton("Rename", null, { renaming = true })
+                            ActionButton("Delete collection", null, { vm.deleteCollection(collection.id) })
+                        }
+                    }
+                    if (collection.titles.isEmpty()) Text("Empty — use \"Add to collection…\" on any movie or show.", color = TextDim)
                 }
             }
-            items(collection.movies, key = { it.id }) { m ->
+            items(collection.titles, key = { it.id }) { m ->
                 Column {
                     PosterCard(m, cardWidth.dp, progressFor(m, state), onClick = { vm.navigate(Screen.Details(m.id)) }, watched = isWatched(m, state))
                     Text(m.displayTitle, color = Color.White, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))

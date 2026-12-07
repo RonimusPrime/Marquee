@@ -72,6 +72,8 @@ class MainActivity : ComponentActivity() {
         (getSystemService(UI_MODE_SERVICE) as UiModeManager).currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
     }
 
+    private val folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> vm.onFolderPicked(uri) }
+
     private val externalPlayer = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         vm.onExternalResult(result.data)
     }
@@ -81,6 +83,15 @@ class MainActivity : ComponentActivity() {
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    vm.folderPickRequests.collect {
+                        try {
+                            folderPicker.launch(null)
+                        } catch (_: ActivityNotFoundException) {
+                            vm.showMessage("This device has no folder picker. On Android TV, use a NAS folder, or a file-manager app that provides one.")
+                        }
+                    }
+                }
                 vm.launches.collect { intent ->
                     try {
                         externalPlayer.launch(intent)

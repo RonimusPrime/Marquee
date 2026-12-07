@@ -34,7 +34,7 @@ class BackupManager(
 
     suspend fun backupNow() = withContext(Dispatchers.IO) {
         val s = settings.current
-        val target = s.sources.firstOrNull() ?: throw IllegalStateException("Add a NAS folder first")
+        val target = s.sources.firstOrNull { it.type == com.ronimus.marquee.model.SourceType.SMB } ?: throw IllegalStateException("Add a NAS folder first")
         val snapshot = ConfigSnapshot(
             settings = s,
             secrets = settings.exportSecrets(),
@@ -48,7 +48,7 @@ class BackupManager(
 
     /** Reads the backup from the first folder's share. Throws if none exists. */
     suspend fun readBackup(): ByteArray = withContext(Dispatchers.IO) {
-        val target = settings.current.sources.firstOrNull()
+        val target = settings.current.sources.firstOrNull { it.type == com.ronimus.marquee.model.SourceType.SMB }
             ?: throw IllegalStateException("Add one NAS folder (with its login) first, so Marquee can reach the backup")
         if (!pool.exists(target.host, target.share, ConfigBackup.REMOTE_PATH)) {
             throw IllegalStateException("No backup found in \\\\${target.host}\\${target.share}\\.marquee")

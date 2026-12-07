@@ -4,6 +4,9 @@ import kotlinx.serialization.Serializable
 
 enum class SourceKind { MOVIES, TV }
 
+/** Where a source lives: an SMB share, or a folder on this device / USB drive (Storage Access Framework). */
+enum class SourceType { SMB, LOCAL }
+
 /** A folder on an SMB share that holds one kind of media. The password lives in [com.ronimus.marquee.data.SecretBox]. */
 @Serializable
 data class Source(
@@ -15,8 +18,13 @@ data class Source(
     val kind: SourceKind,
     val username: String = "",
     val domain: String = "",
+    val type: SourceType = SourceType.SMB,
+    /** For LOCAL: the persisted tree URI and a readable folder name. */
+    val treeUri: String = "",
+    val displayName: String = "",
 ) {
-    val label: String get() = "\\\\$host\\$share" + if (path.isEmpty()) "" else "\\" + path.replace('/', '\\')
+    val label: String get() = if (type == SourceType.LOCAL) "Device: ${displayName.ifBlank { "folder" }}"
+    else "\\\\$host\\$share" + if (path.isEmpty()) "" else "\\" + path.replace('/', '\\')
 }
 
 /**
@@ -147,6 +155,15 @@ data class Progress(
     val inProgress: Boolean get() = !watched && positionMs > 30_000
 }
 
+/** A collection the user made (works for shows too). [deleted] is a tombstone for NAS sync. */
+@Serializable
+data class CustomCollection(
+    val name: String,
+    val titleIds: List<String> = emptyList(),
+    val updatedMs: Long,
+    val deleted: Boolean = false,
+)
+
 /** Favorites keep tombstones ([on] = false) so a removal on one device isn't undone by another. */
 @Serializable
 data class Favorite(val on: Boolean, val updatedMs: Long)
@@ -157,6 +174,8 @@ data class UserState(
     val favorites: Map<String, Favorite> = emptyMap(),
     /** Titles hidden from shelves and search; same tombstone scheme as favorites. */
     val hidden: Map<String, Favorite> = emptyMap(),
+    /** User collections by id; last writer wins per collection. */
+    val collections: Map<String, CustomCollection> = emptyMap(),
 ) {
     fun isFavorite(titleId: String): Boolean = favorites[titleId]?.on == true
     fun isHidden(titleId: String): Boolean = hidden[titleId]?.on == true

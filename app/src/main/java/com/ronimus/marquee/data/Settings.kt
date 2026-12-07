@@ -46,6 +46,9 @@ data class AppSettings(
     /** OpenSubtitles: languages (comma-separated ISO 639-1) and account username; key/password are secrets. */
     val subtitleLanguages: String = "en",
     val openSubtitlesUser: String = "",
+    val traktScrobble: Boolean = true,
+    val traktSyncWatched: Boolean = true,
+    val traktImportWatchlist: Boolean = true,
 )
 
 /**
@@ -95,6 +98,13 @@ class SettingsStore(context: Context) {
     var openSubtitlesPassword: String
         get() = secrets.get("os_password").orEmpty()
         set(value) = secrets.put("os_password", value)
+
+    fun secret(name: String): String = secrets.get(name).orEmpty()
+    fun setSecret(name: String, value: String) = secrets.put(name, value)
+
+    var lastTraktSyncMs: Long
+        get() = prefs.getLong("last_trakt_sync_ms", 0L)
+        set(value) { prefs.edit().putLong("last_trakt_sync_ms", value).apply() }
 
     var lastBackupMs: Long
         get() = prefs.getLong("last_backup_ms", 0L)

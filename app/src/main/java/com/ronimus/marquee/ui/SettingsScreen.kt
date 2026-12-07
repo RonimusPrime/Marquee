@@ -44,6 +44,7 @@ import com.ronimus.marquee.data.externalOption
 import com.ronimus.marquee.data.ScanState
 import com.ronimus.marquee.model.Source
 import com.ronimus.marquee.model.SourceKind
+import com.ronimus.marquee.model.SourceType
 import com.ronimus.marquee.player.ExternalPlayers
 import com.ronimus.marquee.player.PlayerChoice
 import com.ronimus.marquee.smb.DiscoveredNas
@@ -63,6 +64,8 @@ private sealed interface SettingsDialog {
     data object OsUser : SettingsDialog
     data object OsPassword : SettingsDialog
     data object SubLangs : SettingsDialog
+    data object TraktId : SettingsDialog
+    data object TraktSecret : SettingsDialog
 }
 
 @Composable
@@ -71,6 +74,7 @@ fun SettingsScreen(vm: AppViewModel) {
     val scan by vm.scan.collectAsState()
     val syncError by vm.syncError.collectAsState()
     var dialog by remember { mutableStateOf<SettingsDialog?>(null) }
+    var traktIdDraft by remember { mutableStateOf("") }
     val context = LocalContext.current
     val installed = remember { ExternalPlayers.installed(context) }
     val first = remember { FocusRequester() }
@@ -87,7 +91,11 @@ fun SettingsScreen(vm: AppViewModel) {
             item(key = src.id) {
                 SettingRow(
                     "${if (src.kind == SourceKind.TV) "TV" else "Movies"} — ${src.label}",
-                    if (src.username.isBlank()) "Guest access" else "Signed in as ${src.username}",
+                    when {
+                        src.type == SourceType.LOCAL -> "On this device"
+                        src.username.isBlank() -> "Guest access"
+                        else -> "Signed in as ${src.username}"
+                    },
                     modifier = if (i == 0) Modifier.focusRequester(first) else Modifier,
                 ) { dialog = SettingsDialog.EditSource(src) }
             }
@@ -152,6 +160,38 @@ fun SettingsScreen(vm: AppViewModel) {
         }
         item { SettingRow("Subtitle languages", settings.subtitleLanguages + "  ·  e.g. en or en,es") { dialog = SettingsDialog.SubLangs } }
 
+        item { Header("Trakt") }
+        item {
+            val ts by vm.trakt.state.collectAsState()
+            when (val t = ts) {
+                com.ronimus.marquee.data.TraktState.NotConfigured -> SettingRow(
+                    "Trakt app credentials",
+                    "Add TRAKT_CLIENT_ID and TRAKT_CLIENT_SECRET as GitHub secrets (built in, like the subtitle key), or enter them here",
+                ) { dialog = SettingsDialog.TraktId }
+                com.ronimus.marquee.data.TraktState.SignedOut -> SettingRow("Sign in to Trakt", "Scrobble what you watch, sync watched history and import your watchlist") { vm.traktSignIn() }
+                is com.ronimus.marquee.data.TraktState.Activating -> SettingRow("Waiting for approval…", "Go to ${t.code.verificationUrl} and enter ${t.code.userCode}") { vm.trakt.cancelSignIn() }
+                is com.ronimus.marquee.data.TraktState.SignedIn -> SettingRow("Signed in to Trakt" + if (t.username.isNotBlank()) " as ${t.username}" else "", "Select to sign out") { vm.trakt.signOut() }
+            }
+        }
+        item {
+            val ts by vm.trakt.state.collectAsState()
+            if (ts is com.ronimus.marquee.data.TraktState.SignedIn) {
+                val last by vm.trakt.lastSync.collectAsState()
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SettingRow("Sync with Trakt now", last ?: "Also runs automatically every few hours") { vm.traktSyncNow() }
+                    SettingRow("Scrobble playback", if (settings.traktScrobble) "On — Trakt shows what you're watching and marks it watched at the end" else "Off") {
+                        vm.updateSettings { it.copy(traktScrobble = !it.traktScrobble) }
+                    }
+                    SettingRow("Sync watched history", if (settings.traktSyncWatched) "On — both directions" else "Off") {
+                        vm.updateSettings { it.copy(traktSyncWatched = !it.traktSyncWatched) }
+                    }
+                    SettingRow("Import Trakt watchlist into My List", if (settings.traktImportWatchlist) "On" else "Off") {
+                        vm.updateSettings { it.copy(traktImportWatchlist = !it.traktImportWatchlist) }
+                    }
+                }
+            }
+        }
+
         item { Header("Sync") }
         item {
             SettingRow(
@@ -214,6 +254,24 @@ fun SettingsScreen(vm: AppViewModel) {
         item { SettingRow("Marquee ${BuildConfig.VERSION_NAME}", "Installed players: " + (installed.joinToString { it.label }.ifEmpty { "none" })) {} }
     }
     LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+
+    val traktState by vm.trakt.state.collectAsState()
+    (traktState as? com.ronimus.marquee.data.TraktState.Activating)?.let { a ->
+        AlertDialog(
+            onDismissRequest = { vm.trakt.cancelSignIn() },
+            title = { Text("Sign in to Trakt") },
+            text = {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                    Text("On your phone or computer, go to", color = TextDim)
+                    Text(a.code.verificationUrl, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 6.dp))
+                    Text("and enter this code:", color = TextDim)
+                    Text(a.code.userCode, fontSize = 40.sp, fontWeight = FontWeight.Black, color = Accent, modifier = Modifier.padding(top = 8.dp))
+                    Text("This closes by itself once you approve.", color = TextDim, fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp))
+                }
+            },
+            confirmButton = { TextButton(onClick = { vm.trakt.cancelSignIn() }) { Text("Cancel") } },
+        )
+    }
 
     val backupUi by vm.backupUi.collectAsState()
     when (val b = backupUi) {
@@ -282,6 +340,13 @@ fun SettingsScreen(vm: AppViewModel) {
         }
         SettingsDialog.SubLangs -> TextDialog("Subtitle languages", "Two-letter codes, comma-separated, in order of preference (en, es, fr, de…).", settings.subtitleLanguages) { v ->
             if (v != null) vm.updateSettings { it.copy(subtitleLanguages = v.lowercase().replace(" ", "").ifBlank { "en" }) }; dialog = null
+        }
+        SettingsDialog.TraktId -> TextDialog("Trakt Client ID", "trakt.tv → Settings → Your API Apps → New Application (redirect URI: urn:ietf:wg:oauth:2.0:oob). Paste its Client ID.", "") { v ->
+            if (!v.isNullOrBlank()) { traktIdDraft = v.trim(); dialog = SettingsDialog.TraktSecret } else dialog = null
+        }
+        SettingsDialog.TraktSecret -> TextDialog("Trakt Client Secret", "Now paste the same app's Client Secret.", "") { v ->
+            if (!v.isNullOrBlank()) vm.trakt.setClient(traktIdDraft, v.trim())
+            dialog = null
         }
         SettingsDialog.GithubToken -> TextDialog(
             "GitHub token",
@@ -363,6 +428,12 @@ private fun SourceDialog(vm: AppViewModel, existing: Source?, onClose: () -> Uni
     var domain by remember { mutableStateOf(existing?.domain ?: "") }
     var discovering by remember { mutableStateOf(false) }
     var browsing by remember { mutableStateOf(false) }
+    var type by remember { mutableStateOf(existing?.type ?: SourceType.SMB) }
+    val sourceId = remember { existing?.id ?: UUID.randomUUID().toString() }
+    val picked by vm.pickedFolder.collectAsState()
+    var treeUri by remember { mutableStateOf(existing?.treeUri ?: "") }
+    var folderName by remember { mutableStateOf(existing?.displayName ?: "") }
+    LaunchedEffect(picked) { picked?.let { (u, n) -> treeUri = u; folderName = n } }
     val hadPassword = remember { existing?.let { vm.hasPassword(it) } ?: false }
 
     // "\\nas\share\Movies" pasted from Windows fills all three fields.
@@ -382,6 +453,15 @@ private fun SourceDialog(vm: AppViewModel, existing: Source?, onClose: () -> Uni
                     ActionButton("Movies", null, { kind = SourceKind.MOVIES }, primary = kind == SourceKind.MOVIES)
                     ActionButton("TV shows", null, { kind = SourceKind.TV }, primary = kind == SourceKind.TV)
                 }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ActionButton("NAS (SMB)", null, { type = SourceType.SMB }, primary = type == SourceType.SMB)
+                    ActionButton("This device / USB", null, { type = SourceType.LOCAL }, primary = type == SourceType.LOCAL)
+                }
+                if (type == SourceType.LOCAL) {
+                    Text(if (treeUri.isBlank()) "Pick the folder that holds your ${if (kind == SourceKind.TV) "shows" else "movies"}." else "Folder: $folderName", color = TextDim, fontSize = 13.sp)
+                    ActionButton(if (treeUri.isBlank()) "Choose folder…" else "Choose a different folder…", null, { vm.requestFolderPick() }, primary = treeUri.isBlank())
+                    Text("Device folders can be scanned and played. Renaming, deleting and saving downloaded subtitles work on NAS folders only for now.", color = TextDim, fontSize = 12.sp)
+                } else {
                 OutlinedTextField(host, { if (!(it.contains('\\') || it.startsWith("smb://")) || !applyUnc(it)) host = it.trim() },
                     label = { Text("NAS address (IP, name, or \\\\nas\\share\\folder)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
@@ -406,13 +486,18 @@ private fun SourceDialog(vm: AppViewModel, existing: Source?, onClose: () -> Uni
                 if (host.isBlank()) Text("Enter or find the NAS address first.", color = TextDim, fontSize = 12.sp)
                 OutlinedTextField(share, { share = it.trim() }, label = { Text("Share name (e.g. video)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(path, { path = it.trim().replace('\\', '/').trim('/') }, label = { Text("Folder inside the share (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                }
                 if (existing != null) ActionButton("Remove this folder", null, { vm.deleteSource(existing.id); onClose() })
             }
         },
         confirmButton = {
-            TextButton(enabled = host.isNotBlank() && share.isNotBlank(), onClick = {
-                val src = Source(existing?.id ?: UUID.randomUUID().toString(), host, share.trim('/'), path, kind, user, domain)
-                vm.saveSource(src, password.takeIf { it.isNotEmpty() || !hadPassword })
+            TextButton(enabled = if (type == SourceType.LOCAL) treeUri.isNotBlank() else host.isNotBlank() && share.isNotBlank(), onClick = {
+                if (type == SourceType.LOCAL) {
+                    vm.saveSource(Source(sourceId, "local", sourceId, "", kind, type = SourceType.LOCAL, treeUri = treeUri, displayName = folderName), null)
+                } else {
+                    val src = Source(sourceId, host, share.trim('/'), path, kind, user, domain)
+                    vm.saveSource(src, password.takeIf { it.isNotEmpty() || !hadPassword })
+                }
                 onClose()
             }) { Text("Save") }
         },

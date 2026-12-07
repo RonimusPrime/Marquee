@@ -42,7 +42,7 @@ sealed interface Screen {
     data class Details(val titleId: String) : Screen
     data object Search : Screen
     data object Settings : Screen
-    data class Collection(val id: Int) : Screen
+    data class Collection(val id: String) : Screen
     data class Player(val request: PlayRequest) : Screen
 }
 
@@ -232,7 +232,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    val trakt = c.trakt
+
     init {
+        c.trakt.syncIfDue()
         if (c.settings.githubToken.isNotBlank()) checkForUpdates(manual = false)
         val stale = System.currentTimeMillis() - library.value.scannedAtMs > 6 * 3_600_000L
         if (settings.value.sources.isNotEmpty() && stale) rescan()
@@ -287,6 +290,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun toggleFavorite(titleId: String) = c.userState.toggleFavorite(titleId)
 
+    fun createCollection(name: String, firstTitleId: String?) = c.userState.createCollection(name, firstTitleId)
+    fun toggleInCollection(collectionId: String, titleId: String) = c.userState.toggleInCollection(collectionId, titleId)
+    fun renameCollection(collectionId: String, name: String) = c.userState.renameCollection(collectionId, name)
+    fun deleteCollection(collectionId: String) {
+        c.userState.deleteCollection(collectionId)
+        back()
+    }
+
     fun setHidden(titleId: String, hidden: Boolean) = c.userState.setHidden(titleId, hidden)
 
     fun unhideAll() = c.userState.unhideAll()
@@ -303,9 +314,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             is Show -> title.episodes.map { it.file.key }
         }
         c.userState.setWatched(keys, watched)
+        c.trakt.pushWatched(keys, watched)
     }
 
-    fun setEpisodeWatched(episode: Episode, watched: Boolean) = c.userState.setWatched(listOf(episode.file.key), watched)
+    fun setEpisodeWatched(episode: Episode, watched: Boolean) {
+        c.userState.setWatched(listOf(episode.file.key), watched)
+        c.trakt.pushWatched(listOf(episode.file.key), watched)
+    }
+
+    fun traktSignIn() = c.trakt.signIn { _message.value = it }
+    fun traktSyncNow() = viewModelScope.launch { _message.value = c.trakt.syncNow() }
+
+    /** Built-in player → Trakt scrobble. [progress] is 0–100. */
+    fun scrobble(action: String, titleId: String, fileKey: String, progress: Float) {
+        val t = library.value.find(titleId) ?: return
+        c.trakt.scrobble(action, c.trakt.itemFor(t, fileKey), progress)
+    }
 
     fun recordProgress(fileKey: String, positionMs: Long, durationMs: Long) =
         c.userState.recordProgress(fileKey, positionMs, durationMs)
@@ -429,6 +453,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val pending = pendingExternal ?: return
         pendingExternal = null
         val r: ExternalResult = ExternalPlayers.parseResult(pending.player, data)
+        val finished = r.completed || (r.positionMs != null && r.durationMs != null && Rows.isWatched(r.positionMs, r.durationMs))
+        if (finished) c.trakt.pushWatched(listOf(pending.fileKey), true)
         when {
             r.completed -> c.userState.recordProgress(pending.fileKey, 0, r.durationMs ?: 0, forceWatched = true)
             r.positionMs != null && r.durationMs != null -> c.userState.recordProgress(pending.fileKey, r.positionMs, r.durationMs)
@@ -477,6 +503,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteSource(id: String) {
         c.settings.update { s -> s.copy(sources = s.sources.filterNot { it.id == id }) }
         rescan()
+    }
+
+    // --- device folder picker (Storage Access Framework)
+
+    private val _folderPicks = Channel<Unit>(Channel.CONFLATED)
+    val folderPickRequests = _folderPicks.receiveAsFlow()
+    /** (tree URI, folder name) of the last pick, for the Add-folder dialog. */
+    val pickedFolder = MutableStateFlow<Pair<String, String>?>(null)
+
+    fun requestFolderPick() {
+        pickedFolder.value = null
+        _folderPicks.trySend(Unit)
+    }
+
+    fun onFolderPicked(uri: android.net.Uri?) {
+        if (uri == null) return
+        val app = getApplication<Application>()
+        runCatching { app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        val name = runCatching { android.provider.DocumentsContract.getTreeDocumentId(uri) }.getOrDefault("")
+            .substringAfterLast(':').substringAfterLast('/').ifBlank { "Device folder" }
+        pickedFolder.value = uri.toString() to name
     }
 
     fun hasPassword(source: Source) = c.settings.hasPassword(source.host, source.username)

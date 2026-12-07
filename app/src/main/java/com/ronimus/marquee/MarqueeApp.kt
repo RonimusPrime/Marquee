@@ -22,14 +22,19 @@ class AppContainer(app: Application) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val settings = SettingsStore(app)
     val smb = SmbPool { host -> settings.credentialsFor(host) }
+    val local = com.ronimus.marquee.smb.LocalFs(app) { id ->
+        settings.current.sources.firstOrNull { it.id == id }?.treeUri?.takeIf { it.isNotBlank() }?.let(android.net.Uri::parse)
+    }
+    val fs = com.ronimus.marquee.smb.MediaFs(smb, local)
     val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
-    val library = LibraryRepository(app.filesDir, smb, settings, http)
+    val library = LibraryRepository(app.filesDir, smb, settings, http, fs)
     val userState = UserStateStore(app.filesDir, smb, settings, scope)
-    val streamServer = LocalStreamServer(smb)
+    val streamServer = LocalStreamServer(fs)
     val updater = com.ronimus.marquee.data.Updater(app, http)
+    val trakt = com.ronimus.marquee.data.TraktSync(http, settings, library, userState, scope)
     val backup = com.ronimus.marquee.data.BackupManager(smb, settings, library, scope).also { it.startAutoBackup() }
 }
 
@@ -67,7 +72,7 @@ class MarqueeApp : Application(), ImageLoaderFactory {
     }
 
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
-        .components { add(SmbImageFetcher.Factory(container.smb)) }
+        .components { add(SmbImageFetcher.Factory(container.fs)) }
         .memoryCache { MemoryCache.Builder(this).maxSizePercent(0.25).build() }
         .diskCache { DiskCache.Builder().directory(cacheDir.resolve("artwork")).maxSizeBytes(512L * 1024 * 1024).build() }
         // TMDB serves short cache headers; posters never change, so keep them regardless.

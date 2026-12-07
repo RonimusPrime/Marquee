@@ -96,12 +96,13 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
     val similar = remember(title, library, state) { Rows.similar(title, library, state) }
     val playFocus = remember { FocusRequester() }
     var fixing by remember { mutableStateOf(false) }
+    var collecting by remember { mutableStateOf(false) }
     var deleteFiles by remember { mutableStateOf<List<String>?>(null) }
     var deleteStage by remember { mutableIntStateOf(0) }
     var deleteError by remember { mutableStateOf<String?>(null) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val collection = remember(title, library, state) {
-        (title as? Movie)?.meta?.collectionId?.let { cid -> Rows.collections(library, state).firstOrNull { it.id == cid } }
+        (title as? Movie)?.meta?.collectionId?.let { cid -> Rows.collections(library, state).firstOrNull { it.id == "tmdb:$cid" } }
     }
     val show = title as? Show
     var season by remember(titleId) { mutableIntStateOf(target.episode?.season ?: show?.seasons?.firstOrNull() ?: 1) }
@@ -138,6 +139,7 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
                         }
                     }
                     ActionStrip(vm, title, target, settings.defaultPlayer(), settings.externalOption(), state, playFocus, context,
+                        onCollect = { collecting = true },
                         onDelete = if (title is Movie) ({
                             scope.launch {
                                 deleteError = null
@@ -154,7 +156,7 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
                     Focusable(onClick = { vm.navigate(Screen.Collection(collection.id)) }, focusScale = 1.02f, modifier = Modifier.fillMaxWidth().padding(top = 18.dp)) { focused ->
                         Row(Modifier.fillMaxWidth().background(if (focused) Color(0x55FFFFFF) else Color(0x33000000), RoundedCornerShape(10.dp)).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text("Part of the ${collection.name}", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                            Text("${collection.movies.size} films in your library  ›", color = TextDim, fontSize = 14.sp)
+                            Text("${collection.countLabel} in your library  ›", color = TextDim, fontSize = 14.sp)
                         }
                     }
                 }
@@ -232,6 +234,7 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
         }
     }
     if (fixing) FixMatchDialog(vm, title) { fixing = false }
+    if (collecting) AddToCollectionDialog(vm, title.id, state) { collecting = false }
 
     // Two confirmations before anything is deleted from the NAS.
     val files = deleteFiles
@@ -311,6 +314,7 @@ private fun ActionStrip(
     state: UserState,
     playFocus: FocusRequester,
     context: Context,
+    onCollect: () -> Unit = {},
     onDelete: (() -> Unit)? = null,
     onFix: () -> Unit,
 ) {
@@ -321,7 +325,6 @@ private fun ActionStrip(
         ep != null -> "Play ${ep.code}"
         else -> "Play"
     }
-    val external = externalPlayer.takeIf { it.choice != PlayerChoice.BUILT_IN && it.choice != PlayerChoice.ASK && it.choice != PlayerChoice.OTHER }
     val trailer = title.meta?.trailerKey
     LazyRow(
         Modifier.fillMaxWidth().background(Color(0x40000000)),
@@ -331,8 +334,7 @@ private fun ActionStrip(
         item { ActionButton(resumeLabel, Icons.Filled.PlayArrow, { vm.play(title) }, primary = true, modifier = Modifier.focusRequester(playFocus)) }
         if (target.startMs > 0) item { ActionButton("Start over", Icons.Filled.Refresh, { vm.play(title, fromStart = true) }) }
         if (trailer != null) item { ActionButton("Trailer", null, { openTrailer(context, trailer) }) }
-        if (external != null && defaultPlayer != external) item { ActionButton("Play in ${external.label}", null, { vm.play(title, option = external) }) }
-        item { ActionButton("Play with…", null, { vm.play(title, option = PlayerOption(PlayerChoice.ASK)) }) }
+        item { ActionButton("Select Player", null, { vm.play(title, option = PlayerOption(PlayerChoice.ASK)) }) }
         item {
             val fav = state.isFavorite(title.id)
             ActionButton(if (fav) "In My List" else "My List", if (fav) Icons.Filled.Check else Icons.Filled.Add, { vm.toggleFavorite(title.id) })
@@ -341,7 +343,8 @@ private fun ActionStrip(
             val watched = isWatched(title, state)
             ActionButton(if (watched) "Mark unwatched" else "Mark watched", null, { vm.setWatched(title, !watched) })
         }
-        item { ActionButton("Fix info / rename", null, onFix) }
+        item { ActionButton("Add to collection…", null, onCollect) }
+        item { ActionButton("Fix Info", null, onFix) }
         if (onDelete != null) item { ActionButton("Delete…", null, onDelete) }
         item {
             ActionButton("Hide", null, {
@@ -426,4 +429,39 @@ fun formatSize(bytes: Long): String = when {
     bytes >= 1L shl 30 -> "%.1f GB".format(bytes / (1L shl 30).toDouble())
     bytes >= 1L shl 20 -> "%.0f MB".format(bytes / (1L shl 20).toDouble())
     else -> "$bytes B"
+}
+
+/** Toggle this title in the user's collections, or start a new one. */
+@Composable
+private fun AddToCollectionDialog(vm: AppViewModel, titleId: String, state: UserState, onClose: () -> Unit) {
+    var naming by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf("") }
+    val mine = state.collections.filterValues { !it.deleted }.toList().sortedBy { it.second.name.lowercase() }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(if (naming) "New collection" else "Add to collection") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (naming) {
+                    androidx.compose.material3.OutlinedTextField(name, { name = it }, label = { Text("Name, e.g. Star Trek") }, singleLine = true)
+                } else {
+                    if (mine.isEmpty()) Text("You haven't made any collections yet.", color = TextDim)
+                    mine.forEach { (id, c) ->
+                        val inIt = titleId in c.titleIds
+                        ActionButton((if (inIt) "✓  " else "+  ") + c.name + "  (${c.titleIds.size})", null, { vm.toggleInCollection(id, titleId) }, primary = inIt)
+                    }
+                    ActionButton("New collection…", null, { naming = true })
+                }
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = {
+                if (naming) {
+                    if (name.isNotBlank()) vm.createCollection(name, titleId)
+                    naming = false; name = ""
+                } else onClose()
+            }) { Text(if (naming) "Create" else "Done") }
+        },
+        dismissButton = if (naming) ({ androidx.compose.material3.TextButton(onClick = { naming = false }) { Text("Cancel") } }) else null,
+    )
 }
