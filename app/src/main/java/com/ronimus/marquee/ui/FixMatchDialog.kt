@@ -60,7 +60,7 @@ private sealed interface FixStep {
  * files on the NAS to "Title (Year)" and move them into their own folder.
  */
 @Composable
-fun FixMatchDialog(vm: AppViewModel, title: Title, onClose: () -> Unit, initialQuery: String? = null, initialYear: Int? = null) {
+fun FixMatchDialog(vm: AppViewModel, title: Title, initialQuery: String? = null, initialYear: Int? = null, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     var step by remember { mutableStateOf<FixStep>(FixStep.Search) }
     var busy by remember { mutableStateOf(false) }
