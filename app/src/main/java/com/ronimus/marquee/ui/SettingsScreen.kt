@@ -139,6 +139,10 @@ fun SettingsScreen(vm: AppViewModel) {
                 "Puts each title in its own folder (Title (Year), Show/Season 01), moves subtitles and artwork with it, and writes .nfo files. Shows a preview first.",
             ) { vm.planOrganize() }
         }
+        item {
+            val st by vm.auditStatus.collectAsState()
+            SettingRow("Audit NAS folders", st ?: "Writes a report of every folder and file, with problems listed first, to .marquee on the NAS") { vm.writeAudit() }
+        }
 
         item { Header("Playback") }
         item { SettingRow("Default player", settings.defaultPlayer().label + "  ·  used every time you press Play") { dialog = SettingsDialog.DefaultPlayer } }

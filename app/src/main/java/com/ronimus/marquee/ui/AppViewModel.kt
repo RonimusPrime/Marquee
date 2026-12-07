@@ -530,6 +530,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    val auditStatus = MutableStateFlow<String?>(null)
+    private var auditJob: Job? = null
+
+    fun writeAudit() {
+        if (auditJob?.isActive == true) return
+        auditJob = viewModelScope.launch {
+            auditStatus.value = "Starting…"
+            auditStatus.value = try {
+                val where = c.library.writeAudit(com.ronimus.marquee.BuildConfig.VERSION_NAME) { auditStatus.value = it }
+                "Saved to $where — open it on your PC"
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                "Failed: ${e.message ?: e.javaClass.simpleName}"
+            }
+        }
+    }
+
     fun stopOrganize() { organizeStop = true }
     fun dismissOrganize() { if (organizeJob?.isActive != true) _organizeUi.value = OrganizeUi.Idle }
 

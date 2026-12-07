@@ -628,6 +628,74 @@ class LibraryRepository(
         return NfoOutcome.Written(path)
     }
 
+    /**
+     * Appends completed moves to `.marquee/rename-log.txt` on the media's share: a record of every
+     * change Marquee made, for audits and for undoing by hand. Never fails the rename itself.
+     */
+    private fun logRenames(host: String, share: String, title: String, moves: List<FileMove>) {
+        if (moves.isEmpty()) return
+        try {
+            val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+            val add = buildString {
+                moves.forEach { m -> append(stamp).append('\t').append(title).append('\t').append(if (m.isFolder) "FOLDER" else "FILE")
+                    .append('\t').append(m.from).append('\t').append(m.to).append('\n') }
+            }
+            synchronized(logLock) {
+                val old = if (pool.exists(host, share, RENAME_LOG)) pool.readAll(host, share, RENAME_LOG).decodeToString() else "time\ttitle\tkind\tfrom\tto\n"
+                pool.writeAtomically(host, share, RENAME_LOG, (old + add).encodeToByteArray())
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "rename log write failed", e)
+        }
+    }
+    private val logLock = Any()
+
+    /**
+     * Walks every NAS folder (deeper than a scan, every file), compares it with the library and writes
+     * `.marquee/audit-<time>.txt` to the first NAS folder's share. Returns "share/path" of the report.
+     */
+    suspend fun writeAudit(appVersion: String, onProgress: (String) -> Unit): String = withContext(Dispatchers.IO) {
+        val srcs = settings.current.sources.filter { it.type == com.ronimus.marquee.model.SourceType.SMB }
+        val target = srcs.firstOrNull() ?: throw IllegalStateException("Add a NAS folder first")
+        val lib = _library.value
+        val titles = (lib.movies.map { m ->
+            LibraryAudit.TitleInfo(m.displayTitle + (m.displayYear?.let { " ($it)" } ?: ""), false, m.meta?.tmdbId ?: 0, confident(m), m.file.nfo != null, listOf(m.file.path)) to m.file
+        } + lib.shows.filter { it.episodes.isNotEmpty() }.map { s ->
+            LibraryAudit.TitleInfo(s.displayTitle + (s.displayYear?.let { " ($it)" } ?: ""), true, s.meta?.tmdbId ?: 0, confident(s), s.episodes.any { it.file.nfo != null }, s.episodes.map { it.file.path }) to s.episodes.first().file
+        })
+        val sources = srcs.map { src ->
+            onProgress("Reading ${src.label}")
+            val out = mutableListOf<LibraryAudit.Entry>()
+            val error = try {
+                fun walkAll(dir: String, depth: Int) {
+                    if (depth > 12) return
+                    for (e in pool.list(src.host, src.share, dir)) {
+                        if (e.name.startsWith(".")) continue
+                        val p = if (dir.isEmpty()) e.name else "$dir/${e.name}"
+                        out += LibraryAudit.Entry(p, e.isDirectory, e.size)
+                        if (e.isDirectory) walkAll(p, depth + 1)
+                    }
+                    if (out.size % 500 == 0) onProgress("Reading ${src.label}: ${out.size} items")
+                }
+                walkAll(src.path.trim('/'), 0)
+                null
+            } catch (e: Exception) { e.message ?: e.javaClass.simpleName }
+            val mine = titles.filter { (_, f) -> f.host.equals(src.host, true) && f.share.equals(src.share, true) }.map { it.first }
+            LibraryAudit.Source("${src.label}  (\\\\${src.host}\\${src.share}${if (src.path.isBlank()) "" else "\\" + src.path.replace('/', '\\')})", src.path.trim('/'), out, error) to mine
+        }
+        onProgress("Writing report")
+        val now = java.util.Date()
+        val header = listOf(
+            "Marquee library audit — " + java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(now),
+            "App $appVersion · ${lib.movies.size} movies, ${lib.shows.size} shows in the library",
+            "Paths are relative to each share. Rename history: .marquee/rename-log.txt on each share (moves from build 33 on).",
+        )
+        val text = sources.joinToString("") { (src, mine) -> LibraryAudit.report(emptyList(), listOf(src), mine) }
+        val path = ".marquee/audit-" + java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US).format(now) + ".txt"
+        pool.writeAtomically(target.host, target.share, path, (header.joinToString("\n") + "\n\n" + text).encodeToByteArray())
+        "\\\\${target.host}\\${target.share}\\" + path.replace('/', '\\')
+    }
+
     fun exportOverrides(): Map<String, MatchOverride> = overrides
 
     /** Restore: merge backed-up matches over current ones and persist. */
@@ -707,6 +775,7 @@ class LibraryRepository(
         if (newId != movie.id) idRedirects[movie.id] = newId
         val lib = _library.value
         publish(lib.copy(movies = (lib.movies.filterNot { it.id == movie.id || it.id == newId } + updated)))
+        logRenames(f.host, f.share, movie.displayTitle, plan.moves)
         RenameResult(updated, f.key, movie.id)
     }
 
@@ -783,6 +852,7 @@ class LibraryRepository(
         if (newId != show.id) idRedirects[show.id] = newId
         val lib = _library.value
         publish(lib.copy(shows = lib.shows.filterNot { it.id == show.id || it.id == newId } + updated))
+        logRenames(host, share, show.displayTitle, plan.allSteps)
         ShowRenameResult(updated, keyMap, show.id)
     }
 
@@ -798,6 +868,7 @@ class LibraryRepository(
     companion object {
         private const val TAG = "LibraryRepository"
         private const val MAX_DEPTH = 6
+        const val RENAME_LOG = ".marquee/rename-log.txt"
         private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp")
     }
 }
