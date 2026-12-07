@@ -60,11 +60,19 @@ jobs:
 
       # Every main build refreshes the "latest" release, so the APK is one tap away on any device:
       # https://github.com/<owner>/<repo>/releases/latest
-      - name: Refresh "latest" release
+      # A late or re-run build of an older commit must never replace the newest APK.
+      - name: Check this is still the tip of main
+        id: tip
         if: github.ref == 'refs/heads/main'
+        run: |
+          head=$(git ls-remote "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" refs/heads/main | cut -f1)
+          if [ "$head" = "${{ github.sha }}" ]; then echo "publish=true" >> "$GITHUB_OUTPUT"
+          else echo "publish=false" >> "$GITHUB_OUTPUT"; echo "::notice::main is now $head; not publishing ${{ github.sha }}"; fi
+      - name: Refresh "latest" release
+        if: steps.tip.outputs.publish == 'true'
         run: cp out/*.apk out-latest.apk && mkdir -p latest && mv out-latest.apk latest/marquee.apk
       - uses: softprops/action-gh-release@v2
-        if: github.ref == 'refs/heads/main'
+        if: steps.tip.outputs.publish == 'true'
         with:
           tag_name: latest
           name: Marquee ${{ env.MARQUEE_VERSION_NAME }}
