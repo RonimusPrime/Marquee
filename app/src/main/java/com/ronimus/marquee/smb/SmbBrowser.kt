@@ -37,7 +37,7 @@ class SmbBrowser(private val host: String, private val credentials: SmbCredentia
         val conn = try {
             client.connect(host).also { connection = it }
         } catch (e: Exception) {
-            throw SmbAccessException("Can't reach $host: ${e.message}", e)
+            throw SmbAccessException("Can't reach $host on port 445. Is this device on the same Wi-Fi/LAN as the NAS (not mobile data, a guest network or a VPN)? (${e.message})", e)
         }
         val auth = if (credentials.username.isBlank()) AuthenticationContext.guest()
         else AuthenticationContext(credentials.username, credentials.password.toCharArray(), credentials.domain.ifBlank { null })

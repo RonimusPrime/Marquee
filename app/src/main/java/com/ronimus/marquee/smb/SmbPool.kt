@@ -77,7 +77,7 @@ class SmbPool(private val credentialsFor: (host: String) -> SmbCredentials) {
         val connection = conn ?: try {
             client.connect(host).also { connections[key] = it }
         } catch (e: Exception) {
-            throw SmbAccessException("Can't reach $host: ${e.message}", e)
+            throw SmbAccessException("Can't reach $host on port 445. Is this device on the same Wi-Fi/LAN as the NAS (not mobile data, a guest network or a VPN)? (${e.message})", e)
         }
         val c = credentialsFor(host)
         val auth = if (c.username.isBlank()) AuthenticationContext.guest()
