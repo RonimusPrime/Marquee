@@ -58,12 +58,21 @@ object Rows {
         val rows = mutableListOf<Row>()
         continueWatching(pool, state).takeIf { it.isNotEmpty() }?.let { rows += Row("Continue Watching", it) }
         favorites(pool, state).takeIf { it.isNotEmpty() }?.let { rows += Row("My List", it) }
-        rows += Row("Recently Added", pool.sortedByDescending { it.addedMs }.take(ROW_LIMIT))
-        pool.filter { (it.meta?.rating ?: 0.0) > 0 }
-            .sortedByDescending { it.meta!!.rating }
-            .take(ROW_LIMIT)
-            .takeIf { it.size >= 5 }
-            ?.let { rows += Row("Top Rated", it) }
+        fun topRated(list: List<Title>) = list.filter { (it.meta?.rating ?: 0.0) > 0 }
+            .sortedByDescending { it.meta!!.rating }.take(ROW_LIMIT).takeIf { it.size >= 5 }
+        if (tab == HomeTab.HOME) {
+            // Home mixes both, but in separate rows so neither crowds the other out.
+            rows += Row("Recently Added", pool.sortedByDescending { it.addedMs }.take(ROW_LIMIT))
+            val movies = pool.filterIsInstance<Movie>()
+            val shows = pool.filterIsInstance<Show>()
+            if (movies.isNotEmpty()) rows += Row("Movies", movies.sortedByDescending { it.addedMs }.take(ROW_LIMIT))
+            if (shows.isNotEmpty()) rows += Row("TV Shows · New Episodes", shows.sortedByDescending { it.addedMs }.take(ROW_LIMIT))
+            topRated(movies)?.let { rows += Row("Top Rated Movies", it) }
+            topRated(shows)?.let { rows += Row("Top Rated TV", it) }
+        } else {
+            rows += Row("Recently Added", pool.sortedByDescending { it.addedMs }.take(ROW_LIMIT))
+            topRated(pool)?.let { rows += Row("Top Rated", it) }
+        }
         val byGenre = pool.flatMap { t -> t.meta?.genres.orEmpty().map { it to t } }.groupBy({ it.first }, { it.second })
         val genreRows = byGenre.entries.filter { it.value.size >= 3 }.sortedByDescending { it.value.size }.take(12).map { it.key }.toMutableList()
         // Documentaries and animation are easy to lose among bigger genres; always give them a row when there are any.
