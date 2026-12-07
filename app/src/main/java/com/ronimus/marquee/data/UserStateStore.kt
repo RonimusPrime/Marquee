@@ -80,6 +80,18 @@ class UserStateStore(
         }
     }
 
+    /** Show rename: many episode keys change at once; the show id may change too. */
+    fun migrateMany(keyMap: Map<String, String>, oldId: String, newId: String) {
+        if (keyMap.isEmpty() && oldId == newId) return
+        mutate { s ->
+            val now = System.currentTimeMillis()
+            val progress = s.progress.toMutableMap()
+            keyMap.forEach { (old, new) -> progress.remove(old)?.let { progress[new] = it.copy(updatedMs = now) } }
+            val fav = if (oldId != newId) s.favorites[oldId]?.let { f -> s.favorites + (oldId to Favorite(false, now)) + (newId to f.copy(updatedMs = now)) } ?: s.favorites else s.favorites
+            s.copy(progress = progress, favorites = fav)
+        }
+    }
+
     private fun mutate(f: (UserState) -> UserState) {
         _state.update(f)
         scope.launch(Dispatchers.IO) { local.write(_state.value) }

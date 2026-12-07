@@ -69,6 +69,9 @@ import com.ronimus.marquee.model.Show
 import com.ronimus.marquee.model.Title
 import com.ronimus.marquee.model.UserState
 import com.ronimus.marquee.player.PlayerChoice
+import com.ronimus.marquee.player.PlayerOption
+import com.ronimus.marquee.data.defaultPlayer
+import com.ronimus.marquee.data.externalOption
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -77,7 +80,15 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
     val library by vm.library.collectAsState()
     val state by vm.userState.collectAsState()
     val settings by vm.settings.collectAsState()
-    val title = library.find(titleId) ?: return EmptyState("Title not found", "It may have been removed from your NAS.", "Back") { vm.back() }
+    val title = library.find(titleId) ?: run {
+        // Renamed or re-matched: follow it to its new id instead of showing "not found".
+        val moved = vm.redirect(titleId)
+        if (moved != null && moved != titleId) {
+            LaunchedEffect(moved) { vm.replaceTop(Screen.Details(moved)) }
+            return
+        }
+        return EmptyState("Title not found", "It may have been removed or renamed on your NAS. A rescan will pick it up.", "Back") { vm.back() }
+    }
     val isTv = LocalIsTv.current
     val context = LocalContext.current
     val target = remember(title, state) { Rows.playTarget(title, state) }
@@ -118,7 +129,7 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
                             }
                         }
                     }
-                    ActionStrip(vm, title, target, settings.player, settings.externalPlayer, state, playFocus, context) { fixing = true }
+                    ActionStrip(vm, title, target, settings.defaultPlayer(), settings.externalOption(), state, playFocus, context) { fixing = true }
                 }
                 LaunchedEffect(titleId) { runCatching { playFocus.requestFocus() } }
             }
@@ -239,8 +250,8 @@ private fun ActionStrip(
     vm: AppViewModel,
     title: Title,
     target: PlayTarget,
-    defaultPlayer: PlayerChoice,
-    externalPlayer: PlayerChoice,
+    defaultPlayer: PlayerOption,
+    externalPlayer: PlayerOption,
     state: UserState,
     playFocus: FocusRequester,
     context: Context,
@@ -253,7 +264,7 @@ private fun ActionStrip(
         ep != null -> "Play ${ep.code}"
         else -> "Play"
     }
-    val external = externalPlayer.takeIf { it != PlayerChoice.BUILT_IN && it != PlayerChoice.ASK }
+    val external = externalPlayer.takeIf { it.choice != PlayerChoice.BUILT_IN && it.choice != PlayerChoice.ASK && it.choice != PlayerChoice.OTHER }
     val trailer = title.meta?.trailerKey
     LazyRow(
         Modifier.fillMaxWidth().background(Color(0x40000000)),
@@ -263,8 +274,8 @@ private fun ActionStrip(
         item { ActionButton(resumeLabel, Icons.Filled.PlayArrow, { vm.play(title) }, primary = true, modifier = Modifier.focusRequester(playFocus)) }
         if (target.startMs > 0) item { ActionButton("Start over", Icons.Filled.Refresh, { vm.play(title, fromStart = true) }) }
         if (trailer != null) item { ActionButton("Trailer", null, { openTrailer(context, trailer) }) }
-        if (external != null && defaultPlayer != external) item { ActionButton("Play in ${external.label}", null, { vm.play(title, choice = external) }) }
-        item { ActionButton("Play with…", null, { vm.play(title, choice = PlayerChoice.ASK) }) }
+        if (external != null && defaultPlayer != external) item { ActionButton("Play in ${external.label}", null, { vm.play(title, option = external) }) }
+        item { ActionButton("Play with…", null, { vm.play(title, option = PlayerOption(PlayerChoice.ASK)) }) }
         item {
             val fav = state.isFavorite(title.id)
             ActionButton(if (fav) "In My List" else "My List", if (fav) Icons.Filled.Check else Icons.Filled.Add, { vm.toggleFavorite(title.id) })
@@ -273,7 +284,7 @@ private fun ActionStrip(
             val watched = isWatched(title, state)
             ActionButton(if (watched) "Mark unwatched" else "Mark watched", null, { vm.setWatched(title, !watched) })
         }
-        item { ActionButton(if (title is Movie) "Fix info / rename" else "Fix info", null, onFix) }
+        item { ActionButton("Fix info / rename", null, onFix) }
         item {
             ActionButton("Hide", null, {
                 vm.setHidden(title.id, true)

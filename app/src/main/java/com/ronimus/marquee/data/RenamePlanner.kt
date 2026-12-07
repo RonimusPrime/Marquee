@@ -95,3 +95,101 @@ object RenamePlanner {
         return RenamePlan(moves, newVideo, subs, art)
     }
 }
+
+/** One episode as the show planner sees it. */
+data class EpisodeInput(val path: String, val season: Int, val episode: Int, val name: String?)
+
+data class ShowRenamePlan(
+    /** Renames the existing show folder first (all later paths assume it happened). */
+    val folderMove: FileMove?,
+    /** Folders to create (if missing) before the file moves, parents first. */
+    val mkdirs: List<String>,
+    val moves: List<FileMove>,
+    /** Original video path → new video path. */
+    val newVideoPaths: Map<String, String>,
+    /** Original video path → its subtitle paths after the move. */
+    val newSubtitles: Map<String, List<String>>,
+    /** Original show folder → new show folder, for patching artwork URIs; null if unchanged. */
+    val showDirChange: Pair<String, String>?,
+) {
+    val isNoOp: Boolean get() = folderMove == null && moves.isEmpty()
+    val allSteps: List<FileMove> get() = listOfNotNull(folderMove) + moves
+}
+
+/**
+ * Plans the standard TV layout: "Show (Year)/Season 01/Show (Year) - S01E02 - Episode Title.ext",
+ * carrying subtitles and per-episode artwork along. Pure; executed by LibraryRepository.
+ */
+object ShowRenamePlanner {
+    private const val MAX_NAME = 180
+
+    fun plan(
+        episodes: List<EpisodeInput>,
+        dirEntries: Map<String, List<String>>,
+        sourceRoot: String,
+        title: String,
+        year: Int?,
+    ): ShowRenamePlan {
+        val base = RenamePlanner.baseName(title, year)
+        require(base.isNotBlank()) { "Title is empty" }
+        require(episodes.isNotEmpty()) { "No episodes" }
+        val root = sourceRoot.trim('/')
+        fun join(d: String, n: String) = if (d.isEmpty()) n else "$d/$n"
+        fun rel(p: String) = if (root.isEmpty()) p else p.removePrefix(root).trimStart('/')
+
+        // Where does the show live now? A single shared top folder under the source root, or loose files.
+        val tops = episodes.map { rel(it.path).let { r -> if ('/' in r) r.substringBefore('/') else null } }.distinct()
+        val currentTop = tops.singleOrNull()
+        val targetShowDir = join(root, base)
+        val folderMove = if (currentTop != null && currentTop != base) FileMove(join(root, currentTop), targetShowDir, isFolder = true) else null
+        val oldShowDir = currentTop?.let { join(root, it) }
+        fun afterFolderMove(p: String): String =
+            if (folderMove != null && oldShowDir != null && (p == oldShowDir || p.startsWith("$oldShowDir/"))) targetShowDir + p.removePrefix(oldShowDir) else p
+
+        val mkdirs = linkedSetOf<String>()
+        if (currentTop == null) mkdirs += targetShowDir
+        val moves = mutableListOf<FileMove>()
+        val newPaths = mutableMapOf<String, String>()
+        val newSubs = mutableMapOf<String, List<String>>()
+
+        for (ep in episodes.sortedWith(compareBy({ it.season }, { it.episode }))) {
+            val oldDir = ep.path.substringBeforeLast('/', "")
+            val fileName = ep.path.substringAfterLast('/')
+            val stem = fileName.substringBeforeLast('.')
+            val ext = fileName.substringAfterLast('.', "")
+            val seasonDir = join(targetShowDir, if (ep.season == 0) "Specials" else "Season %02d".format(ep.season))
+            mkdirs += seasonDir
+
+            val epTitle = ep.name?.let { RenamePlanner.baseName(it, null) }?.takeIf { it.isNotBlank() }
+            var newStem = "$base - S%02dE%02d".format(ep.season, ep.episode) + (epTitle?.let { " - $it" } ?: "")
+            if (newStem.length > MAX_NAME) newStem = newStem.take(MAX_NAME).trimEnd()
+
+            val nowDir = afterFolderMove(oldDir)
+            val newVideo = join(seasonDir, "$newStem.$ext")
+            val nowVideo = join(nowDir, fileName)
+            if (nowVideo != newVideo) moves += FileMove(nowVideo, newVideo)
+            newPaths[ep.path] = newVideo
+
+            val subs = mutableListOf<String>()
+            dirEntries[oldDir].orEmpty().filter { name ->
+                name != fileName && name.startsWith(stem, ignoreCase = true) &&
+                    (name.length == stem.length || name[stem.length] in ".-_") &&
+                    (FilenameParser.isSubtitle(name) || FilenameParser.extension(name) in setOf("jpg", "jpeg", "png", "webp"))
+            }.forEach { c ->
+                val target = join(seasonDir, newStem + c.substring(stem.length))
+                val now = join(nowDir, c)
+                if (now != target) moves += FileMove(now, target)
+                if (FilenameParser.isSubtitle(c)) subs += target
+            }
+            newSubs[ep.path] = subs
+        }
+        return ShowRenamePlan(
+            folderMove = folderMove,
+            mkdirs = mkdirs.toList(),
+            moves = moves,
+            newVideoPaths = newPaths,
+            newSubtitles = newSubs,
+            showDirChange = if (folderMove != null && oldShowDir != null) oldShowDir to targetShowDir else null,
+        )
+    }
+}

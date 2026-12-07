@@ -200,6 +200,12 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
         if (dur != C.TIME_UNSET && dur > 0) vm.recordProgress(f.key, player.currentPosition, dur)
     }
 
+    fun exitPlayer() {
+        saveProgress()
+        player.pause()
+        vm.back()
+    }
+
     // Audio effects bound to our fixed session id.
     val equalizer = remember { runCatching { Equalizer(0, audioSession) }.getOrNull() }
     val loudness = remember { runCatching { LoudnessEnhancer(audioSession) }.getOrNull() }
@@ -314,6 +320,21 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
     }
     LaunchedEffect(toast) { if (toast != null) { delay(1500); toast = null } }
 
+    // "Up next" card for the last stretch of an episode when another one follows.
+    var upNextSeconds by remember { mutableStateOf<Int?>(null) }
+    var upNextDismissedFor by remember { mutableIntStateOf(-1) }
+    LaunchedEffect(player) {
+        while (true) {
+            delay(500)
+            val idx = player.currentMediaItemIndex
+            val dur = player.duration
+            upNextSeconds = if (player.hasNextMediaItem() && dur != C.TIME_UNSET && dur > 120_000 && idx != upNextDismissedFor) {
+                val left = ((dur - player.currentPosition) / 1000).toInt()
+                left.takeIf { it in 0..UP_NEXT_SECONDS }
+            } else null
+        }
+    }
+
     // Fullscreen; phones rotate to landscape.
     DisposableEffect(Unit) {
         val window = activity.window
@@ -333,7 +354,14 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
     // D-pad: with controls hidden, Left/Right skip, OK pauses, Down/Menu open Options.
     DisposableEffect(player) {
         activity.keyInterceptor = handler@{ event ->
+            // Back/Stop always leave the player in one press (the Options panel handles its own Back).
+            if (panel == null && event.keyCode in setOf(KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_MEDIA_STOP, KeyEvent.KEYCODE_ESCAPE)) {
+                if (event.action == KeyEvent.ACTION_UP) exitPlayer()
+                return@handler true
+            }
             if (event.action != KeyEvent.ACTION_DOWN || panel != null) return@handler false
+            // The Up Next card takes D-pad focus while it's showing.
+            if (upNextSeconds != null && event.keyCode in setOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT)) return@handler false
             val view = playerViewRef ?: return@handler false
             when (event.keyCode) {
                 KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_SETTINGS -> { panel = Panel.MAIN; true }
@@ -378,8 +406,27 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
             Focusable(onClick = { panel = Panel.MAIN }, shape = RoundedCornerShape(16.dp), modifier = Modifier.align(Alignment.TopEnd).padding(16.dp)) {
                 Text("Options", color = Color.White, modifier = Modifier.background(Color(0x99000000)).padding(horizontal = 14.dp, vertical = 8.dp))
             }
-            Text(labels.getOrElse(player.currentMediaItemIndex) { "" }, color = Color.White, fontSize = 16.sp,
-                modifier = Modifier.align(Alignment.TopStart).padding(20.dp))
+            Row(Modifier.align(Alignment.TopStart).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Focusable(onClick = { exitPlayer() }, shape = RoundedCornerShape(16.dp)) {
+                    Text("✕  Close", color = Color.White, modifier = Modifier.background(Color(0x99000000)).padding(horizontal = 14.dp, vertical = 8.dp))
+                }
+                Text(labels.getOrElse(player.currentMediaItemIndex) { "" }, color = Color.White, fontSize = 16.sp, modifier = Modifier.padding(start = 14.dp))
+            }
+        }
+
+        upNextSeconds?.let { secs ->
+            val next = labels.getOrNull(player.currentMediaItemIndex + 1)
+            if (next != null && panel == null) {
+                UpNextCard(
+                    nextLabel = next, seconds = secs,
+                    onPlayNow = { player.seekToNextMediaItem() },
+                    onCancel = {
+                        upNextDismissedFor = player.currentMediaItemIndex
+                        player.pauseAtEndOfMediaItems = true
+                    },
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(32.dp),
+                )
+            }
         }
 
         toast?.let {
@@ -403,8 +450,9 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                     player.pause()
                     val r = currentRequest()
                     vm.back()
-                    vm.start(r, PlayerChoice.ASK, reason = null)
+                    vm.start(r, PlayerOption(PlayerChoice.ASK), reason = null)
                 },
+                onExit = { panel = null; exitPlayer() },
                 modifier = Modifier.align(Alignment.CenterEnd),
             )
         }
@@ -430,6 +478,26 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
     }
 }
 
+private const val UP_NEXT_SECONDS = 20
+
+@Composable
+private fun UpNextCard(nextLabel: String, seconds: Int, onPlayNow: () -> Unit, onCancel: () -> Unit, modifier: Modifier) {
+    val focus = remember { FocusRequester() }
+    Column(modifier.width(380.dp).background(Color(0xEE111111), RoundedCornerShape(10.dp)).padding(16.dp)) {
+        Text("Up next in $seconds s", color = TextDim, fontSize = 13.sp)
+        Text(nextLabel, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Focusable(onClick = onPlayNow, shape = RoundedCornerShape(6.dp), modifier = Modifier.focusRequester(focus)) { f ->
+                Text("Play now", color = if (f) Color.Black else Color.White, modifier = Modifier.background(if (f) Color.White else Color(0x44FFFFFF)).padding(horizontal = 14.dp, vertical = 8.dp))
+            }
+            Focusable(onClick = onCancel, shape = RoundedCornerShape(6.dp)) { f ->
+                Text("Stop after this", color = if (f) Color.Black else Color.White, modifier = Modifier.background(if (f) Color.White else Color(0x44FFFFFF)).padding(horizontal = 14.dp, vertical = 8.dp))
+            }
+        }
+    }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+}
+
 @OptIn(UnstableApi::class)
 @Composable
 private fun OptionsPanel(
@@ -442,6 +510,7 @@ private fun OptionsPanel(
     onClose: () -> Unit,
     onScreenshot: () -> Unit,
     onExternal: () -> Unit,
+    onExit: () -> Unit,
     modifier: Modifier,
 ) {
     val first = remember(panel) { FocusRequester() }
@@ -481,6 +550,7 @@ private fun OptionsPanel(
                 OptionRow("Sleep timer", sleepLabel(tweaks)) { onNavigate(Panel.SLEEP) }
                 OptionRow("Screenshot", "Saved to Pictures/Marquee", onClick = onScreenshot)
                 OptionRow("Open in another player", "Continues from here", onClick = onExternal)
+                OptionRow("Exit player", "Your place is saved", onClick = onExit)
             }
             Panel.SPEED -> SPEEDS.forEach { s ->
                 OptionRow("${s}×", if (s == tweaks.speed) "✓" else "", if (s == tweaks.speed) Modifier.firstFocus() else Modifier) { tweaks.speed = s; onNavigate(Panel.MAIN) }

@@ -26,8 +26,13 @@ data class AppSettings(
     val sources: List<Source> = emptyList(),
     val tmdbKey: String = "",
     val player: PlayerChoice = PlayerChoice.BUILT_IN,
+    /** Package + label when [player] is APP. */
+    val playerApp: String = "",
+    val playerAppLabel: String = "",
     /** External player used for "Play in…" and for fallback when [player] is built-in. */
     val externalPlayer: PlayerChoice = PlayerChoice.VLC,
+    val externalApp: String = "",
+    val externalAppLabel: String = "",
     val fallback: FallbackMode = FallbackMode.ASK,
     val syncViaNas: Boolean = true,
     val skipSeconds: Int = 10,
@@ -40,6 +45,9 @@ data class AppSettings(
  * Settings in SharedPreferences as one JSON blob, exposed as a StateFlow. NAS passwords are
  * stored separately, AES-GCM encrypted with a key held in the Android Keystore.
  */
+fun AppSettings.defaultPlayer() = com.ronimus.marquee.player.PlayerOption(player, playerApp, if (player == PlayerChoice.APP) playerAppLabel else player.label)
+fun AppSettings.externalOption() = com.ronimus.marquee.player.PlayerOption(externalPlayer, externalApp, if (externalPlayer == PlayerChoice.APP) externalAppLabel else externalPlayer.label)
+
 class SettingsStore(context: Context) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
     private val secrets = SecretBox(context.getSharedPreferences("secrets", Context.MODE_PRIVATE))

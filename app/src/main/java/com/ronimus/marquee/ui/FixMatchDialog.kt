@@ -39,6 +39,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.ronimus.marquee.data.RenamePlan
+import com.ronimus.marquee.data.ShowRenamePlan
+import com.ronimus.marquee.model.Show
 import com.ronimus.marquee.data.Tmdb
 import com.ronimus.marquee.model.Movie
 import com.ronimus.marquee.model.Title
@@ -49,6 +51,8 @@ private sealed interface FixStep {
     data class Artwork(val title: Title, val posters: List<String>, val backdrops: List<String>) : FixStep
     data class Rename(val movie: Movie) : FixStep
     data class Preview(val movie: Movie, val plan: RenamePlan) : FixStep
+    data class ShowRename(val show: Show) : FixStep
+    data class ShowPreview(val show: Show, val plan: ShowRenamePlan) : FixStep
 }
 
 /**
@@ -78,7 +82,10 @@ fun FixMatchDialog(vm: AppViewModel, title: Title, onClose: () -> Unit) {
     fun search() = task { results = vm.searchMatches(title, query.trim(), yearText.trim().toIntOrNull()) }
 
     fun afterArtwork(updated: Title) {
-        if (updated is Movie) step = FixStep.Rename(updated) else { vm.showMessage("Updated ${updated.displayTitle}"); onClose() }
+        when (updated) {
+            is Movie -> step = FixStep.Rename(updated)
+            is Show -> step = FixStep.ShowRename(updated)
+        }
     }
 
     suspend fun applied(updated: Title) {
@@ -99,7 +106,8 @@ fun FixMatchDialog(vm: AppViewModel, title: Title, onClose: () -> Unit) {
                 FixStep.Search -> "Fix info"
                 is FixStep.Artwork -> "Choose artwork"
                 is FixStep.Rename -> "Rename the files too?"
-                is FixStep.Preview -> "Check the changes"
+                is FixStep.Preview, is FixStep.ShowPreview -> "Check the changes"
+                is FixStep.ShowRename -> "Tidy up the episode files?"
             })
         },
         text = {
@@ -108,7 +116,7 @@ fun FixMatchDialog(vm: AppViewModel, title: Title, onClose: () -> Unit) {
                     FixStep.Search -> {
                         val fileName = when (title) {
                             is Movie -> title.file.fileName
-                            is com.ronimus.marquee.model.Show -> title.episodes.firstOrNull()?.file?.path?.substringBeforeLast('/')?.substringAfterLast('/') ?: title.title
+                            is Show -> title.episodes.firstOrNull()?.file?.path?.substringBeforeLast('/')?.substringAfterLast('/') ?: title.title
                         }
                         Text("Choose info for \"$fileName\"", color = TextDim, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -177,6 +185,42 @@ fun FixMatchDialog(vm: AppViewModel, title: Title, onClose: () -> Unit) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             ActionButton("Preview changes", null, { task { step = FixStep.Preview(s.movie, vm.planRename(s.movie, ownFolder)) } }, primary = true)
                             ActionButton("Keep file names", null, { vm.showMessage("Updated ${s.movie.displayTitle}"); onClose() })
+                        }
+                        if (busy) CircularProgressIndicator(color = Accent)
+                    }
+                    is FixStep.ShowRename -> {
+                        val base = com.ronimus.marquee.data.RenamePlanner.baseName(s.show.displayTitle, s.show.displayYear)
+                        Text("Now matched as ${s.show.displayTitle}${s.show.displayYear?.let { " ($it)" } ?: ""}.", color = Color.White)
+                        Text("Marquee can arrange all ${s.show.episodes.size} episodes as \"$base/Season 01/$base - S01E01 - Title\", moving subtitles and episode artwork along.", color = TextDim, fontSize = 13.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ActionButton("Preview changes", null, { task { step = FixStep.ShowPreview(s.show, vm.planShowRename(s.show)) } }, primary = true)
+                            ActionButton("Keep file names", null, { vm.showMessage("Updated ${s.show.displayTitle}"); onClose() })
+                        }
+                        if (busy) CircularProgressIndicator(color = Accent)
+                    }
+                    is FixStep.ShowPreview -> {
+                        val steps = s.plan.allSteps
+                        if (s.plan.isNoOp) Text("The episodes already follow this layout.", color = Color.White)
+                        else {
+                            Text("${steps.size} change(s)", color = TextDim, fontSize = 13.sp)
+                            LazyColumn(Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(steps) { m ->
+                                    Column(Modifier.fillMaxWidth().background(SurfaceRaised, RoundedCornerShape(6.dp)).padding(10.dp)) {
+                                        Text((if (m.isFolder) "Folder: " else "") + m.from, color = TextDim, fontSize = 12.sp)
+                                        Text("→ " + m.to, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                    }
+                                }
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (!s.plan.isNoOp) ActionButton("Rename on NAS", null, {
+                                task {
+                                    vm.executeShowRename(s.show, s.plan)
+                                    vm.showMessage("Renamed ${steps.size} item(s)")
+                                    onClose()
+                                }
+                            }, primary = true)
+                            ActionButton("Back", null, { step = FixStep.ShowRename(s.show) })
                         }
                         if (busy) CircularProgressIndicator(color = Accent)
                     }

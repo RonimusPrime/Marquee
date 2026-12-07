@@ -74,6 +74,7 @@ class LibraryRepository(
     }
 
     private suspend fun runScan() {
+        val scanStartedMs = System.currentTimeMillis()
         val sources = settings.current.sources
         val warnings = mutableListOf<String>()
         val files = mutableListOf<Pair<Source, VideoFile>>()
@@ -105,12 +106,46 @@ class LibraryRepository(
             lib = enrich(lib, Tmdb(http, key), warnings)
             publish(lib)
         }
+        // This scan listed the folders after any earlier rename, so those remaps are now in the data.
+        remaps.entries.removeIf { it.value.atMs < scanStartedMs }
+        showRemaps.entries.removeIf { it.value.atMs < scanStartedMs }
         _scan.value = ScanState.Done(warnings)
     }
 
     private fun publish(lib: Library) {
-        _library.value = lib
-        store.write(lib)
+        val fixed = applyRemaps(lib)
+        _library.value = fixed
+        store.write(fixed)
+    }
+
+    /**
+     * Renames made while a scan is running would be overwritten when that scan (which listed the old
+     * paths) publishes. Keep them here and apply them on every publish until a scan that started
+     * after the rename has finished.
+     */
+    private data class Remap(val movie: Movie, val atMs: Long)
+    private val remaps = java.util.concurrent.ConcurrentHashMap<String, Remap>()
+    private val idRedirects = java.util.concurrent.ConcurrentHashMap<String, String>()
+    /** Renamed shows, keyed by their old id; same lifetime rules as [remaps]. */
+    private data class ShowRemap(val show: Show, val atMs: Long)
+    private val showRemaps = java.util.concurrent.ConcurrentHashMap<String, ShowRemap>()
+
+    /** New id for a title that was renamed, so stale screens can follow it. */
+    fun redirect(id: String): String? {
+        var cur = idRedirects[id] ?: return null
+        repeat(5) { cur = idRedirects[cur] ?: return cur }
+        return cur
+    }
+
+    private fun applyRemaps(lib: Library): Library {
+        if (remaps.isEmpty() && showRemaps.isEmpty()) return lib
+        val moved = remaps.values.map { it.movie }
+        val movedIds = moved.map { it.id }.toSet()
+        val movies = lib.movies.filterNot { it.file.key in remaps.keys || it.id in movedIds } + moved
+        val movedShows = showRemaps.values.map { it.show }
+        val showIds = showRemaps.keys + movedShows.map { it.id }
+        val shows = lib.shows.filterNot { it.id in showIds } + movedShows
+        return lib.copy(movies = movies, shows = shows)
     }
 
     /** Artwork inherited by sub-folders, so "Show/poster.jpg" covers "Show/Season 1/…". */
@@ -420,9 +455,86 @@ class LibraryRepository(
         val newId = FilenameParser.movieId(movie.displayTitle, movie.displayYear)
         overrides[movie.id]?.let { saveOverride(newId, it) }
         val updated = movie.copy(id = newId, title = movie.displayTitle, year = movie.displayYear, file = newFile)
+        remaps[f.key] = Remap(updated, System.currentTimeMillis())
+        if (newId != movie.id) idRedirects[movie.id] = newId
         val lib = _library.value
         publish(lib.copy(movies = (lib.movies.filterNot { it.id == movie.id || it.id == newId } + updated)))
         RenameResult(updated, f.key, movie.id)
+    }
+
+    data class ShowRenameResult(val show: Show, val keyMap: Map<String, String>, val oldId: String)
+
+    suspend fun planShowRename(show: Show): ShowRenamePlan = withContext(Dispatchers.IO) {
+        val first = show.episodes.first().file
+        val src = settings.current.sources.firstOrNull { it.id == first.sourceId } ?: throw IllegalStateException("Its source folder was removed")
+        if (show.episodes.any { it.file.sourceId != first.sourceId }) throw IllegalStateException("This show spans several folders; rename isn't supported for it")
+        val dirs = show.episodes.map { it.file.path.substringBeforeLast('/', "") }.distinct()
+        val entries = dirs.associateWith { d -> pool.list(first.host, first.share, d).filter { !it.isDirectory }.map { it.name } }
+        ShowRenamePlanner.plan(
+            show.episodes.map { EpisodeInput(it.file.path, it.season, it.episode, it.name) },
+            entries, src.path, show.displayTitle, show.displayYear,
+        )
+    }
+
+    /** Same safety rules as movies: check targets, never overwrite, undo on failure. */
+    suspend fun executeShowRename(show: Show, plan: ShowRenamePlan): ShowRenameResult = withContext(Dispatchers.IO) {
+        val f = show.episodes.first().file
+        val host = f.host
+        val share = f.share
+        if (plan.isNoOp) return@withContext ShowRenameResult(show, emptyMap(), show.id)
+        plan.folderMove?.let { m ->
+            if (!m.to.equals(m.from, ignoreCase = true) && pool.folderExists(host, share, m.to)) {
+                throw IllegalStateException("\"${m.to.substringAfterLast('/')}\" already exists — nothing was changed")
+            }
+        }
+        val done = mutableListOf<FileMove>()
+        val created = mutableListOf<String>()
+        try {
+            plan.folderMove?.let { pool.rename(host, share, it.from, it.to); done += it }
+            for (d in plan.mkdirs) if (!pool.folderExists(host, share, d)) { pool.mkdir(host, share, d); created += d }
+            for (m in plan.moves) {
+                if (!m.to.equals(m.from, ignoreCase = true) && pool.exists(host, share, m.to)) {
+                    throw IllegalStateException("\"${m.to.substringAfterLast('/')}\" already exists")
+                }
+                pool.rename(host, share, m.from, m.to)
+                done += m
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "show rename failed at step ${done.size + 1}", e)
+            for (m in done.asReversed()) runCatching { pool.rename(host, share, m.to, m.from) }
+            for (d in created.asReversed()) runCatching { pool.rmdir(host, share, d) }
+            throw IllegalStateException("Rename failed (${e.message}). Changes were undone.", e)
+        }
+        // Tidy up season folders that are now empty (rmdir refuses non-empty folders, so nothing else is touched).
+        plan.moves.map { it.from.substringBeforeLast('/', "") }.distinct().filter { it !in plan.mkdirs }
+            .forEach { runCatching { pool.rmdir(host, share, it) } }
+
+        fun mapArt(uri: String?): String? {
+            val change = plan.showDirChange ?: return uri
+            if (uri == null || !uri.startsWith("smb:")) return uri
+            val p = SmbUri.parse(android.net.Uri.parse(uri))
+            if (!(p.path == change.first || p.path.startsWith(change.first + "/"))) return uri
+            return SmbUri.build(host, share, change.second + p.path.removePrefix(change.first)).toString()
+        }
+        val keyMap = mutableMapOf<String, String>()
+        val episodes = show.episodes.map { e ->
+            val newPath = plan.newVideoPaths[e.file.path] ?: return@map e
+            val newKey = "${e.file.share}/$newPath".lowercase()
+            keyMap[e.file.key] = newKey
+            e.copy(file = e.file.copy(
+                key = newKey, path = newPath,
+                subtitles = plan.newSubtitles[e.file.path] ?: e.file.subtitles,
+                localPoster = mapArt(e.file.localPoster), localBackdrop = mapArt(e.file.localBackdrop),
+            ))
+        }
+        val newId = FilenameParser.showId(show.displayTitle)
+        overrides[show.id]?.let { saveOverride(newId, it) }
+        val updated = show.copy(id = newId, title = show.displayTitle, year = show.displayYear, episodes = episodes)
+        showRemaps[show.id] = ShowRemap(updated, System.currentTimeMillis())
+        if (newId != show.id) idRedirects[show.id] = newId
+        val lib = _library.value
+        publish(lib.copy(shows = lib.shows.filterNot { it.id == show.id || it.id == newId } + updated))
+        ShowRenameResult(updated, keyMap, show.id)
     }
 
     /** Clears stored metadata for one title so the next scan re-matches it. */

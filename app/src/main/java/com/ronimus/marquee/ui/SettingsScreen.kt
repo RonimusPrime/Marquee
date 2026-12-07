@@ -39,6 +39,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ronimus.marquee.BuildConfig
 import com.ronimus.marquee.data.FallbackMode
+import com.ronimus.marquee.data.defaultPlayer
+import com.ronimus.marquee.data.externalOption
 import com.ronimus.marquee.data.ScanState
 import com.ronimus.marquee.model.Source
 import com.ronimus.marquee.model.SourceKind
@@ -104,10 +106,10 @@ fun SettingsScreen(vm: AppViewModel) {
         }
 
         item { Header("Playback") }
-        item { SettingRow("Default player", settings.player.label) { dialog = SettingsDialog.DefaultPlayer } }
+        item { SettingRow("Default player", settings.defaultPlayer().label + "  ·  used every time you press Play") { dialog = SettingsDialog.DefaultPlayer } }
         item {
             val ok = ExternalPlayers.isAvailable(context, settings.externalPlayer)
-            SettingRow("External player", settings.externalPlayer.label + if (!ok) " (not installed)" else "") { dialog = SettingsDialog.ExternalPlayer }
+            SettingRow("External player", settings.externalOption().label + (if (!ok) " (not installed)" else "") + "  ·  for \"Play in…\" and when the built-in player can't play a file") { dialog = SettingsDialog.ExternalPlayer }
         }
         item { SettingRow("When the built-in player can't play a file", settings.fallback.label) { dialog = SettingsDialog.Fallback } }
         item { SettingRow("Skip forward/back", "${settings.skipSeconds} seconds") { dialog = SettingsDialog.Skip } }
@@ -163,16 +165,20 @@ fun SettingsScreen(vm: AppViewModel) {
             if (v != null) { vm.updateSettings { it.copy(tmdbKey = v.trim()) }; vm.rescan() }
             dialog = null
         }
-        SettingsDialog.DefaultPlayer -> ChoiceDialog(
-            "Default player",
-            listOf(PlayerChoice.BUILT_IN) + installed + listOf(PlayerChoice.OTHER, PlayerChoice.ASK),
-            settings.player, { it.label },
-        ) { v -> if (v != null) vm.updateSettings { it.copy(player = v) }; dialog = null }
-        SettingsDialog.ExternalPlayer -> ChoiceDialog(
-            "External player",
-            (installed + PlayerChoice.OTHER).ifEmpty { listOf(PlayerChoice.VLC, PlayerChoice.OTHER) },
-            settings.externalPlayer, { it.label },
-        ) { v -> if (v != null) vm.updateSettings { it.copy(externalPlayer = v) }; dialog = null }
+        SettingsDialog.DefaultPlayer -> {
+            val options = remember { vm.playerOptions(includeBuiltIn = true, includeAsk = true) }
+            ChoiceDialog("Default player", options, options.firstOrNull { it == settings.defaultPlayer() }, { it.label }) { v ->
+                if (v != null) vm.updateSettings { it.copy(player = v.choice, playerApp = v.pkg, playerAppLabel = v.label) }
+                dialog = null
+            }
+        }
+        SettingsDialog.ExternalPlayer -> {
+            val options = remember { vm.playerOptions(includeBuiltIn = false, includeAsk = false) }
+            ChoiceDialog("External player", options, options.firstOrNull { it == settings.externalOption() }, { it.label }) { v ->
+                if (v != null) vm.updateSettings { it.copy(externalPlayer = v.choice, externalApp = v.pkg, externalAppLabel = v.label) }
+                dialog = null
+            }
+        }
         SettingsDialog.Fallback -> ChoiceDialog("When the built-in player can't play a file", FallbackMode.entries, settings.fallback, { it.label }) { v ->
             if (v != null) vm.updateSettings { it.copy(fallback = v) }; dialog = null
         }

@@ -10,6 +10,7 @@ import com.ronimus.marquee.data.FallbackMode
 import com.ronimus.marquee.data.HomeTab
 import com.ronimus.marquee.data.Rows
 import com.ronimus.marquee.data.RenamePlan
+import com.ronimus.marquee.data.ShowRenamePlan
 import com.ronimus.marquee.data.Tmdb
 import kotlinx.coroutines.withContext
 import com.ronimus.marquee.model.Episode
@@ -21,6 +22,9 @@ import com.ronimus.marquee.model.VideoFile
 import com.ronimus.marquee.player.ExternalPlayers
 import com.ronimus.marquee.player.ExternalResult
 import com.ronimus.marquee.player.PlayerChoice
+import com.ronimus.marquee.player.PlayerOption
+import com.ronimus.marquee.data.defaultPlayer
+import com.ronimus.marquee.data.externalOption
 import com.ronimus.marquee.smb.SmbCredentials
 import com.ronimus.marquee.stream.HttpRange
 import com.ronimus.marquee.stream.StreamService
@@ -205,6 +209,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // --- fix match / rename
 
+    suspend fun planShowRename(show: Show): ShowRenamePlan = c.library.planShowRename(show)
+
+    suspend fun executeShowRename(show: Show, plan: ShowRenamePlan): String {
+        val r = c.library.executeShowRename(show, plan)
+        c.userState.migrateMany(r.keyMap, r.oldId, r.show.id)
+        if (r.oldId != r.show.id) _backStack.update { stack -> stack.map { if (it is Screen.Details && it.titleId == r.oldId) Screen.Details(r.show.id) else it } }
+        return r.show.id
+    }
+
+    fun redirect(titleId: String): String? = c.library.redirect(titleId)
+
     fun hasTmdbKey(): Boolean = settings.value.tmdbKey.isNotBlank()
 
     suspend fun searchMatches(title: Title, query: String, year: Int?): List<Tmdb.Candidate> = withContext(Dispatchers.IO) {
@@ -227,8 +242,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // --- playback
 
-    /** Resolves what Play means for [title] and starts it with the user's default player. */
-    fun play(title: Title, episode: Episode? = null, fromStart: Boolean = false, choice: PlayerChoice? = null) {
+    /** Resolves what Play means for [title] and starts it with the user's default player (or [option]). */
+    fun play(title: Title, episode: Episode? = null, fromStart: Boolean = false, option: PlayerOption? = null) {
         val target = Rows.playTarget(title, userState.value)
         val ep = episode ?: target.episode
         val start = when {
@@ -236,15 +251,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             episode != null -> userState.value.progress[episode.file.key]?.takeIf { it.inProgress }?.positionMs ?: 0L
             else -> target.startMs
         }
-        start(PlayRequest(title.id, ep?.file?.key, start), choice ?: settings.value.player, reason = null)
+        start(PlayRequest(title.id, ep?.file?.key, start), option ?: settings.value.defaultPlayer(), reason = null)
     }
 
-    fun start(request: PlayRequest, choice: PlayerChoice, reason: String?) {
+    fun start(request: PlayRequest, option: PlayerOption, reason: String?, remember: Boolean = false) {
         _prompt.value = null
-        when (choice) {
+        if (remember && option.choice != PlayerChoice.ASK) {
+            updateSettings { it.copy(player = option.choice, playerApp = option.pkg, playerAppLabel = option.label) }
+            _message.value = "${option.label} is now your default player (change it in Settings)"
+        }
+        when (option.choice) {
             PlayerChoice.BUILT_IN -> navigate(Screen.Player(request))
             PlayerChoice.ASK -> _prompt.value = PlayerPrompt(request, reason, includeBuiltIn = true)
-            else -> launchExternal(request, choice)
+            else -> launchExternal(request, option)
         }
     }
 
@@ -254,7 +273,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun builtInCannotPlay(request: PlayRequest, reason: String) {
         if (_backStack.value.lastOrNull() is Screen.Player) back()
         val s = settings.value
-        val ext = s.externalPlayer.takeIf { it != PlayerChoice.BUILT_IN && it != PlayerChoice.ASK && ExternalPlayers.isAvailable(getApplication<Application>(), it) }
+        val ext = s.externalOption().takeIf {
+            it.choice != PlayerChoice.BUILT_IN && it.choice != PlayerChoice.ASK && ExternalPlayers.isAvailable(getApplication<Application>(), it.choice)
+        }
         if (s.fallback == FallbackMode.AUTO && ext != null) {
             _message.value = "$reason — opening in ${ext.label}"
             launchExternal(request, ext)
@@ -263,13 +284,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun installedExternalPlayers(): List<PlayerChoice> = ExternalPlayers.installed(getApplication<Application>()) + PlayerChoice.OTHER
+    fun playerOptions(includeBuiltIn: Boolean, includeAsk: Boolean): List<PlayerOption> =
+        ExternalPlayers.options(getApplication<Application>(), includeBuiltIn, includeAsk)
 
-    private fun launchExternal(request: PlayRequest, choice: PlayerChoice) {
+    private fun launchExternal(request: PlayRequest, option: PlayerOption) {
         val file = fileFor(request) ?: return
         val app = getApplication<Application>()
-        if (!ExternalPlayers.isAvailable(app, choice)) {
-            _message.value = "${choice.label} isn't installed"
+        if (!ExternalPlayers.isAvailable(app, option.choice)) {
+            _message.value = "${option.label} isn't installed"
             return
         }
         StreamService.start(app)
@@ -277,12 +299,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val video = server.urlFor(file.host, file.share, file.path)
         val subs = file.subtitles.map { server.urlFor(file.host, file.share, it) }
         val title = titleText(request, file)
-        val launch = ExternalPlayers.intent(app, choice, video, title, request.startMs, HttpRange.mimeType(file.path), subs)
+        val launch = ExternalPlayers.intent(app, option.choice, video, title, request.startMs, HttpRange.mimeType(file.path), subs, option.pkg)
         if (launch == null) {
-            _message.value = "Couldn't start ${choice.label}"
+            _message.value = "Couldn't start ${option.label}"
             return
         }
-        pendingExternal = PendingExternal(file.key, choice, request.startMs)
+        pendingExternal = PendingExternal(file.key, option.choice, request.startMs)
         _launches.trySend(launch.intent)
     }
 

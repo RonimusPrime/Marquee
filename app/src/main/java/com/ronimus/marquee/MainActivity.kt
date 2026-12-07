@@ -36,7 +36,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import com.ronimus.marquee.player.PlayerChoice
 import com.ronimus.marquee.player.PlayerScreen
 import com.ronimus.marquee.ui.ActionButton
 import com.ronimus.marquee.ui.AppViewModel
@@ -113,21 +112,23 @@ class MainActivity : ComponentActivity() {
                     }
 
                     prompt?.let { p ->
-                        val players = buildList {
-                            if (p.includeBuiltIn) add(PlayerChoice.BUILT_IN)
-                            addAll(vm.installedExternalPlayers())
-                        }
+                        val players = remember(p) { vm.playerOptions(includeBuiltIn = p.includeBuiltIn, includeAsk = false) }
+                        var always by remember(p) { mutableStateOf(false) }
                         AlertDialog(
                             onDismissRequest = { vm.dismissPrompt() },
                             title = { Text("Play with") },
                             text = {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     p.reason?.let { Text(it) }
-                                    if (!p.includeBuiltIn && players.size == 1) {
+                                    if (!p.includeBuiltIn && players.size <= 1) {
                                         Text("Install VLC, MX Player or Just Player for files the built-in player can't handle.")
                                     }
-                                    players.forEach { choice ->
-                                        ActionButton(choice.label, null, { vm.start(p.request, choice, p.reason) })
+                                    // Only offer "always" when the user chose to be asked, not on a decode-failure fallback.
+                                    if (p.includeBuiltIn) {
+                                        ActionButton(if (always) "☑ Always use the player I pick" else "☐ Always use the player I pick", null, { always = !always })
+                                    }
+                                    players.forEach { option ->
+                                        ActionButton(option.label, null, { vm.start(p.request, option, p.reason, remember = always) })
                                     }
                                 }
                             },
