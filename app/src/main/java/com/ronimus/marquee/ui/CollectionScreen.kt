@@ -11,6 +11,9 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
@@ -56,6 +59,10 @@ fun CollectionScreen(vm: AppViewModel, id: String) {
     Box(Modifier.fillMaxSize().background(Surface)) {
         collection.backdrop?.let { AsyncImage(it, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().alpha(0.3f)) }
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Surface))))
+        val firstCard = remember { FocusRequester() }
+        LaunchedEffect(collection.id, collection.titles.isNotEmpty()) {
+            if (collection.titles.isNotEmpty()) { kotlinx.coroutines.delay(50); runCatching { firstCard.requestFocus() } }
+        }
         LazyVerticalGrid(
             GridCells.Adaptive(cardWidth.dp), Modifier.fillMaxSize(),
             contentPadding = if (isTv) PaddingValues(start = TV_SAFE_H, end = TV_SAFE_H, top = TV_SAFE_V, bottom = 48.dp)
@@ -79,7 +86,9 @@ fun CollectionScreen(vm: AppViewModel, id: String) {
             }
             items(collection.titles, key = { it.id }) { m ->
                 Column {
-                    PosterCard(m, cardWidth.dp, progressFor(m, state), onClick = { vm.navigate(Screen.Details(m.id)) }, watched = isWatched(m, state))
+                    PosterCard(m, cardWidth.dp, progressFor(m, state), onClick = { vm.navigate(Screen.Details(m.id)) }, watched = isWatched(m, state),
+                        // Opening a collection highlights its first film (doesn't open or play it).
+                        modifier = if (m.id == collection.titles.first().id) Modifier.focusRequester(firstCard) else Modifier)
                     Text(m.displayTitle, color = Color.White, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
                     m.displayYear?.let { Text(it.toString(), color = TextDim, fontSize = 11.sp) }
                 }
