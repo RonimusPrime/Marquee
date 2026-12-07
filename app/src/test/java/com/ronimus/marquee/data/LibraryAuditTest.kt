@@ -12,7 +12,7 @@ class LibraryAuditTest {
             e("TV/The Wire (2002)/Wire", true), e("TV/The Wire (2002)/Wire/wire.s01e01.mkv"),
             e("TV/Empty", true),
             e("TV/Dark (2017)", true), e("TV/Dark (2017)/Season 01", true), e("TV/Dark (2017)/Season 01/Dark (2017) - S01E01.mkv"),
-            e("TV/Dark (2017)/Season 01/old.name.en.srt"), e("TV/Dark (2017)/tvshow.nfo"),
+            e("TV/Dark (2017)/Season 01/old.name.en.srt"), e("TV/Dark (2017)/tvshow.nfo"), e("TV/Dark (2017)/stray.en.srt"),
             e("TV/mystery.mkv"),
         )
         val titles = listOf(
@@ -25,7 +25,8 @@ class LibraryAuditTest {
         assertTrue(r, r.contains("VIDEO NOT IN THE LIBRARY (1)\n   TV/mystery.mkv"))
         assertTrue(r, r.contains("MATCH NOT CERTAIN (check with Fix Info) (1)"))
         assertTrue(r, r.contains("NO .nfo (1)\n   Lost"))
-        assertTrue(r, r.contains("SUBTITLE/.nfo WITH NO MATCHING VIDEO (1)\n   TV/Dark (2017)/Season 01/old.name.en.srt"))
+        // A loose subtitle in a one-video folder is that video's; one in a folder with no video is a stray.
+        assertTrue(r, r.contains("SUBTITLE/.nfo WITH NO MATCHING VIDEO (1)\n   TV/Dark (2017)/stray.en.srt"))
         assertTrue(r, r.contains("EMPTY FOLDER (1)\n   TV/Empty"))
         assertTrue(r, !r.contains("NOT IN ITS OWN FOLDER") || !r.contains("Dark  —"))
         assertTrue(r, r.contains("-- FULL TREE"))
