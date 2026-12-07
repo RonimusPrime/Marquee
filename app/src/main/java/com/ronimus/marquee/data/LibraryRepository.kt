@@ -112,9 +112,20 @@ class LibraryRepository(
             if (r.failed.isNotEmpty()) warnings += "Couldn't write ${r.failed.size} .nfo file(s): ${r.failed.first()}"
         }
         // This scan listed the folders after any earlier rename, so those remaps are now in the data.
+        val hadStale = remaps.values.any { it.atMs < scanStartedMs } || showRemaps.values.any { it.atMs < scanStartedMs } || deletedKeys.values.any { it < scanStartedMs }
         remaps.entries.removeIf { it.value.atMs < scanStartedMs }
         showRemaps.entries.removeIf { it.value.atMs < scanStartedMs }
         deletedKeys.entries.removeIf { it.value < scanStartedMs }
+        // The publishes above still laid the pre-scan copies of moved titles over what this scan read
+        // (e.g. without the .nfo written after the move). Show the scan's own view now, keeping any
+        // .nfo paths written while it ran.
+        if (hadStale) {
+            val nfoByKey = _library.value.let { cur -> cur.movies.associate { it.file.key to it.file.nfo } + cur.shows.flatMap { s -> s.episodes.map { it.file.key to it.file.nfo } } }
+            publish(lib.copy(
+                movies = lib.movies.map { m -> if (m.file.nfo != null) m else m.copy(file = m.file.copy(nfo = nfoByKey[m.file.key])) },
+                shows = lib.shows.map { s -> s.copy(episodes = s.episodes.map { e -> if (e.file.nfo != null) e else e.copy(file = e.file.copy(nfo = nfoByKey[e.file.key])) }) },
+            ))
+        }
         _scan.value = ScanState.Done(warnings)
     }
 
@@ -648,6 +659,7 @@ class LibraryRepository(
         }
         pool.writeAtomically(f.host, f.share, path, text.encodeToByteArray())
         synchronized(nfoCache) { nfoCache.remove("${f.host}/${f.share}/$path") }
+        if (t is Movie) remaps.replaceAll { _, r -> if (r.movie.id == t.id) r.copy(movie = r.movie.copy(file = r.movie.file.copy(nfo = path))) else r }
         val lib = _library.value
         publish(when (t) {
             is Movie -> lib.copy(movies = lib.movies.map { if (it.id == t.id) it.copy(file = it.file.copy(nfo = path)) else it })
@@ -722,6 +734,51 @@ class LibraryRepository(
         val path = ".marquee/audit-" + java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US).format(now) + ".txt"
         pool.writeAtomically(target.host, target.share, path, (header.joinToString("\n") + "\n\n" + text).encodeToByteArray())
         "\\\\${target.host}\\${target.share}\\" + path.replace('/', '\\')
+    }
+
+    // --- Leftovers from the Archos player app: "<name>.archos.nfo", "<name>-poster.archos.jpg", "-fanart.archos.jpg".
+
+    data class Leftover(val host: String, val share: String, val path: String)
+
+    private fun isArchosLeftover(name: String): Boolean {
+        val n = name.lowercase()
+        return n.endsWith(".archos.nfo") || ARCHOS_ART.matches(n)
+    }
+
+    /** Every Archos leftover on the NAS folders. Read-only. */
+    suspend fun findArchosLeftovers(onProgress: (Int) -> Unit): List<Leftover> = withContext(Dispatchers.IO) {
+        val out = mutableListOf<Leftover>()
+        var seen = 0
+        for (src in settings.current.sources.filter { it.type == com.ronimus.marquee.model.SourceType.SMB }.distinctBy { "${it.host}|${it.share}|${it.path}" }) {
+            fun walkAll(dir: String, depth: Int) {
+                if (depth > 12) return
+                for (e in pool.list(src.host, src.share, dir)) {
+                    coroutineContext.ensureActive()
+                    if (e.name.startsWith(".") || e.name.equals("\$RECYCLE.BIN", true)) continue
+                    val p = if (dir.isEmpty()) e.name else "$dir/${e.name}"
+                    if (e.isDirectory) walkAll(p, depth + 1)
+                    else if (isArchosLeftover(e.name)) out += Leftover(src.host, src.share, p)
+                    if (++seen % 500 == 0) onProgress(seen)
+                }
+            }
+            walkAll(src.path.trim('/'), 0)
+        }
+        out.distinct()
+    }
+
+    /** Deletes the confirmed leftovers; returns the ones that couldn't be deleted. Only Archos names are ever touched. */
+    suspend fun deleteLeftovers(items: List<Leftover>, onProgress: (Int, Int) -> Unit): List<String> = withContext(Dispatchers.IO) {
+        val failed = mutableListOf<String>()
+        items.forEachIndexed { i, l ->
+            coroutineContext.ensureActive()
+            onProgress(i + 1, items.size)
+            check(isArchosLeftover(l.path.substringAfterLast('/'))) { "Refusing to delete ${l.path}" }
+            try { pool.deleteFile(l.host, l.share, l.path) } catch (e: Exception) {
+                failed += "${l.path}: ${e.message ?: e.javaClass.simpleName}"
+                if (failed.size >= 5 && failed.size == i + 1) return@withContext failed // read-only share: stop early
+            }
+        }
+        failed
     }
 
     fun exportOverrides(): Map<String, MatchOverride> = overrides
@@ -918,6 +975,7 @@ class LibraryRepository(
         const val RENAME_LOG = ".marquee/rename-log.txt"
         private val RESOLUTIONS = setOf("4K", "1080p", "720p", "480p")
         val SUBS_DIRS = setOf("subs", "subtitles", "sub")
+        private val ARCHOS_ART = Regex("""^.+-(poster|fanart|backdrop|thumb)\.archos\.(jpg|jpeg|png)$""")
         val EXTRAS_DIRS = setOf("extras", "featurettes", "behind the scenes", "deleted scenes", "interviews", "trailers", "samples", "sample", "bonus", "specials features", "special features")
         private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp")
     }

@@ -74,6 +74,7 @@ fun SettingsScreen(vm: AppViewModel) {
     val scan by vm.scan.collectAsState()
     val nfoUi by vm.nfoUi.collectAsState()
     val organizeUi by vm.organizeUi.collectAsState()
+    val cleanupUi by vm.cleanupUi.collectAsState()
     var organizeChooser by remember { mutableStateOf<List<Pair<String, Int>>?>(null) }
     val syncError by vm.syncError.collectAsState()
     var dialog by remember { mutableStateOf<SettingsDialog?>(null) }
@@ -139,6 +140,9 @@ fun SettingsScreen(vm: AppViewModel) {
                 "Organize library into folders",
                 "Puts each title in its own folder (Title (Year), Show/Season 01), moves subtitles and artwork with it, and writes .nfo files. Shows a preview first.",
             ) { organizeChooser = vm.organizeFolders() }
+        }
+        item {
+            SettingRow("Remove Archos leftovers", "Finds the .archos.nfo and -poster/-fanart.archos.jpg files an old player app left beside your videos. Shows the count before deleting.") { vm.findLeftovers() }
         }
         item {
             val st by vm.auditStatus.collectAsState()
@@ -328,6 +332,7 @@ fun SettingsScreen(vm: AppViewModel) {
     }
 
     OrganizeDialogs(vm, organizeUi)
+    CleanupDialogs(vm, cleanupUi)
     organizeChooser?.let { folders ->
         AlertDialog(
             onDismissRequest = { organizeChooser = null },
@@ -655,6 +660,41 @@ private fun OrganizeDialogs(vm: AppViewModel, ui: AppViewModel.OrganizeUi) {
                 }
             },
             confirmButton = { TextButton(onClick = { vm.dismissOrganize() }) { Text("OK") } },
+        )
+    }
+}
+
+@Composable
+private fun CleanupDialogs(vm: AppViewModel, ui: AppViewModel.CleanupUi) {
+    when (ui) {
+        AppViewModel.CleanupUi.Idle -> {}
+        is AppViewModel.CleanupUi.Finding -> AlertDialog(onDismissRequest = {}, title = { Text("Looking…") },
+            text = { Text("Checked ${ui.seen} files. Nothing is deleted yet.") }, confirmButton = {})
+        is AppViewModel.CleanupUi.Confirm -> AlertDialog(
+            onDismissRequest = { vm.dismissCleanup() },
+            title = { Text(if (ui.items.isEmpty()) "Nothing to remove" else "Delete ${ui.items.size} Archos files?") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()).widthIn(max = 640.dp)) {
+                    val nfo = ui.items.count { it.path.endsWith(".nfo", true) }
+                    Text("$nfo .archos.nfo and ${ui.items.size - nfo} .archos.jpg files. Marquee doesn't use them; your videos, subtitles, other artwork and Marquee's own .nfo files aren't touched. This can't be undone.")
+                    ListBlock("Examples", ui.items.take(30).map { it.path }, limit = 30)
+                }
+            },
+            confirmButton = { if (ui.items.isNotEmpty()) TextButton(onClick = { vm.deleteLeftovers(ui.items) }) { Text("Delete ${ui.items.size}") } },
+            dismissButton = { TextButton(onClick = { vm.dismissCleanup() }) { Text("Cancel") } },
+        )
+        is AppViewModel.CleanupUi.Deleting -> AlertDialog(onDismissRequest = {}, title = { Text("Deleting…") },
+            text = { Text("${ui.done} of ${ui.total}") }, confirmButton = {})
+        is AppViewModel.CleanupUi.Done -> AlertDialog(
+            onDismissRequest = { vm.dismissCleanup() },
+            title = { Text("Done") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()).widthIn(max = 640.dp)) {
+                    Text("Deleted ${ui.deleted}. Failed: ${ui.failed.size}.")
+                    ListBlock("Failed (does the NAS account have write access?)", ui.failed)
+                }
+            },
+            confirmButton = { TextButton(onClick = { vm.dismissCleanup() }) { Text("OK") } },
         )
     }
 }

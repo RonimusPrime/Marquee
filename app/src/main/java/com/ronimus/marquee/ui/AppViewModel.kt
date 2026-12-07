@@ -560,6 +560,43 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    sealed interface CleanupUi {
+        data object Idle : CleanupUi
+        data class Finding(val seen: Int) : CleanupUi
+        data class Confirm(val items: List<LibraryRepository.Leftover>) : CleanupUi
+        data class Deleting(val done: Int, val total: Int) : CleanupUi
+        data class Done(val deleted: Int, val failed: List<String>) : CleanupUi
+    }
+    private val _cleanupUi = MutableStateFlow<CleanupUi>(CleanupUi.Idle)
+    val cleanupUi: StateFlow<CleanupUi> = _cleanupUi.asStateFlow()
+    private var cleanupJob: Job? = null
+
+    fun findLeftovers() {
+        if (cleanupJob?.isActive == true) return
+        cleanupJob = viewModelScope.launch {
+            _cleanupUi.value = CleanupUi.Finding(0)
+            _cleanupUi.value = try {
+                CleanupUi.Confirm(c.library.findArchosLeftovers { _cleanupUi.value = CleanupUi.Finding(it) })
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                CleanupUi.Done(0, listOf(e.message ?: e.javaClass.simpleName))
+            }
+        }
+    }
+
+    fun deleteLeftovers(items: List<LibraryRepository.Leftover>) {
+        if (cleanupJob?.isActive == true) return
+        cleanupJob = viewModelScope.launch {
+            val failed = try {
+                c.library.deleteLeftovers(items) { d, t -> _cleanupUi.value = CleanupUi.Deleting(d, t) }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                listOf(e.message ?: e.javaClass.simpleName)
+            }
+            _cleanupUi.value = CleanupUi.Done(items.size - failed.size, failed)
+        }
+    }
+
+    fun dismissCleanup() { if (cleanupJob?.isActive != true) _cleanupUi.value = CleanupUi.Idle }
+
     fun stopOrganize() { organizeStop = true }
     fun dismissOrganize() { if (organizeJob?.isActive != true) _organizeUi.value = OrganizeUi.Idle }
 
