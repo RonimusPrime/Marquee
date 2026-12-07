@@ -3,6 +3,8 @@ package com.ronimus.marquee
 import android.app.Application
 import coil.ImageLoader
 import coil.ImageLoaderFactory
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
 import com.ronimus.marquee.smb.SmbImageFetcher
 import com.ronimus.marquee.data.LibraryRepository
 import com.ronimus.marquee.data.SettingsStore
@@ -27,6 +29,7 @@ class AppContainer(app: Application) {
     val library = LibraryRepository(app.filesDir, smb, settings, http)
     val userState = UserStateStore(app.filesDir, smb, settings, scope)
     val streamServer = LocalStreamServer(smb)
+    val updater = com.ronimus.marquee.data.Updater(app, http)
 }
 
 class MarqueeApp : Application(), ImageLoaderFactory {
@@ -63,6 +66,10 @@ class MarqueeApp : Application(), ImageLoaderFactory {
 
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
         .components { add(SmbImageFetcher.Factory(container.smb)) }
-        .crossfade(true)
+        .memoryCache { MemoryCache.Builder(this).maxSizePercent(0.25).build() }
+        .diskCache { DiskCache.Builder().directory(cacheDir.resolve("artwork")).maxSizeBytes(512L * 1024 * 1024).build() }
+        // TMDB serves short cache headers; posters never change, so keep them regardless.
+        .respectCacheHeaders(false)
+        .crossfade(150)
         .build()
 }

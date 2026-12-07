@@ -102,11 +102,13 @@ fun PosterCard(
     onClick: () -> Unit,
     onFocused: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    watched: Boolean = false,
 ) {
     Column(modifier.width(width)) {
         Focusable(onClick = onClick, onFocused = onFocused, modifier = Modifier.width(width).height(width * 1.5f)) {
             Box(Modifier.fillMaxSize().background(SurfaceRaised)) {
-                val poster = title.posterUrl
+                // Cards are small: TMDB's w342 loads ~2× faster than the stored w500.
+                val poster = title.posterUrl?.replace("/t/p/w500/", "/t/p/w342/")
                 if (poster != null) {
                     AsyncImage(model = poster, contentDescription = title.displayTitle, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 } else {
@@ -116,6 +118,11 @@ fun PosterCard(
                     )
                 }
                 if (progress != null && progress > 0f) ProgressBar(progress, Modifier.align(Alignment.BottomStart))
+                if (watched) {
+                    Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(22.dp).background(Accent, RoundedCornerShape(11.dp)), contentAlignment = Alignment.Center) {
+                        Text("✓", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
             }
         }
     }

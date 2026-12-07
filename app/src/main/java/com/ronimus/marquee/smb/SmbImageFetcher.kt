@@ -4,6 +4,7 @@ import android.net.Uri
 import coil.ImageLoader
 import coil.decode.DataSource
 import coil.decode.ImageSource
+import coil.disk.DiskCache
 import coil.fetch.FetchResult
 import coil.fetch.Fetcher
 import coil.fetch.SourceResult
@@ -12,20 +13,57 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okio.Buffer
 
-/** Lets Coil load poster.jpg / fanart.jpg straight from the NAS via smb:// URIs. */
-class SmbImageFetcher(private val uri: Uri, private val options: Options, private val pool: SmbPool) : Fetcher {
-    override suspend fun fetch(): FetchResult {
+/**
+ * Lets Coil load poster.jpg / fanart.jpg straight from the NAS via smb:// URIs, with Coil's disk
+ * cache in front so scrolling doesn't re-read every image over SMB.
+ */
+class SmbImageFetcher(
+    private val uri: Uri,
+    private val options: Options,
+    private val pool: SmbPool,
+    private val diskCache: DiskCache?,
+) : Fetcher {
+
+    override suspend fun fetch(): FetchResult = withContext(Dispatchers.IO) {
+        val key = options.diskCacheKey ?: uri.toString()
+        val readCache = options.diskCachePolicy.readEnabled
+        val writeCache = options.diskCachePolicy.writeEnabled
+
+        if (diskCache != null && readCache) {
+            diskCache.openSnapshot(key)?.let { snap ->
+                return@withContext SourceResult(
+                    source = ImageSource(file = snap.data, fileSystem = diskCache.fileSystem, diskCacheKey = key, closeable = snap),
+                    mimeType = null,
+                    dataSource = DataSource.DISK,
+                )
+            }
+        }
+
         val p = SmbUri.parse(uri)
-        val bytes = withContext(Dispatchers.IO) { pool.readAll(p.host, p.share, p.path) }
-        return SourceResult(
-            source = ImageSource(Buffer().write(bytes), options.context),
-            mimeType = null,
-            dataSource = DataSource.NETWORK,
-        )
+        val bytes = pool.readAll(p.host, p.share, p.path)
+
+        if (diskCache != null && writeCache) {
+            diskCache.openEditor(key)?.let { editor ->
+                try {
+                    diskCache.fileSystem.write(editor.data) { write(bytes) }
+                    editor.commitAndOpenSnapshot()?.let { snap ->
+                        return@withContext SourceResult(
+                            source = ImageSource(file = snap.data, fileSystem = diskCache.fileSystem, diskCacheKey = key, closeable = snap),
+                            mimeType = null,
+                            dataSource = DataSource.NETWORK,
+                        )
+                    }
+                } catch (e: Exception) {
+                    runCatching { editor.abort() }
+                }
+            }
+        }
+        SourceResult(source = ImageSource(Buffer().write(bytes), options.context), mimeType = null, dataSource = DataSource.NETWORK)
     }
 
     class Factory(private val pool: SmbPool) : Fetcher.Factory<Uri> {
         override fun create(data: Uri, options: Options, imageLoader: ImageLoader): Fetcher? =
-            if (data.scheme == "smb") SmbImageFetcher(data, options, pool) else null
+            if (data.scheme == "smb") SmbImageFetcher(data, options, pool, imageLoader.diskCache) else null
     }
+
 }

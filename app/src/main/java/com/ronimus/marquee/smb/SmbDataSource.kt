@@ -49,11 +49,13 @@ class SmbDataSource(private val pool: SmbPool) : BaseDataSource(/* isNetwork = *
     private var bufferStart = 0L
     private var bufferLength = 0
     private var opened = false
+    private var host: String? = null
 
     override fun open(dataSpec: DataSpec): Long {
         uri = dataSpec.uri
         transferInitializing(dataSpec)
         val parts = SmbUri.parse(dataSpec.uri)
+        host = parts.host
         val f = try {
             pool.openRead(parts.host, parts.share, parts.path)
         } catch (e: Exception) {
@@ -101,6 +103,8 @@ class SmbDataSource(private val pool: SmbPool) : BaseDataSource(/* isNetwork = *
                 got += n
             }
         } catch (e: Exception) {
+            // Drop the dead session so ExoPlayer's automatic retry reopens on a fresh one.
+            host?.let { runCatching { pool.invalidate(it) } }
             throw DataSourceException(e, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)
         }
         return got

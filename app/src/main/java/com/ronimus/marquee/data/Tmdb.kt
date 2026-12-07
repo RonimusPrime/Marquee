@@ -94,6 +94,63 @@ class Tmdb(private val http: OkHttpClient, private val key: String) {
         tmdbTitle = (title ?: name)?.ifBlank { null }, year = (releaseDate ?: firstAir)?.take(4)?.toIntOrNull(),
     )
 
+    @Serializable private data class Person(val name: String = "", val job: String? = null, val order: Int = 999)
+    @Serializable private data class Credits(val cast: List<Person> = emptyList(), val crew: List<Person> = emptyList())
+    @Serializable private data class Video(val site: String = "", val type: String = "", val key: String = "", val official: Boolean = false)
+    @Serializable private data class Videos(val results: List<Video> = emptyList())
+    @Serializable private data class Rd(val certification: String = "")
+    @Serializable private data class RdCountry(@SerialName("iso_3166_1") val country: String = "", @SerialName("release_dates") val dates: List<Rd> = emptyList())
+    @Serializable private data class ReleaseDates(val results: List<RdCountry> = emptyList())
+    @Serializable private data class Cr(@SerialName("iso_3166_1") val country: String = "", val rating: String = "")
+    @Serializable private data class ContentRatings(val results: List<Cr> = emptyList())
+    @Serializable private data class Extras(
+        val runtime: Int? = null,
+        @SerialName("episode_run_time") val episodeRunTime: List<Int> = emptyList(),
+        val tagline: String? = null,
+        val credits: Credits? = null,
+        val videos: Videos? = null,
+        @SerialName("release_dates") val releaseDates: ReleaseDates? = null,
+        @SerialName("content_ratings") val contentRatings: ContentRatings? = null,
+        @SerialName("created_by") val createdBy: List<Person> = emptyList(),
+    )
+
+    /** Runtime, rating certificate, director/creator, top cast and a trailer, merged into [meta]. */
+    fun extras(meta: Meta, isShow: Boolean): Meta {
+        val e = if (isShow) get<Extras>("tv/${meta.tmdbId}", "append_to_response" to "credits,videos,content_ratings")
+        else get<Extras>("movie/${meta.tmdbId}", "append_to_response" to "credits,videos,release_dates")
+        val cert = if (isShow) {
+            val list = e.contentRatings?.results.orEmpty()
+            (list.firstOrNull { it.country == "US" } ?: list.firstOrNull { it.rating.isNotBlank() })?.rating
+        } else {
+            val list = e.releaseDates?.results.orEmpty()
+            (list.firstOrNull { it.country == "US" } ?: list.firstOrNull())?.dates?.map { it.certification }?.firstOrNull { it.isNotBlank() }
+        }
+        val trailer = e.videos?.results.orEmpty()
+            .filter { it.site == "YouTube" && (it.type == "Trailer" || it.type == "Teaser") }
+            .sortedWith(compareByDescending<Video> { it.type == "Trailer" }.thenByDescending { it.official })
+            .firstOrNull()?.key
+        return meta.copy(
+            extrasLoaded = true,
+            runtimeMin = e.runtime?.takeIf { it > 0 } ?: e.episodeRunTime.firstOrNull(),
+            certification = cert?.ifBlank { null },
+            tagline = e.tagline?.ifBlank { null },
+            director = if (isShow) e.createdBy.joinToString { it.name }.ifBlank { null }
+            else e.credits?.crew.orEmpty().filter { it.job == "Director" }.joinToString { it.name }.ifBlank { null },
+            cast = e.credits?.cast.orEmpty().sortedBy { it.order }.take(8).map { it.name },
+            trailerKey = trailer,
+        )
+    }
+
+    @Serializable private data class Image(@SerialName("file_path") val path: String = "", @SerialName("vote_average") val votes: Double = 0.0)
+    @Serializable private data class Images(val posters: List<Image> = emptyList(), val backdrops: List<Image> = emptyList())
+
+    /** Alternative artwork for the picker: (posters, backdrops) as full URLs. */
+    fun images(tmdbId: Int, isShow: Boolean): Pair<List<String>, List<String>> {
+        val i = get<Images>(if (isShow) "tv/$tmdbId/images" else "movie/$tmdbId/images", "include_image_language" to "en,null")
+        return i.posters.sortedByDescending { it.votes }.take(30).mapNotNull { image(it.path, "w500") } to
+            i.backdrops.sortedByDescending { it.votes }.take(20).mapNotNull { image(it.path, "w1280") }
+    }
+
     fun season(tvId: Int, season: Int): List<TmdbEpisode> =
         runCatching { get<Season>("tv/$tvId/season/$season").episodes }.getOrElse { if (it is TmdbAuthException) throw it else emptyList() }
 

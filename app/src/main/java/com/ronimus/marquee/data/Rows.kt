@@ -12,6 +12,8 @@ enum class HomeTab { HOME, MOVIES, SHOWS, MY_LIST }
 
 enum class ViewMode(val label: String) { ROWS("Rows"), GRID("Poster grid"), LIST("Detailed list") }
 
+enum class WatchFilter(val label: String) { ALL("All"), UNWATCHED("Unwatched"), WATCHED("Watched") }
+
 enum class SortOrder(val label: String) { ADDED("Recently added"), TITLE("A–Z"), YEAR("Year (newest)"), RATING("Rating") }
 
 data class Row(val title: String, val items: List<Title>)
@@ -34,7 +36,7 @@ object Rows {
             HomeTab.HOME, HomeTab.MY_LIST -> library.titles
             HomeTab.MOVIES -> library.movies
             HomeTab.SHOWS -> library.shows
-        }
+        }.filterNot { state.isHidden(it.id) }
         if (tab == HomeTab.MY_LIST) {
             val fav = favorites(pool, state)
             return if (fav.isEmpty()) emptyList() else listOf(Row("My List", fav))
@@ -66,6 +68,18 @@ object Rows {
         HomeTab.MOVIES -> library.movies
         HomeTab.SHOWS -> library.shows
         HomeTab.MY_LIST -> library.titles.filter { state.isFavorite(it.id) }
+    }.filterNot { state.isHidden(it.id) }
+
+    /** "More like this": library titles sharing the most genres with [t], then best rated. */
+    fun similar(t: Title, library: Library, state: UserState, limit: Int = 15): List<Title> {
+        val genres = t.meta?.genres.orEmpty().toSet()
+        if (genres.isEmpty()) return emptyList()
+        return library.titles.asSequence()
+            .filter { it.id != t.id && !state.isHidden(it.id) }
+            .map { it to it.meta?.genres.orEmpty().count { g -> g in genres } }
+            .filter { it.second > 0 }
+            .sortedWith(compareByDescending<Pair<Title, Int>> { it.second }.thenByDescending { it.first.meta?.rating ?: 0.0 })
+            .take(limit).map { it.first }.toList()
     }
 
     /** Genres in [titles], most common first. */
@@ -73,8 +87,24 @@ object Rows {
         titles.flatMap { it.meta?.genres.orEmpty() }.groupingBy { it }.eachCount().entries
             .sortedByDescending { it.value }.map { it.key }
 
-    fun filterSort(titles: List<Title>, genre: String?, sort: SortOrder): List<Title> {
-        val filtered = if (genre == null) titles else titles.filter { genre in it.meta?.genres.orEmpty() }
+    fun watched(t: Title, state: UserState): Boolean = when (t) {
+        is Movie -> state.progress[t.file.key]?.watched == true
+        is Show -> t.episodes.all { state.progress[it.file.key]?.watched == true }
+    }
+
+    fun filterSort(
+        titles: List<Title>,
+        genre: String?,
+        sort: SortOrder,
+        watch: WatchFilter = WatchFilter.ALL,
+        state: UserState = UserState(),
+    ): List<Title> {
+        val byGenre = if (genre == null) titles else titles.filter { genre in it.meta?.genres.orEmpty() }
+        val filtered = when (watch) {
+            WatchFilter.ALL -> byGenre
+            WatchFilter.UNWATCHED -> byGenre.filterNot { watched(it, state) }
+            WatchFilter.WATCHED -> byGenre.filter { watched(it, state) }
+        }
         return when (sort) {
             SortOrder.ADDED -> filtered.sortedByDescending { it.addedMs }
             SortOrder.TITLE -> filtered.sortedBy { sortKey(it.displayTitle) }

@@ -33,6 +33,7 @@ data class AppSettings(
     val skipSeconds: Int = 10,
     val viewMode: ViewMode = ViewMode.ROWS,
     val sortOrder: SortOrder = SortOrder.ADDED,
+    val watchFilter: WatchFilter = WatchFilter.ALL,
 )
 
 /**
@@ -61,6 +62,10 @@ class SettingsStore(context: Context) {
 
     fun setPassword(host: String, username: String, password: String) =
         secrets.put(secretKey(host, username), password)
+
+    var githubToken: String
+        get() = secrets.get("github_token").orEmpty()
+        set(value) = secrets.put("github_token", value.trim())
 
     fun password(host: String, username: String): String? = secrets.get(secretKey(host, username))
 

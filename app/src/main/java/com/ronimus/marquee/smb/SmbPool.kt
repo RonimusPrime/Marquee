@@ -97,7 +97,19 @@ class SmbPool(private val credentialsFor: (host: String) -> SmbCredentials) {
         runCatching { connections.remove(key)?.close(true) }
     }
 
-    fun list(host: String, share: String, path: String): List<SmbEntry> =
+    /**
+     * NAS units drop idle SMB sessions (and smbj may still report them connected), so the first
+     * call after a pause fails. Retry once on a fresh connection; bad credentials aren't retried.
+     */
+    private inline fun <T> retrying(host: String, block: () -> T): T = try {
+        block()
+    } catch (e: Exception) {
+        if (e is SmbAccessException && e.message?.startsWith("Sign-in") == true) throw e
+        invalidate(host)
+        block()
+    }
+
+    fun list(host: String, share: String, path: String): List<SmbEntry> = retrying(host) {
         share(host, share).list(toSmb(path))
             .filter { it.fileName != "." && it.fileName != ".." }
             .map {
@@ -108,8 +120,9 @@ class SmbPool(private val credentialsFor: (host: String) -> SmbCredentials) {
                     modifiedMs = it.lastWriteTime.toEpochMillis(),
                 )
             }
+    }
 
-    fun openRead(host: String, share: String, path: String): File =
+    fun openRead(host: String, share: String, path: String): File = retrying(host) {
         share(host, share).openFile(
             toSmb(path),
             EnumSet.of(AccessMask.GENERIC_READ),
@@ -118,10 +131,11 @@ class SmbPool(private val credentialsFor: (host: String) -> SmbCredentials) {
             SMB2CreateDisposition.FILE_OPEN,
             EnumSet.of(SMB2CreateOptions.FILE_NON_DIRECTORY_FILE),
         )
+    }
 
     fun size(file: File): Long = file.getFileInformation(FileStandardInformation::class.java).endOfFile
 
-    fun exists(host: String, share: String, path: String): Boolean = share(host, share).fileExists(toSmb(path))
+    fun exists(host: String, share: String, path: String): Boolean = retrying(host) { share(host, share).fileExists(toSmb(path)) }
 
     fun readAll(host: String, share: String, path: String): ByteArray =
         openRead(host, share, path).use { f -> f.inputStream.use { it.readBytes() } }
@@ -147,7 +161,7 @@ class SmbPool(private val credentialsFor: (host: String) -> SmbCredentials) {
         }
     }
 
-    fun folderExists(host: String, share: String, path: String): Boolean = share(host, share).folderExists(toSmb(path))
+    fun folderExists(host: String, share: String, path: String): Boolean = retrying(host) { share(host, share).folderExists(toSmb(path)) }
 
     fun mkdir(host: String, share: String, path: String) = share(host, share).mkdir(toSmb(path))
 

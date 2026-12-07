@@ -28,7 +28,13 @@ import java.io.File
 import kotlin.coroutines.coroutineContext
 
 @Serializable
-data class MatchOverride(val tmdbId: Int, val title: String, val year: Int?)
+data class MatchOverride(
+    val tmdbId: Int,
+    val title: String,
+    val year: Int?,
+    val userPoster: String? = null,
+    val userBackdrop: String? = null,
+)
 
 sealed interface ScanState {
     data object Idle : ScanState
@@ -236,7 +242,7 @@ class LibraryRepository(
                         else -> Meta(tmdbId = 0, tmdbTitle = o.title, year = o.year)
                     }
                 }.getOrElse { if (it is TmdbAuthException) throw it else null }
-                movies[i] = movies[i].copy(meta = meta ?: Meta(tmdbId = 0))
+                movies[i] = movies[i].copy(meta = (meta ?: Meta(tmdbId = 0)).withUserArt(o))
                 if (done % 25 == 0) publish(lib.copy(movies = movies, shows = shows))
             }
             for (i in shows.indices) {
@@ -253,7 +259,7 @@ class LibraryRepository(
                         else -> Meta(tmdbId = 0, tmdbTitle = o.title, year = o.year)
                     }
                 }.getOrElse { if (it is TmdbAuthException) throw it else null } ?: Meta(tmdbId = 0)
-                shows[i] = s.copy(meta = meta, episodes = withEpisodeInfo(s.episodes, s.seasons, meta, tmdb))
+                shows[i] = s.copy(meta = meta.withUserArt(o), episodes = withEpisodeInfo(s.episodes, s.seasons, meta, tmdb))
             }
         } catch (e: TmdbAuthException) {
             warnings += "TMDB rejected the API key; library kept without new posters."
@@ -275,6 +281,51 @@ class LibraryRepository(
         }
     }
 
+    private fun Meta.withUserArt(o: MatchOverride?): Meta =
+        if (o == null) this else copy(userPoster = o.userPoster ?: userPoster, userBackdrop = o.userBackdrop ?: userBackdrop)
+
+    private fun replaceTitle(updated: Title) {
+        val lib = _library.value
+        publish(lib.copy(
+            movies = lib.movies.map { if (it.id == updated.id && updated is Movie) updated else it },
+            shows = lib.shows.map { if (it.id == updated.id && updated is Show) updated else it },
+        ))
+    }
+
+    /** Fetches runtime/certificate/cast/trailer once per title, when its details page opens. */
+    suspend fun loadExtras(titleId: String) = withContext(Dispatchers.IO) {
+        val t = _library.value.find(titleId) ?: return@withContext
+        val meta = t.meta ?: return@withContext
+        if (meta.extrasLoaded || meta.tmdbId <= 0) return@withContext
+        val tmdb = tmdbClient() ?: return@withContext
+        val full = runCatching { tmdb.extras(meta, t is Show) }.getOrElse { Log.w(TAG, "extras failed", it); return@withContext }
+        // Re-read: the library may have changed while we were fetching.
+        when (val cur = _library.value.find(titleId)) {
+            is Movie -> replaceTitle(cur.copy(meta = full.copy(userPoster = cur.meta?.userPoster, userBackdrop = cur.meta?.userBackdrop)))
+            is Show -> replaceTitle(cur.copy(meta = full.copy(userPoster = cur.meta?.userPoster, userBackdrop = cur.meta?.userBackdrop)))
+            null -> {}
+        }
+    }
+
+    suspend fun artworkChoices(titleId: String): Pair<List<String>, List<String>> = withContext(Dispatchers.IO) {
+        val t = _library.value.find(titleId) ?: throw IllegalStateException("Title no longer in the library")
+        val id = t.meta?.tmdbId?.takeIf { it > 0 } ?: throw IllegalStateException("Match it on TMDB first to choose artwork")
+        val tmdb = tmdbClient() ?: throw IllegalStateException("Add a TMDB API key in Settings first")
+        tmdb.images(id, t is Show)
+    }
+
+    /** Saves the user's artwork choice (null keeps the current one) and remembers it across rescans. */
+    fun setArtwork(titleId: String, poster: String?, backdrop: String?) {
+        val t = _library.value.find(titleId) ?: return
+        val meta = (t.meta ?: Meta(tmdbId = 0)).let { m -> m.copy(userPoster = poster ?: m.userPoster, userBackdrop = backdrop ?: m.userBackdrop) }
+        val o = overrides[titleId] ?: MatchOverride(meta.tmdbId, t.displayTitle, t.displayYear)
+        saveOverride(titleId, o.copy(userPoster = meta.userPoster, userBackdrop = meta.userBackdrop))
+        when (t) {
+            is Movie -> replaceTitle(t.copy(meta = meta))
+            is Show -> replaceTitle(t.copy(meta = meta))
+        }
+    }
+
     fun tmdbClient(): Tmdb? = settings.current.tmdbKey.trim().takeIf { it.isNotEmpty() }?.let { Tmdb(http, it) }
 
     /**
@@ -292,6 +343,7 @@ class LibraryRepository(
             else -> tmdb.movieById(tmdbId)
         }
         saveOverride(titleId, MatchOverride(tmdbId, meta.tmdbTitle ?: title, meta.year ?: year))
+        // A different match means different artwork; drop any earlier pick.
         val updated: Title = when (current) {
             is Movie -> current.copy(title = meta.tmdbTitle ?: title, year = meta.year ?: year, meta = meta)
             is Show -> current.copy(

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
@@ -45,6 +46,7 @@ import kotlinx.coroutines.launch
 
 private sealed interface FixStep {
     data object Search : FixStep
+    data class Artwork(val title: Title, val posters: List<String>, val backdrops: List<String>) : FixStep
     data class Rename(val movie: Movie) : FixStep
     data class Preview(val movie: Movie, val plan: RenamePlan) : FixStep
 }
@@ -75,8 +77,17 @@ fun FixMatchDialog(vm: AppViewModel, title: Title, onClose: () -> Unit) {
 
     fun search() = task { results = vm.searchMatches(title, query.trim(), yearText.trim().toIntOrNull()) }
 
-    fun applied(updated: Title) {
+    fun afterArtwork(updated: Title) {
         if (updated is Movie) step = FixStep.Rename(updated) else { vm.showMessage("Updated ${updated.displayTitle}"); onClose() }
+    }
+
+    suspend fun applied(updated: Title) {
+        val tmdbId = updated.meta?.tmdbId ?: 0
+        if (tmdbId > 0) {
+            val (posters, backdrops) = runCatching { vm.artworkChoices(updated.id) }.getOrDefault(emptyList<String>() to emptyList())
+            if (posters.size + backdrops.size > 1) { step = FixStep.Artwork(updated, posters, backdrops); return }
+        }
+        afterArtwork(updated)
     }
 
     LaunchedEffect(Unit) { if (vm.hasTmdbKey()) search() }
@@ -85,7 +96,8 @@ fun FixMatchDialog(vm: AppViewModel, title: Title, onClose: () -> Unit) {
         onDismissRequest = { if (!busy) onClose() },
         title = {
             Text(when (step) {
-                FixStep.Search -> "Fix match"
+                FixStep.Search -> "Fix info"
+                is FixStep.Artwork -> "Choose artwork"
                 is FixStep.Rename -> "Rename the files too?"
                 is FixStep.Preview -> "Check the changes"
             })
@@ -94,6 +106,11 @@ fun FixMatchDialog(vm: AppViewModel, title: Title, onClose: () -> Unit) {
             Column(Modifier.heightIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 when (val s = step) {
                     FixStep.Search -> {
+                        val fileName = when (title) {
+                            is Movie -> title.file.fileName
+                            is com.ronimus.marquee.model.Show -> title.episodes.firstOrNull()?.file?.path?.substringBeforeLast('/')?.substringAfterLast('/') ?: title.title
+                        }
+                        Text("Choose info for \"$fileName\"", color = TextDim, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             OutlinedTextField(query, { query = it }, label = { Text("Title") }, singleLine = true, modifier = Modifier.weight(1f))
                             OutlinedTextField(yearText, { yearText = it.filter(Char::isDigit).take(4) }, label = { Text("Year") }, singleLine = true,
@@ -101,6 +118,12 @@ fun FixMatchDialog(vm: AppViewModel, title: Title, onClose: () -> Unit) {
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             ActionButton("Search TMDB", null, { search() }, primary = true)
+                            if ((title.meta?.tmdbId ?: 0) > 0) ActionButton("Change artwork", null, {
+                                task {
+                                    val (p, b) = vm.artworkChoices(title.id)
+                                    step = FixStep.Artwork(title, p, b)
+                                }
+                            })
                             ActionButton("Use this title as typed", null, {
                                 task { applied(vm.applyMatch(title.id, 0, query.trim(), yearText.trim().toIntOrNull())) }
                             })
@@ -109,13 +132,40 @@ fun FixMatchDialog(vm: AppViewModel, title: Title, onClose: () -> Unit) {
                         when {
                             busy -> CircularProgressIndicator(color = Accent)
                             list != null && list.isEmpty() -> Text("No matches. Try fewer words or remove the year.", color = TextDim)
-                            list != null -> LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            list != null -> LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 items(list, key = { it.id }) { c ->
-                                    CandidateRow(c) {
+                                    CandidateCard(c, current = c.id == title.meta?.tmdbId) {
                                         task { applied(vm.applyMatch(title.id, c.id, c.title, c.year)) }
                                     }
                                 }
                             }
+                        }
+                    }
+                    is FixStep.Artwork -> {
+                        var poster by remember(s) { mutableStateOf<String?>(null) }
+                        var backdrop by remember(s) { mutableStateOf<String?>(null) }
+                        if (s.posters.isNotEmpty()) {
+                            Text("Poster", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                items(s.posters) { url ->
+                                    ArtChoice(url.replace("/t/p/w500/", "/t/p/w185/"), 90.dp, 135.dp, selected = url == poster) { poster = url }
+                                }
+                            }
+                        }
+                        if (s.backdrops.isNotEmpty()) {
+                            Text("Background", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                items(s.backdrops) { url ->
+                                    ArtChoice(url.replace("/t/p/w1280/", "/t/p/w300/"), 192.dp, 108.dp, selected = url == backdrop) { backdrop = url }
+                                }
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ActionButton("Save artwork", null, {
+                                vm.setArtwork(s.title.id, poster, backdrop)
+                                afterArtwork(vm.library.value.find(s.title.id) ?: s.title)
+                            }, primary = poster != null || backdrop != null)
+                            ActionButton("Keep current", null, { afterArtwork(s.title) })
                         }
                     }
                     is FixStep.Rename -> {
@@ -164,15 +214,28 @@ fun FixMatchDialog(vm: AppViewModel, title: Title, onClose: () -> Unit) {
 }
 
 @Composable
-private fun CandidateRow(c: Tmdb.Candidate, onPick: () -> Unit) {
-    Focusable(onClick = onPick, focusScale = 1.02f, shape = RoundedCornerShape(6.dp), modifier = Modifier.fillMaxWidth()) { focused ->
-        Row(Modifier.fillMaxWidth().background(if (focused) Color(0x55FFFFFF) else SurfaceRaised).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(54.dp).height(80.dp).background(Color.DarkGray)) {
+private fun CandidateCard(c: Tmdb.Candidate, current: Boolean, onPick: () -> Unit) {
+    Focusable(onClick = onPick, focusScale = 1.06f, shape = RoundedCornerShape(8.dp), modifier = Modifier.width(120.dp)) { focused ->
+        Column(Modifier.width(120.dp).background(if (focused) Color(0x55FFFFFF) else SurfaceRaised)) {
+            Box(Modifier.width(120.dp).height(180.dp).background(Color.DarkGray)) {
                 c.poster?.let { AsyncImage(it, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+                if (current) Text("Current", color = Color.White, fontSize = 11.sp, modifier = Modifier.align(Alignment.TopEnd).background(Accent).padding(horizontal = 6.dp, vertical = 2.dp))
             }
-            Column(Modifier.padding(start = 12.dp)) {
-                Text(c.title + (c.year?.let { " ($it)" } ?: ""), color = Color.White, fontWeight = FontWeight.SemiBold)
-                Text(c.overview, color = TextDim, fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Column(Modifier.padding(6.dp)) {
+                Text(c.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(c.year?.toString() ?: "—", color = TextDim, fontSize = 12.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArtChoice(url: String, w: androidx.compose.ui.unit.Dp, h: androidx.compose.ui.unit.Dp, selected: Boolean, onPick: () -> Unit) {
+    Focusable(onClick = onPick, focusScale = 1.06f, shape = RoundedCornerShape(6.dp)) { _ ->
+        Box(Modifier.width(w).height(h).background(Color.DarkGray)) {
+            AsyncImage(url, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            if (selected) Box(Modifier.fillMaxSize().background(Color(0x66E50914)), contentAlignment = Alignment.Center) {
+                Text("✓", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
             }
         }
     }

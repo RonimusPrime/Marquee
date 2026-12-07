@@ -54,6 +54,15 @@ class UserStateStore(
         }
     }
 
+    fun setHidden(titleId: String, hidden: Boolean) = mutate { s ->
+        s.copy(hidden = s.hidden + (titleId to Favorite(hidden, System.currentTimeMillis())))
+    }
+
+    fun unhideAll() = mutate { s ->
+        val now = System.currentTimeMillis()
+        s.copy(hidden = s.hidden.mapValues { Favorite(false, now) })
+    }
+
     fun toggleFavorite(titleId: String) = mutate { s ->
         s.copy(favorites = s.favorites + (titleId to Favorite(!s.isFavorite(titleId), System.currentTimeMillis())))
     }

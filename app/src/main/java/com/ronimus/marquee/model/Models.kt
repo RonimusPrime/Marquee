@@ -52,6 +52,17 @@ data class Meta(
     val genres: List<String> = emptyList(),
     val tmdbTitle: String? = null,
     val year: Int? = null,
+    // Filled lazily the first time the details page opens (one extra TMDB call per title).
+    val extrasLoaded: Boolean = false,
+    val runtimeMin: Int? = null,
+    val certification: String? = null,
+    val tagline: String? = null,
+    val director: String? = null,
+    val cast: List<String> = emptyList(),
+    val trailerKey: String? = null,
+    /** Artwork the user picked in Fix match; wins over NAS and default TMDB art. */
+    val userPoster: String? = null,
+    val userBackdrop: String? = null,
 )
 
 sealed interface Title {
@@ -64,8 +75,8 @@ sealed interface Title {
     val displayYear: Int? get() = meta?.year ?: year
     val localPoster: String?
     val localBackdrop: String?
-    val posterUrl: String? get() = localPoster ?: meta?.poster
-    val backdropUrl: String? get() = localBackdrop ?: meta?.backdrop ?: posterUrl
+    val posterUrl: String? get() = meta?.userPoster ?: localPoster ?: meta?.poster
+    val backdropUrl: String? get() = meta?.userBackdrop ?: localBackdrop ?: meta?.backdrop ?: posterUrl
 }
 
 @Serializable
@@ -139,6 +150,9 @@ data class Favorite(val on: Boolean, val updatedMs: Long)
 data class UserState(
     val progress: Map<String, Progress> = emptyMap(),
     val favorites: Map<String, Favorite> = emptyMap(),
+    /** Titles hidden from shelves and search; same tombstone scheme as favorites. */
+    val hidden: Map<String, Favorite> = emptyMap(),
 ) {
     fun isFavorite(titleId: String): Boolean = favorites[titleId]?.on == true
+    fun isHidden(titleId: String): Boolean = hidden[titleId]?.on == true
 }

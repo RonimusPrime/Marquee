@@ -1,11 +1,19 @@
 package com.ronimus.marquee.ui
 
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.graphics.drawable.BitmapDrawable
+import android.net.Uri
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -32,21 +40,37 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.palette.graphics.Palette
 import coil.compose.AsyncImage
+import coil.imageLoader
+import coil.request.ImageRequest
+import coil.request.SuccessResult
+import com.ronimus.marquee.data.MediaTags
+import com.ronimus.marquee.data.PlayTarget
 import com.ronimus.marquee.data.Rows
 import com.ronimus.marquee.model.Episode
 import com.ronimus.marquee.model.Movie
+import com.ronimus.marquee.model.Progress
 import com.ronimus.marquee.model.Show
 import com.ronimus.marquee.model.Title
+import com.ronimus.marquee.model.UserState
 import com.ronimus.marquee.player.PlayerChoice
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun DetailsScreen(vm: AppViewModel, titleId: String) {
@@ -55,72 +79,89 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
     val settings by vm.settings.collectAsState()
     val title = library.find(titleId) ?: return EmptyState("Title not found", "It may have been removed from your NAS.", "Back") { vm.back() }
     val isTv = LocalIsTv.current
+    val context = LocalContext.current
     val target = remember(title, state) { Rows.playTarget(title, state) }
+    val similar = remember(title, library, state) { Rows.similar(title, library, state) }
     val playFocus = remember { FocusRequester() }
-
-    val show = title as? Show
     var fixing by remember { mutableStateOf(false) }
+    val show = title as? Show
     var season by remember(titleId) { mutableIntStateOf(target.episode?.season ?: show?.seasons?.firstOrNull() ?: 1) }
 
-    Box(Modifier.fillMaxSize().background(Surface)) {
-        val image = title.backdropUrl
-        if (image != null) {
-            AsyncImage(image, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().height(if (isTv) 420.dp else 280.dp))
-        }
-        Box(Modifier.fillMaxWidth().height(if (isTv) 420.dp else 280.dp).background(heroSideGradient))
-        Box(Modifier.fillMaxWidth().height(if (isTv) 420.dp else 280.dp).background(heroGradient))
+    LaunchedEffect(titleId) { vm.loadExtras(titleId) }
 
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 32.dp, end = 32.dp, top = 16.dp, bottom = 48.dp)) {
-            item { TopNav(vm, modifier = Modifier.statusBarsPadding().padding(bottom = if (isTv) 60.dp else 100.dp)) }
+    // Tint the page with the poster's colour, as Nova does.
+    var tint by remember(titleId) { mutableStateOf(Color(0xFF1E1E1E)) }
+    val tintAnimated by animateColorAsState(tint, tween(600), label = "tint")
+    LaunchedEffect(title.posterUrl) { posterTint(context, title.posterUrl)?.let { tint = it } }
+
+    Box(Modifier.fillMaxSize().background(Surface)) {
+        AsyncImage(title.backdropUrl, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().alpha(0.35f))
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(tintAnimated.copy(alpha = 0.75f), Surface.copy(alpha = 0.92f), Surface))))
+
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 32.dp, end = 32.dp, top = 12.dp, bottom = 48.dp)) {
+            item { TopNav(vm, modifier = Modifier.statusBarsPadding().padding(bottom = 12.dp)) }
+
+            // Header panel: poster, facts, badges, synopsis, actions.
             item {
-                Column(Modifier.fillMaxWidth(if (isTv) 0.6f else 1f)) {
-                    Text(title.displayTitle, color = Color.White, fontSize = if (isTv) 40.sp else 28.sp, fontWeight = FontWeight.Black)
-                    Text(title.subtitleLine(), color = TextDim, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
-                    title.meta?.overview?.takeIf { it.isNotBlank() }?.let {
-                        Text(it, color = Color.White, fontSize = 15.sp, modifier = Modifier.padding(top = 12.dp), maxLines = if (isTv) 5 else 8, overflow = TextOverflow.Ellipsis)
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(lerp(tintAnimated, Color.Black, 0.25f).copy(alpha = 0.85f))) {
+                    Row(Modifier.padding(20.dp)) {
+                        Box(Modifier.width(if (isTv) 190.dp else 110.dp).height(if (isTv) 285.dp else 165.dp).clip(RoundedCornerShape(8.dp)).background(SurfaceRaised)) {
+                            AsyncImage(title.posterUrl, title.displayTitle, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                        }
+                        Column(Modifier.padding(start = 20.dp).weight(1f)) {
+                            Text(title.displayTitle, color = Color.White, fontSize = if (isTv) 36.sp else 24.sp, fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            FactsLine(title)
+                            Badges(title)
+                            title.meta?.tagline?.let { Text(it, color = Color(0xFFEEEEEE), fontStyle = FontStyle.Italic, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp)) }
+                            title.meta?.overview?.takeIf { it.isNotBlank() }?.let {
+                                Text(it, color = Color.White, fontSize = 15.sp, lineHeight = 21.sp, maxLines = if (isTv) 6 else 10, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
+                            }
+                        }
                     }
-                }
-            }
-            item {
-                val resumeLabel = when {
-                    target.startMs > 0 && target.episode != null -> "Resume ${target.episode.code}"
-                    target.startMs > 0 -> "Resume"
-                    target.episode != null -> "Play ${target.episode.code}"
-                    else -> "Play"
-                }
-                val external = settings.externalPlayer.takeIf { it != PlayerChoice.BUILT_IN && it != PlayerChoice.ASK }
-                LazyRow(Modifier.padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    item { ActionButton(resumeLabel, Icons.Filled.PlayArrow, { vm.play(title) }, primary = true, modifier = Modifier.focusRequester(playFocus)) }
-                    if (target.startMs > 0) item { ActionButton("Start over", Icons.Filled.Refresh, { vm.play(title, fromStart = true) }) }
-                    if (external != null && settings.player != external) item { ActionButton("Play in ${external.label}", null, { vm.play(title, choice = external) }) }
-                    item { ActionButton("Play with…", null, { vm.play(title, choice = PlayerChoice.ASK) }) }
-                    item {
-                        val fav = state.isFavorite(title.id)
-                        ActionButton(if (fav) "In My List" else "My List", if (fav) Icons.Filled.Check else Icons.Filled.Add, { vm.toggleFavorite(title.id) })
-                    }
-                    item {
-                        val watched = isWatched(title, state)
-                        ActionButton(if (watched) "Mark unwatched" else "Mark watched", null, { vm.setWatched(title, !watched) })
-                    }
-                    item { ActionButton(if (title is Movie) "Fix match / rename" else "Fix match", null, { fixing = true }) }
+                    ActionStrip(vm, title, target, settings.player, settings.externalPlayer, state, playFocus, context) { fixing = true }
                 }
                 LaunchedEffect(titleId) { runCatching { playFocus.requestFocus() } }
             }
-            if (title is Movie) {
+
+            val meta = title.meta
+            val cast = meta?.cast.orEmpty()
+            if (meta?.director != null || cast.isNotEmpty()) {
                 item {
-                    Text(
-                        "${title.file.fileName}  ·  ${formatSize(title.file.size)}" + if (title.file.subtitles.isNotEmpty()) "  ·  ${title.file.subtitles.size} subtitle file(s)" else "",
-                        color = TextDim, fontSize = 12.sp, modifier = Modifier.padding(top = 20.dp),
-                    )
+                    Section("Cast & crew") {
+                        meta?.director?.let { InfoLine(if (title is Show) "Created by" else "Director", it) }
+                        if (cast.isNotEmpty()) InfoLine("Starring", cast.joinToString(", "))
+                    }
                 }
             }
+
+            if (title is Movie) {
+                item {
+                    Section("Subtitles") {
+                        if (title.file.subtitles.isEmpty()) {
+                            Text("No external subtitle files. Embedded tracks appear in the player's Options.", color = TextDim, fontSize = 13.sp)
+                        } else {
+                            Text("EXTERNAL", color = TextDim, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            title.file.subtitles.forEach { Text(it.substringAfterLast('/'), color = Color.White, fontSize = 14.sp) }
+                        }
+                    }
+                }
+                item {
+                    Section("File") {
+                        InfoLine("Name", title.file.fileName)
+                        InfoLine("Size", formatSize(title.file.size))
+                        InfoLine("Location", "\\\\${title.file.host}\\${title.file.share}\\" + title.file.path.substringBeforeLast('/', "").replace('/', '\\'))
+                    }
+                }
+            }
+
             if (show != null) {
                 item {
-                    LazyRow(Modifier.padding(top = 28.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LazyRow(Modifier.padding(top = 24.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(show.seasons) { s ->
                             Focusable(onClick = { season = s }, shape = RoundedCornerShape(16.dp), onFocused = if (isTv) ({ season = s }) else null) { focused ->
+                                val count = show.episodes.count { it.season == s }
                                 Text(
-                                    if (s == 0) "Specials" else "Season $s",
+                                    (if (s == 0) "Specials" else "Season $s") + " · $count",
                                     color = if (s == season || focused) Color.Black else Color.White,
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.background(if (focused) Color.White else if (s == season) Color(0xFFDDDDDD) else Color(0x33FFFFFF))
@@ -131,7 +172,24 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
                     }
                 }
                 items(show.episodes.filter { it.season == season }, key = { it.file.key }) { ep ->
-                    EpisodeRow(ep, state.progress[ep.file.key], isTv, onPlay = { vm.play(show, episode = ep) })
+                    EpisodeRow(
+                        ep, state.progress[ep.file.key], isTv,
+                        onPlay = { vm.play(show, episode = ep) },
+                        onToggleWatched = { vm.setEpisodeWatched(ep, state.progress[ep.file.key]?.watched != true) },
+                    )
+                }
+            }
+
+            if (similar.isNotEmpty()) {
+                item {
+                    Column(Modifier.padding(top = 28.dp)) {
+                        Text("More like this in your library", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.padding(bottom = 8.dp))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            items(similar, key = { it.id }) { t ->
+                                PosterCard(t, if (isTv) 120.dp else 100.dp, progressFor(t, state), onClick = { vm.replaceTop(Screen.Details(t.id)) }, watched = isWatched(t, state))
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -140,29 +198,159 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
 }
 
 @Composable
-private fun EpisodeRow(ep: Episode, progress: com.ronimus.marquee.model.Progress?, isTv: Boolean, onPlay: () -> Unit) {
-    Focusable(onClick = onPlay, focusScale = 1.02f, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) { focused ->
-        Row(Modifier.fillMaxWidth().background(if (focused) Color(0x33FFFFFF) else Color.Transparent).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(if (isTv) 200.dp else 140.dp).height(if (isTv) 112.dp else 79.dp).background(SurfaceRaised)) {
-                ep.still?.let { AsyncImage(it, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
-                when {
-                    progress?.watched == true -> Text("✓ Watched", color = Color.White, fontSize = 11.sp, modifier = Modifier.align(Alignment.TopEnd).background(Color(0xAA000000)).padding(4.dp))
-                    progress?.inProgress == true -> ProgressBar(progress.fraction, Modifier.align(Alignment.BottomStart))
-                }
-            }
-            Column(Modifier.padding(start = 16.dp).weight(1f)) {
-                Text("${ep.episode}. ${ep.name ?: ep.file.fileName}", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                ep.overview?.takeIf { it.isNotBlank() }?.let {
-                    Text(it, color = TextDim, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
-                }
-            }
+private fun FactsLine(title: Title) {
+    val meta = title.meta
+    Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        title.displayYear?.let { Text(it.toString(), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
+        meta?.runtimeMin?.let { Text(if (it >= 60) "${it / 60}h ${it % 60}m" else "${it}m", color = Color.White, fontSize = 15.sp) }
+        if (title is Show) Text("${title.seasons.size} season(s) · ${title.episodes.size} episodes", color = Color.White, fontSize = 15.sp)
+        meta?.rating?.let { Text("★ %.1f".format(it), color = Color.White, fontSize = 15.sp) }
+        meta?.certification?.let { Chip(it, outlined = true) }
+    }
+    meta?.genres?.takeIf { it.isNotEmpty() }?.let {
+        Text(it.joinToString(" · "), color = Color(0xFFDDDDDD), fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+    }
+}
+
+@Composable
+private fun Badges(title: Title) {
+    val tags = when (title) {
+        is Movie -> MediaTags.parse(title.file.fileName)
+        is Show -> title.episodes.firstOrNull()?.let { MediaTags.parse(it.file.fileName) }.orEmpty()
+    }
+    if (tags.isEmpty()) return
+    Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) { tags.forEach { Chip(it, outlined = false) } }
+}
+
+@Composable
+private fun Chip(text: String, outlined: Boolean) {
+    Text(
+        text,
+        color = if (outlined) Color.White else Color(0xFF222222),
+        fontSize = 12.sp, fontWeight = FontWeight.Bold,
+        modifier = Modifier
+            .background(if (outlined) Color(0x33FFFFFF) else Color(0xFFEDEDED), RoundedCornerShape(5.dp))
+            .padding(horizontal = 7.dp, vertical = 2.dp),
+    )
+}
+
+@Composable
+private fun ActionStrip(
+    vm: AppViewModel,
+    title: Title,
+    target: PlayTarget,
+    defaultPlayer: PlayerChoice,
+    externalPlayer: PlayerChoice,
+    state: UserState,
+    playFocus: FocusRequester,
+    context: Context,
+    onFix: () -> Unit,
+) {
+    val ep = target.episode
+    val resumeLabel = when {
+        target.startMs > 0 && ep != null -> "Resume ${ep.code}"
+        target.startMs > 0 -> "Resume"
+        ep != null -> "Play ${ep.code}"
+        else -> "Play"
+    }
+    val external = externalPlayer.takeIf { it != PlayerChoice.BUILT_IN && it != PlayerChoice.ASK }
+    val trailer = title.meta?.trailerKey
+    LazyRow(
+        Modifier.fillMaxWidth().background(Color(0x40000000)),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item { ActionButton(resumeLabel, Icons.Filled.PlayArrow, { vm.play(title) }, primary = true, modifier = Modifier.focusRequester(playFocus)) }
+        if (target.startMs > 0) item { ActionButton("Start over", Icons.Filled.Refresh, { vm.play(title, fromStart = true) }) }
+        if (trailer != null) item { ActionButton("Trailer", null, { openTrailer(context, trailer) }) }
+        if (external != null && defaultPlayer != external) item { ActionButton("Play in ${external.label}", null, { vm.play(title, choice = external) }) }
+        item { ActionButton("Play with…", null, { vm.play(title, choice = PlayerChoice.ASK) }) }
+        item {
+            val fav = state.isFavorite(title.id)
+            ActionButton(if (fav) "In My List" else "My List", if (fav) Icons.Filled.Check else Icons.Filled.Add, { vm.toggleFavorite(title.id) })
+        }
+        item {
+            val watched = isWatched(title, state)
+            ActionButton(if (watched) "Mark unwatched" else "Mark watched", null, { vm.setWatched(title, !watched) })
+        }
+        item { ActionButton(if (title is Movie) "Fix info / rename" else "Fix info", null, onFix) }
+        item {
+            ActionButton("Hide", null, {
+                vm.setHidden(title.id, true)
+                vm.showMessage("${title.displayTitle} hidden. Settings → Show hidden titles brings it back.")
+                vm.back()
+            })
         }
     }
 }
 
-private fun isWatched(title: Title, state: com.ronimus.marquee.model.UserState): Boolean = when (title) {
-    is Movie -> state.progress[title.file.key]?.watched == true
-    is Show -> title.episodes.all { state.progress[it.file.key]?.watched == true }
+@Composable
+private fun Section(heading: String, content: @Composable () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(top = 18.dp).background(Color(0x33000000), RoundedCornerShape(10.dp)).padding(16.dp)) {
+        Text(heading, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(6.dp))
+        content()
+    }
+}
+
+@Composable
+private fun InfoLine(label: String, value: String) {
+    Row(Modifier.padding(vertical = 2.dp)) {
+        Text(label, color = TextDim, fontSize = 14.sp, modifier = Modifier.width(110.dp))
+        Text(value, color = Color.White, fontSize = 14.sp)
+    }
+}
+
+@Composable
+private fun EpisodeRow(ep: Episode, progress: Progress?, isTv: Boolean, onPlay: () -> Unit, onToggleWatched: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Focusable(onClick = onPlay, focusScale = 1.02f, modifier = Modifier.weight(1f)) { focused ->
+            Row(Modifier.fillMaxWidth().background(if (focused) Color(0x33FFFFFF) else Color.Transparent).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.width(if (isTv) 200.dp else 140.dp).height(if (isTv) 112.dp else 79.dp).background(SurfaceRaised)) {
+                    ep.still?.let { AsyncImage(it, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+                    when {
+                        progress?.watched == true -> Text("✓ Watched", color = Color.White, fontSize = 11.sp, modifier = Modifier.align(Alignment.TopEnd).background(Color(0xAA000000)).padding(4.dp))
+                        progress?.inProgress == true -> ProgressBar(progress.fraction, Modifier.align(Alignment.BottomStart))
+                    }
+                }
+                Column(Modifier.padding(start = 16.dp).weight(1f)) {
+                    Text("${ep.episode}. ${ep.name ?: ep.file.fileName}", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    ep.overview?.takeIf { it.isNotBlank() }?.let {
+                        Text(it, color = TextDim, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                    }
+                }
+            }
+        }
+        Focusable(onClick = onToggleWatched, shape = RoundedCornerShape(20.dp), modifier = Modifier.padding(start = 8.dp)) { focused ->
+            Text(
+                if (progress?.watched == true) "✓" else "○",
+                color = if (focused) Color.Black else Color.White, fontSize = 18.sp,
+                modifier = Modifier.background(if (focused) Color.White else Color(0x22FFFFFF)).padding(horizontal = 14.dp, vertical = 8.dp),
+            )
+        }
+    }
+}
+
+/** A dark, saturated colour from the poster for the page tint; null if it can't be loaded. */
+private suspend fun posterTint(context: Context, url: String?): Color? {
+    if (url == null) return null
+    val result = context.imageLoader.execute(
+        ImageRequest.Builder(context).data(url.replace("/t/p/w500/", "/t/p/w342/")).allowHardware(false).size(96).build(),
+    )
+    val bitmap = ((result as? SuccessResult)?.drawable as? BitmapDrawable)?.bitmap ?: return null
+    return withContext(Dispatchers.Default) {
+        val p = Palette.from(bitmap).generate()
+        val swatch = p.darkVibrantSwatch ?: p.vibrantSwatch ?: p.darkMutedSwatch ?: p.dominantSwatch ?: return@withContext null
+        lerp(Color(swatch.rgb), Color.Black, 0.35f)
+    }
+}
+
+private fun openTrailer(context: Context, key: String) {
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("vnd.youtube:$key")))
+    } catch (_: ActivityNotFoundException) {
+        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$key"))) }
+    }
 }
 
 fun formatSize(bytes: Long): String = when {

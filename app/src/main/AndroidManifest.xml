@@ -11,6 +11,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Equalizer / loudness on our own audio session -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!-- Self-update from GitHub releases -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- One APK for TV, phone and tablet -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
@@ -50,6 +52,10 @@
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <receiver
+            android:name=".data.InstallResultReceiver"
+            android:exported="false" />
 
         <service
             android:name=".stream.StreamService"

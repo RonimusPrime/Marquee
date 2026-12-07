@@ -135,6 +135,17 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
+                    val updateOffer by vm.updatePrompt.collectAsState()
+                    updateOffer?.let { info ->
+                        AlertDialog(
+                            onDismissRequest = { vm.updatePrompt.value = null },
+                            title = { Text("Update available") },
+                            text = { Text("Marquee ${info.versionName} is ready. Install it now? Your settings and progress are kept.") },
+                            confirmButton = { TextButton(onClick = { vm.installUpdate(info) }) { Text("Install") } },
+                            dismissButton = { TextButton(onClick = { vm.updatePrompt.value = null }) { Text("Later") } },
+                        )
+                    }
+
                     var crash by remember { mutableStateOf(readCrash()) }
                     crash?.let { text ->
                         AlertDialog(

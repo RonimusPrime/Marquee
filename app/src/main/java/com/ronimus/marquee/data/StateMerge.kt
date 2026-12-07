@@ -1,5 +1,6 @@
 package com.ronimus.marquee.data
 
+import com.ronimus.marquee.model.Favorite
 import com.ronimus.marquee.model.UserState
 
 /** Merge used by NAS sync: per key, the newer write wins. Commutative and idempotent. */
@@ -11,10 +12,12 @@ object StateMerge {
                 else -> if (y.positionMs > x.positionMs) y else x // deterministic tie-break
             }
         },
-        favorites = mergeMaps(a.favorites, b.favorites) { x, y ->
-            if (y.updatedMs != x.updatedMs) (if (y.updatedMs > x.updatedMs) y else x) else if (y.on) y else x
-        },
+        favorites = mergeMaps(a.favorites, b.favorites, ::pickFlag),
+        hidden = mergeMaps(a.hidden, b.hidden, ::pickFlag),
     )
+
+    private fun pickFlag(x: Favorite, y: Favorite): Favorite =
+        if (y.updatedMs != x.updatedMs) (if (y.updatedMs > x.updatedMs) y else x) else if (y.on) y else x
 
     private inline fun <V> mergeMaps(a: Map<String, V>, b: Map<String, V>, pick: (V, V) -> V): Map<String, V> {
         if (b.isEmpty()) return a

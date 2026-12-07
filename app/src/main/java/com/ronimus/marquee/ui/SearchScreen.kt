@@ -38,7 +38,7 @@ fun SearchScreen(vm: AppViewModel) {
     val library by vm.library.collectAsState()
     val state by vm.userState.collectAsState()
     val query by vm.searchQuery.collectAsState()
-    val results = remember(library, query) { LibrarySearch.search(library.titles, query) }
+    val results = remember(library, query, state) { LibrarySearch.search(library.titles.filterNot { state.isHidden(it.id) }, query) }
     val isTv = LocalIsTv.current
 
     val grid: @Composable (Modifier) -> Unit = { mod ->

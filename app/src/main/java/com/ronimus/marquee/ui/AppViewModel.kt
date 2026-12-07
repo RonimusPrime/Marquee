@@ -73,7 +73,55 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private data class PendingExternal(val fileKey: String, val player: PlayerChoice, val startMs: Long)
     private var pendingExternal: PendingExternal? = null
 
+    sealed interface UpdateState {
+        data object Idle : UpdateState
+        data object Checking : UpdateState
+        data object UpToDate : UpdateState
+        data class Available(val info: com.ronimus.marquee.data.UpdateInfo) : UpdateState
+        data class Downloading(val progress: Float) : UpdateState
+        data class Failed(val message: String) : UpdateState
+    }
+
+    private val _update = MutableStateFlow<UpdateState>(UpdateState.Idle)
+    val update: StateFlow<UpdateState> = _update.asStateFlow()
+    /** Set when a launch-time check finds an update, so MainActivity can offer it once. */
+    val updatePrompt = MutableStateFlow<com.ronimus.marquee.data.UpdateInfo?>(null)
+
+    fun hasGithubToken() = c.settings.githubToken.isNotBlank()
+
+    fun setGithubToken(token: String) {
+        c.settings.githubToken = token
+        checkForUpdates(manual = true)
+    }
+
+    fun checkForUpdates(manual: Boolean) = viewModelScope.launch {
+        val token = c.settings.githubToken
+        if (token.isBlank()) { if (manual) _update.value = UpdateState.Failed("Add a GitHub token first"); return@launch }
+        _update.value = UpdateState.Checking
+        _update.value = try {
+            val info = c.updater.check(token)
+            if (info != null) {
+                if (!manual) updatePrompt.value = info
+                UpdateState.Available(info)
+            } else UpdateState.UpToDate
+        } catch (e: Exception) {
+            UpdateState.Failed(e.message ?: e.javaClass.simpleName)
+        }
+    }
+
+    fun installUpdate(info: com.ronimus.marquee.data.UpdateInfo) = viewModelScope.launch {
+        updatePrompt.value = null
+        _update.value = UpdateState.Downloading(0f)
+        try {
+            c.updater.downloadAndInstall(c.settings.githubToken, info) { p -> _update.value = UpdateState.Downloading(p) }
+            _update.value = UpdateState.Available(info) // Android's installer takes over from here
+        } catch (e: Exception) {
+            _update.value = UpdateState.Failed(e.message ?: e.javaClass.simpleName)
+        }
+    }
+
     init {
+        if (c.settings.githubToken.isNotBlank()) checkForUpdates(manual = false)
         val stale = System.currentTimeMillis() - library.value.scannedAtMs > 6 * 3_600_000L
         if (settings.value.sources.isNotEmpty() && stale) rescan()
     }
@@ -126,6 +174,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun onForeground() = viewModelScope.launch(Dispatchers.IO) { c.userState.syncNow() }
 
     fun toggleFavorite(titleId: String) = c.userState.toggleFavorite(titleId)
+
+    fun setHidden(titleId: String, hidden: Boolean) = c.userState.setHidden(titleId, hidden)
+
+    fun unhideAll() = c.userState.unhideAll()
+
+    fun loadExtras(titleId: String) = viewModelScope.launch { c.library.loadExtras(titleId) }
+
+    suspend fun artworkChoices(titleId: String) = c.library.artworkChoices(titleId)
+
+    fun setArtwork(titleId: String, poster: String?, backdrop: String?) = c.library.setArtwork(titleId, poster, backdrop)
 
     fun setWatched(title: Title, watched: Boolean) {
         val keys = when (title) {

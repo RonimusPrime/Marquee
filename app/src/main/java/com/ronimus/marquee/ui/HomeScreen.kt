@@ -50,9 +50,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.imageLoader
+import coil.request.CachePolicy
+import coil.request.ImageRequest
+import androidx.compose.ui.platform.LocalContext
 import com.ronimus.marquee.data.HomeTab
 import com.ronimus.marquee.data.SortOrder
 import com.ronimus.marquee.data.ViewMode
+import com.ronimus.marquee.data.WatchFilter
 import com.ronimus.marquee.model.Library
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -80,12 +85,23 @@ fun HomeScreen(vm: AppViewModel, tab: HomeTab) {
     val sort = if (tab == HomeTab.HOME) SortOrder.ADDED else settings.sortOrder
     val pool = remember(library, state, tab) { Rows.pool(library, state, tab) }
     val genres = remember(pool) { Rows.genres(pool) }
-    val titles = remember(pool, genre, sort) { Rows.filterSort(pool, genre, sort) }
-    val rows = remember(library, state, tab, titles, genre) {
-        if (genre == null) Rows.build(library, state, tab)
+    val watch = if (tab == HomeTab.HOME) WatchFilter.ALL else settings.watchFilter
+    val titles = remember(pool, genre, sort, watch, state) { Rows.filterSort(pool, genre, sort, watch, state) }
+    val rows = remember(library, state, tab, titles, genre, watch) {
+        if (genre == null && watch == WatchFilter.ALL) Rows.build(library, state, tab)
         else {
             val ids = titles.map { it.id }.toSet()
             Rows.build(Library(library.movies.filter { it.id in ids }, library.shows.filter { it.id in ids }), state, tab)
+        }
+    }
+    // Warm the artwork cache for the first cards of every row so scrolling doesn't wait on the network.
+    val context = LocalContext.current
+    LaunchedEffect(rows) {
+        val loader = context.imageLoader
+        rows.flatMap { r -> r.items.take(10) }.distinctBy { it.id }.forEach { t ->
+            t.posterUrl?.replace("/t/p/w500/", "/t/p/w342/")?.let { url ->
+                loader.enqueue(ImageRequest.Builder(context).data(url).memoryCachePolicy(CachePolicy.DISABLED).build())
+            }
         }
     }
     var hero by remember(tab) { mutableStateOf<Title?>(null) }
@@ -98,12 +114,15 @@ fun HomeScreen(vm: AppViewModel, tab: HomeTab) {
         Column(Modifier.fillMaxSize()) {
             if (tab != HomeTab.HOME) {
                 LibraryToolbar(
-                    mode = mode, genre = genre, sort = sort, count = titles.size,
-                    onView = { picker = "view" }, onGenre = { picker = "genre" }, onSort = { picker = "sort" },
+                    mode = mode, genre = genre, sort = sort, watch = watch, count = titles.size,
+                    onView = { picker = "view" }, onGenre = { picker = "genre" }, onSort = { picker = "sort" }, onWatch = { picker = "watch" },
                 )
             }
             when {
-                titles.isEmpty() && genre != null -> EmptyState("No $genre titles here", "Pick another genre.", "Show all") { genre = null }
+                titles.isEmpty() && (genre != null || watch != WatchFilter.ALL) -> EmptyState("Nothing matches these filters", "Change the genre or watched filter.", "Show all") {
+                    genre = null
+                    vm.updateSettings { it.copy(watchFilter = WatchFilter.ALL) }
+                }
                 tab == HomeTab.MY_LIST && titles.isEmpty() -> EmptyState("Your list is empty", "Add titles with \"My List\" on any details page.", null) {}
                 mode == ViewMode.GRID -> LazyVerticalGrid(
                     GridCells.Adaptive(cardWidth.dp), Modifier.fillMaxSize(),
@@ -112,7 +131,7 @@ fun HomeScreen(vm: AppViewModel, tab: HomeTab) {
                 ) {
                     gridItems(titles, key = { it.id }) { t ->
                         Column {
-                            PosterCard(t, cardWidth.dp, progressFor(t, state), onClick = { open(t) })
+                            PosterCard(t, cardWidth.dp, progressFor(t, state), onClick = { open(t) }, watched = isWatched(t, state))
                             Text(t.displayTitle, color = Color.White, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
                             t.displayYear?.let { Text(it.toString(), color = TextDim, fontSize = 11.sp) }
                         }
@@ -166,6 +185,9 @@ fun HomeScreen(vm: AppViewModel, tab: HomeTab) {
         "view" -> ChoiceDialog("View", ViewMode.entries, mode, { it.label }) { v ->
             if (v != null) vm.updateSettings { it.copy(viewMode = v) }; picker = null
         }
+        "watch" -> ChoiceDialog("Show", WatchFilter.entries, watch, { it.label }) { v ->
+            if (v != null) vm.updateSettings { it.copy(watchFilter = v) }; picker = null
+        }
         "sort" -> ChoiceDialog("Sort by", SortOrder.entries, sort, { it.label }) { v ->
             if (v != null) vm.updateSettings { it.copy(sortOrder = v) }; picker = null
         }
@@ -177,8 +199,8 @@ fun HomeScreen(vm: AppViewModel, tab: HomeTab) {
 
 @Composable
 private fun LibraryToolbar(
-    mode: ViewMode, genre: String?, sort: SortOrder, count: Int,
-    onView: () -> Unit, onGenre: () -> Unit, onSort: () -> Unit,
+    mode: ViewMode, genre: String?, sort: SortOrder, watch: WatchFilter, count: Int,
+    onView: () -> Unit, onGenre: () -> Unit, onSort: () -> Unit, onWatch: () -> Unit,
 ) {
     LazyRow(
         contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp),
@@ -188,6 +210,7 @@ private fun LibraryToolbar(
         item { ToolbarChip("View: ${mode.label}", onView) }
         item { ToolbarChip("Genre: ${genre ?: "All"}", onGenre) }
         item { ToolbarChip("Sort: ${sort.label}", onSort) }
+        item { ToolbarChip("Show: ${watch.label}", onWatch) }
         item { Text("$count titles", color = TextDim, fontSize = 13.sp) }
     }
 }
@@ -249,6 +272,7 @@ private fun ShelfList(
                                 title = t,
                                 width = cardWidth.dp,
                                 progress = progressFor(t, state),
+                                watched = isWatched(t, state),
                                 onClick = { onOpen(t) },
                                 onFocused = onFocused?.let { f -> { f(t) } },
                                 modifier = if (isFirst && requestInitialFocus) Modifier.focusRequester(first) else Modifier,
@@ -261,6 +285,8 @@ private fun ShelfList(
     }
     if (requestInitialFocus) LaunchedEffect(rows.isNotEmpty()) { runCatching { first.requestFocus() } }
 }
+
+fun isWatched(t: Title, state: UserState): Boolean = Rows.watched(t, state)
 
 fun progressFor(t: Title, state: UserState): Float? = when (t) {
     is Movie -> state.progress[t.file.key]?.takeIf { it.inProgress }?.fraction

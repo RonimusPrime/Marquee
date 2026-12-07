@@ -55,6 +55,7 @@ private sealed interface SettingsDialog {
     data object ExternalPlayer : SettingsDialog
     data object Fallback : SettingsDialog
     data object Skip : SettingsDialog
+    data object GithubToken : SettingsDialog
 }
 
 @Composable
@@ -111,12 +112,44 @@ fun SettingsScreen(vm: AppViewModel) {
         item { SettingRow("When the built-in player can't play a file", settings.fallback.label) { dialog = SettingsDialog.Fallback } }
         item { SettingRow("Skip forward/back", "${settings.skipSeconds} seconds") { dialog = SettingsDialog.Skip } }
 
+        item {
+            val state by vm.userState.collectAsState()
+            val hidden = state.hidden.count { it.value.on }
+            if (hidden > 0) SettingRow("Show hidden titles again", "$hidden hidden") { vm.unhideAll() }
+        }
+
         item { Header("Sync") }
         item {
             SettingRow(
                 "Sync progress and My List through the NAS",
                 (if (settings.syncViaNas) "On — stored in .marquee on your first share" else "Off") + (syncError?.let { "\nLast sync failed: $it" } ?: ""),
             ) { vm.updateSettings { it.copy(syncViaNas = !it.syncViaNas) } }
+        }
+
+        item { Header("Updates") }
+        item {
+            val up by vm.update.collectAsState()
+            val status = when (val u = up) {
+                AppViewModel.UpdateState.Idle -> if (vm.hasGithubToken()) "Checks automatically when Marquee starts" else "Add a GitHub token below to enable"
+                AppViewModel.UpdateState.Checking -> "Checking…"
+                AppViewModel.UpdateState.UpToDate -> "You're on the latest build (${BuildConfig.VERSION_NAME})"
+                is AppViewModel.UpdateState.Available -> "${u.info.versionName} is available — select to install"
+                is AppViewModel.UpdateState.Downloading -> "Downloading… ${(u.progress * 100).toInt()}%"
+                is AppViewModel.UpdateState.Failed -> "Couldn't check: ${u.message}"
+            }
+            SettingRow("Check for updates", status) {
+                when (val u = up) {
+                    is AppViewModel.UpdateState.Available -> vm.installUpdate(u.info)
+                    is AppViewModel.UpdateState.Downloading -> {}
+                    else -> vm.checkForUpdates(manual = true)
+                }
+            }
+        }
+        item {
+            SettingRow(
+                "GitHub token",
+                if (vm.hasGithubToken()) "Set (stored encrypted)" else "Needed because the Marquee repo is private. Fine-grained token → Repository: Marquee → Contents: Read-only.",
+            ) { dialog = SettingsDialog.GithubToken }
         }
 
         item { Header("About") }
@@ -145,6 +178,14 @@ fun SettingsScreen(vm: AppViewModel) {
         }
         SettingsDialog.Skip -> ChoiceDialog("Skip forward/back", listOf(5, 10, 15, 30), settings.skipSeconds, { "$it seconds" }) { v ->
             if (v != null) vm.updateSettings { it.copy(skipSeconds = v) }; dialog = null
+        }
+        SettingsDialog.GithubToken -> TextDialog(
+            "GitHub token",
+            "On github.com: Settings → Developer settings → Fine-grained tokens → Generate. Repository access: only Marquee. Permissions: Contents → Read-only. Paste it here.",
+            "",
+        ) { v ->
+            if (!v.isNullOrBlank()) vm.setGithubToken(v)
+            dialog = null
         }
         null -> {}
     }
