@@ -131,6 +131,7 @@ private class Tweaks {
     var saturation by mutableFloatStateOf(0f)
     var sleepMinutes by mutableIntStateOf(0)
     var sleepStartedMs by mutableLongStateOf(0L)
+    var night by mutableStateOf(false)
 }
 
 @OptIn(UnstableApi::class)
@@ -166,7 +167,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
         }
     }
 
-    val tweaks = remember { Tweaks() }
+    val tweaks = remember { Tweaks().apply { night = settings.nightMode } }
     var panel by remember { mutableStateOf<Panel?>(null) }
     var toast by remember { mutableStateOf<String?>(null) }
     var ioError by remember { mutableStateOf<String?>(null) }
@@ -210,6 +211,9 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
     // Audio effects bound to our fixed session id.
     val equalizer = remember { runCatching { Equalizer(0, audioSession) }.getOrNull() }
     val loudness = remember { runCatching { LoudnessEnhancer(audioSession) }.getOrNull() }
+    // Night mode: compress loud peaks and lift quiet dialogue (Android 9+).
+    val night = remember { if (Build.VERSION.SDK_INT >= 28) runCatching { nightModeEffect(audioSession) }.getOrNull() else null }
+    LaunchedEffect(tweaks.night) { runCatching { night?.setEnabled(tweaks.night) } }
     LaunchedEffect(tweaks.eqPreset) {
         equalizer?.runCatching {
             if (tweaks.eqPreset < 0) setEnabled(false) else { usePreset(tweaks.eqPreset.toShort()); setEnabled(true) }
@@ -268,6 +272,11 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
             }
 
             override fun onTracksChanged(tracks: Tracks) {
+                if (settings.matchFrameRate) {
+                    val video = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }
+                    val fmt = video?.let { g -> (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let(g::getTrackFormat) }
+                    fmt?.frameRate?.takeIf { it > 0 }?.let { matchDisplayMode(activity, it) }
+                }
                 val idx = player.currentMediaItemIndex
                 if (idx == checkedItem || tracks.groups.isEmpty()) return
                 checkedItem = idx
@@ -325,6 +334,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
             player.release()
             runCatching { equalizer?.release() }
             runCatching { loudness?.release() }
+            runCatching { night?.release() }
         }
     }
 
@@ -339,11 +349,26 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
     // "Up next" card for the last stretch of an episode when another one follows.
     var upNextSeconds by remember { mutableStateOf<Int?>(null) }
     var upNextDismissedFor by remember { mutableIntStateOf(-1) }
+    // Skip Intro: the user marks a season's intro once; every episode of that season gets the button.
+    val showTitle = title as? Show
+    fun introKey(): String? {
+        val st = showTitle ?: return null
+        val f = queue.getOrNull(player.currentMediaItemIndex) ?: return null
+        val ep = st.episodes.firstOrNull { it.file.key == f.key } ?: return null
+        return "${st.id}|${ep.season}"
+    }
+    var skipIntroTo by remember { mutableStateOf<Long?>(null) }
+    var speedBoosted by remember { mutableStateOf(false) }
     LaunchedEffect(player) {
         while (true) {
             delay(500)
             val idx = player.currentMediaItemIndex
             val dur = player.duration
+            skipIntroTo = introKey()?.let { k -> vm.userState.value.intros[k] }?.takeIf { it.endMs > it.startMs }?.let { m ->
+                val pos = player.currentPosition
+                // A little slack before the mark: cold opens differ by a few seconds between episodes.
+                if (pos in (m.startMs - 20_000).coerceAtLeast(0)..(m.endMs - 3_000)) m.endMs else null
+            }
             upNextSeconds = if (player.hasNextMediaItem() && dur != C.TIME_UNSET && dur > 120_000 && idx != upNextDismissedFor) {
                 val left = ((dur - player.currentPosition) / 1000).toInt()
                 left.takeIf { it in 0..UP_NEXT_SECONDS }
@@ -364,6 +389,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
             insets.show(WindowInsetsCompat.Type.systemBars())
             activity.requestedOrientation = oldOrientation
             activity.playerActive = false
+            restoreDisplayMode(activity)
         }
     }
 
@@ -373,6 +399,32 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
             // Back/Stop always leave the player in one press (the Options panel handles its own Back).
             if (panel == null && event.keyCode in setOf(KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_MEDIA_STOP, KeyEvent.KEYCODE_ESCAPE)) {
                 if (event.action == KeyEvent.ACTION_UP) exitPlayer()
+                return@handler true
+            }
+            // Hold Right (controls hidden): 2× speed while held; a short press still skips forward.
+            if (panel == null && event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && playerViewRef?.isControllerFullyVisible != true && upNextSeconds == null) {
+                when {
+                    event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 1 -> {
+                        speedBoosted = true
+                        player.setPlaybackSpeed(tweaks.speed * 2f)
+                        toast = "▶▶ 2×"
+                    }
+                    event.action == KeyEvent.ACTION_UP && speedBoosted -> {
+                        speedBoosted = false
+                        player.setPlaybackSpeed(tweaks.speed)
+                    }
+                    event.action == KeyEvent.ACTION_UP -> {
+                        player.seekForward()
+                        toast = "+${settings.skipSeconds}s  ${fmt(player.currentPosition)}"
+                    }
+                }
+                return@handler true
+            }
+            if (panel == null && skipIntroTo != null && event.action == KeyEvent.ACTION_DOWN &&
+                (event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER) &&
+                playerViewRef?.isControllerFullyVisible != true
+            ) {
+                skipIntroTo?.let { player.seekTo(it) }
                 return@handler true
             }
             if (event.action != KeyEvent.ACTION_DOWN || panel != null) return@handler false
@@ -447,6 +499,18 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
             }
         }
 
+        skipIntroTo?.let { to ->
+            if (panel == null && upNextSeconds == null) {
+                Focusable(onClick = { player.seekTo(to) }, shape = RoundedCornerShape(8.dp), modifier = Modifier.align(Alignment.BottomEnd).padding(if (isTv) 48.dp else 24.dp)) { f ->
+                    Text(
+                        "Skip Intro" + if (isTv) "  (OK)" else "",
+                        color = if (f) Color.Black else Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.background(if (f) Color.White else Color(0xCC000000)).padding(horizontal = 20.dp, vertical = 12.dp),
+                    )
+                }
+            }
+        }
+
         toast?.let {
             Text(it, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.align(Alignment.Center).background(Color(0x99000000), RoundedCornerShape(8.dp)).padding(horizontal = 20.dp, vertical = 10.dp))
@@ -493,6 +557,17 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                     vm.start(r, PlayerOption(PlayerChoice.ASK), reason = null)
                 },
                 onExit = { panel = null; exitPlayer() },
+                onNightMode = { on -> vm.updateSettings { it.copy(nightMode = on) } },
+                introKey = introKey(),
+                introMark = introKey()?.let { vm.userState.value.intros[it] },
+                onIntro = { which ->
+                    val k = introKey()
+                    if (k != null) when (which) {
+                        true -> { vm.setIntro(k, player.currentPosition, null); toast = "Intro start marked" }
+                        false -> { vm.setIntro(k, null, player.currentPosition); toast = "Intro end marked — Skip Intro is on for this season" }
+                        null -> { vm.clearIntro(k); toast = "Intro cleared" }
+                    }
+                },
                 modifier = Modifier.align(Alignment.CenterEnd),
             )
         }
@@ -597,6 +672,11 @@ private fun OptionsPanel(
     onScreenshot: () -> Unit,
     onExternal: () -> Unit,
     onExit: () -> Unit,
+    onNightMode: (Boolean) -> Unit,
+    introKey: String?,
+    introMark: com.ronimus.marquee.model.IntroMark?,
+    /** true = mark start, false = mark end, null = clear. */
+    onIntro: (Boolean?) -> Unit,
     modifier: Modifier,
 ) {
     val first = remember(panel) { FocusRequester() }
@@ -629,6 +709,10 @@ private fun OptionsPanel(
                 OptionRow("Aspect ratio", ASPECTS[tweaks.aspect].first) { onNavigate(Panel.ASPECT) }
                 if (equalizer != null) OptionRow("Equalizer", if (tweaks.eqPreset < 0) "Off" else equalizer.getPresetName(tweaks.eqPreset.toShort())) { onNavigate(Panel.EQ) }
                 if (hasLoudness) OptionRow("Volume boost", BOOSTS[tweaks.boost].first) { onNavigate(Panel.BOOST) }
+                if (Build.VERSION.SDK_INT >= 28) OptionRow("Night mode", if (tweaks.night) "On — quieter peaks, clearer dialogue" else "Off") {
+                    tweaks.night = !tweaks.night
+                    onNightMode(tweaks.night)
+                }
                 OptionRow("Brightness", signed(tweaks.brightness)) { tweaks.brightness = nextStep(tweaks.brightness) }
                 OptionRow("Contrast", signed(tweaks.contrast)) { tweaks.contrast = nextStep(tweaks.contrast) }
                 OptionRow("Saturation", signed(tweaks.saturation)) { tweaks.saturation = nextStep(tweaks.saturation) }
@@ -637,6 +721,12 @@ private fun OptionsPanel(
                 }
                 OptionRow("Sleep timer", sleepLabel(tweaks)) { onNavigate(Panel.SLEEP) }
                 OptionRow("Screenshot", "Saved to Pictures/Marquee", onClick = onScreenshot)
+                if (introKey != null) {
+                    val mark = introMark
+                    OptionRow("Intro starts here", mark?.let { "Marked at ${fmt(it.startMs)}" } ?: "Mark the start of this season's intro") { onIntro(true) }
+                    OptionRow("Intro ends here", mark?.takeIf { it.endMs > 0 }?.let { "Marked at ${fmt(it.endMs)}" } ?: "Then mark the end — Skip Intro appears on every episode") { onIntro(false) }
+                    if (mark != null) OptionRow("Clear this season's intro", "") { onIntro(null) }
+                }
                 OptionRow("Open in another player", "Continues from here", onClick = onExternal)
                 OptionRow("Exit player", "Your place is saved", onClick = onExit)
             }
@@ -833,4 +923,50 @@ fun Context.findActivity(): Activity {
         c = c.baseContext
     }
     error("No activity")
+}
+
+/**
+ * Switches the TV to a refresh rate that's a whole multiple of the video's frame rate (24p film →
+ * 24/48/120 Hz) at the current resolution, removing the judder of showing 24 fps at 60 Hz. The TV
+ * may blank for a second while it switches.
+ */
+private fun matchDisplayMode(activity: Activity, fps: Float) {
+    if (Build.VERSION.SDK_INT < 23) return
+    @Suppress("DEPRECATION")
+    val display = (if (Build.VERSION.SDK_INT >= 30) activity.display else activity.windowManager.defaultDisplay) ?: return
+    val current = display.mode
+    val candidates = display.supportedModes.filter { it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight }
+    fun multiple(rate: Float): Int? = (1..5).firstOrNull { k -> kotlin.math.abs(rate - fps * k) < 0.02f * k }
+    val best = candidates.filter { multiple(it.refreshRate) != null }.minByOrNull { multiple(it.refreshRate)!! } ?: return
+    if (best.modeId == current.modeId) return
+    val attrs = activity.window.attributes
+    if (attrs.preferredDisplayModeId != best.modeId) {
+        attrs.preferredDisplayModeId = best.modeId
+        activity.window.attributes = attrs
+    }
+}
+
+private fun restoreDisplayMode(activity: Activity) {
+    if (Build.VERSION.SDK_INT < 23) return
+    val attrs = activity.window.attributes
+    if (attrs.preferredDisplayModeId != 0) {
+        attrs.preferredDisplayModeId = 0
+        activity.window.attributes = attrs
+    }
+}
+
+@androidx.annotation.RequiresApi(28)
+private fun nightModeEffect(session: Int): android.media.audiofx.DynamicsProcessing {
+    val config = android.media.audiofx.DynamicsProcessing.Config.Builder(
+        android.media.audiofx.DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+        2, false, 0, true, 1, false, 0, true,
+    ).build()
+    // One full-range compressor band: −30 dB threshold, 4:1, with make-up gain to lift dialogue.
+    config.setMbcBandAllChannelsTo(0, android.media.audiofx.DynamicsProcessing.MbcBand(
+        true, 20000f, 3f, 80f, 4f, -30f, 6f, -90f, 1f, 0f, 9f,
+    ))
+    config.setLimiterAllChannelsTo(android.media.audiofx.DynamicsProcessing.Limiter(
+        true, true, 0, 1f, 60f, 10f, -3f, 0f,
+    ))
+    return android.media.audiofx.DynamicsProcessing(0, session, config).apply { setEnabled(false) }
 }

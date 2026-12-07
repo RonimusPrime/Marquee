@@ -334,6 +334,12 @@ private fun ActionStrip(
     ) {
         item { ActionButton(resumeLabel, Icons.Filled.PlayArrow, { vm.play(title) }, primary = true, modifier = Modifier.focusRequester(playFocus)) }
         if (target.startMs > 0) item { ActionButton("Start over", Icons.Filled.Refresh, { vm.play(title, fromStart = true) }) }
+        if (target.startMs > 0) item {
+            ActionButton("Remove from Continue", null, {
+                vm.dismissFromContinue(title.id)
+                vm.showMessage("Removed from Continue Watching. Playing it again brings it back.")
+            })
+        }
         if (trailer != null) item { ActionButton("Trailer", null, { openTrailer(context, trailer) }) }
         item { ActionButton("Select Player", null, { vm.play(title, option = PlayerOption(PlayerChoice.ASK)) }) }
         item {

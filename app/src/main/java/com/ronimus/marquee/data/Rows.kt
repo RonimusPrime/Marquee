@@ -168,13 +168,14 @@ object Rows {
     /** Titles with something half-watched, or a show whose next episode is queued up, most recent first. */
     fun continueWatching(pool: List<Title>, state: UserState): List<Title> =
         pool.mapNotNull { t ->
+            val gone = state.dismissed[t.id]?.takeIf { it.on }?.updatedMs ?: 0L
             when (t) {
-                is Movie -> state.progress[t.file.key]?.takeIf { it.inProgress }?.let { t to it.updatedMs }
+                is Movie -> state.progress[t.file.key]?.takeIf { it.inProgress && it.updatedMs > gone }?.let { t to it.updatedMs }
                 is Show -> {
                     val last = lastActivity(t, state) ?: return@mapNotNull null
                     val (ep, p) = last
                     val hasNext = p.inProgress || t.episodes.indexOf(ep) < t.episodes.lastIndex
-                    if (hasNext) t to p.updatedMs else null
+                    if (hasNext && p.updatedMs > gone) t to p.updatedMs else null
                 }
             }
         }.sortedByDescending { it.second }.map { it.first }.take(ROW_LIMIT)

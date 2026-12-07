@@ -15,6 +15,8 @@ object StateMerge {
         favorites = mergeMaps(a.favorites, b.favorites, ::pickFlag),
         hidden = mergeMaps(a.hidden, b.hidden, ::pickFlag),
         collections = mergeMaps(a.collections, b.collections) { x, y -> if (y.updatedMs > x.updatedMs) y else x },
+        intros = mergeMaps(a.intros, b.intros) { x, y -> if (y.updatedMs > x.updatedMs) y else x },
+        dismissed = mergeMaps(a.dismissed, b.dismissed, ::pickFlag),
     )
 
     private fun pickFlag(x: Favorite, y: Favorite): Favorite =

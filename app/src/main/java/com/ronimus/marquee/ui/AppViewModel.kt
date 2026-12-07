@@ -17,6 +17,7 @@ import com.ronimus.marquee.model.Episode
 import com.ronimus.marquee.model.Movie
 import com.ronimus.marquee.model.Show
 import com.ronimus.marquee.model.Source
+import com.ronimus.marquee.model.SourceType
 import com.ronimus.marquee.model.Title
 import com.ronimus.marquee.model.VideoFile
 import com.ronimus.marquee.player.ExternalPlayers
@@ -308,6 +309,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         back()
     }
 
+    fun setIntro(key: String, startMs: Long?, endMs: Long?) = c.userState.setIntro(key, startMs, endMs)
+    fun clearIntro(key: String) = c.userState.clearIntro(key)
+    fun dismissFromContinue(titleId: String) = c.userState.dismissFromContinue(titleId)
+
     fun setHidden(titleId: String, hidden: Boolean) = c.userState.setHidden(titleId, hidden)
 
     fun unhideAll() = c.userState.unhideAll()
@@ -418,6 +423,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun dismissPrompt() { _prompt.value = null }
+
+    /** marquee://play?title=…&key=… from the TV home screen: resume that title (or episode) directly. */
+    fun openFromLauncher(uri: android.net.Uri) {
+        val titleId = uri.getQueryParameter("title") ?: return
+        val key = uri.getQueryParameter("key")
+        val t = library.value.find(titleId) ?: return
+        _backStack.value = listOf(Screen.Home(), Screen.Details(t.id))
+        val ep = (t as? Show)?.episodes?.firstOrNull { it.file.key == key }
+        play(t, episode = ep)
+    }
 
     /** Called by the built-in player when it can't decode the file (e.g. TrueHD/DTS-HD audio on many TVs). */
     fun builtInCannotPlay(request: PlayRequest, reason: String) {
@@ -536,7 +551,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         pickedFolder.value = uri.toString() to name
     }
 
-    fun hasPassword(source: Source) = c.settings.hasPassword(source.host, source.username)
+    fun hasPassword(host: String, user: String) = c.settings.hasPassword(host, user)
+
+    fun lastSmbSource(): Source? = settings.value.sources.lastOrNull { it.type == SourceType.SMB && it.host.isNotBlank() }
+
+    /** Login already used for this host by another folder, if any. */
+    fun savedLoginFor(host: String): Source? =
+        settings.value.sources.firstOrNull { it.type == SourceType.SMB && it.host.equals(host.trim(), true) && it.username.isNotBlank() }
 
     /** Credentials for the folder picker: what's typed, else the saved password for that host/user. */
     fun browserCredentials(host: String, user: String, typedPassword: String, domain: String): SmbCredentials =

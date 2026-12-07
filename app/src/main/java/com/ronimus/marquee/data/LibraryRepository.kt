@@ -153,7 +153,7 @@ class LibraryRepository(
     }
 
     /** Artwork inherited by sub-folders, so "Show/poster.jpg" covers "Show/Season 1/…". */
-    private data class Art(val poster: String?, val backdrop: String?)
+    private data class Art(val poster: String?, val backdrop: String?, val nfo: String? = null)
 
     private suspend fun walk(
         src: Source,
@@ -173,8 +173,11 @@ class LibraryRepository(
         fun image(vararg stems: String): String? = stems.firstNotNullOfOrNull { images[it] }?.let { uri(it.name) }
 
         // Movie-per-folder libraries can't inherit a parent's art: a "Movies/poster.jpg" isn't every film's poster.
-        val here = Art(image("poster", "folder", "cover", "show"), image("fanart", "backdrop", "background", "art"))
-        val forChildren = if (src.kind == SourceKind.TV) Art(here.poster ?: inherited.poster, here.backdrop ?: inherited.backdrop) else Art(null, null)
+        val nfoNames = files.filter { it.name.endsWith(".nfo", ignoreCase = true) }.associateBy { it.name.lowercase() }
+        fun rel(name: String) = if (dir.isEmpty()) name else "$dir/$name"
+        val showNfo = nfoNames["tvshow.nfo"]?.let { rel(it.name) }
+        val here = Art(image("poster", "folder", "cover", "show"), image("fanart", "backdrop", "background", "art"), showNfo)
+        val forChildren = if (src.kind == SourceKind.TV) Art(here.poster ?: inherited.poster, here.backdrop ?: inherited.backdrop, here.nfo ?: inherited.nfo) else Art(null, null)
 
         for (e in entries) {
             if (e.name.startsWith('.') || e.name.startsWith('@') || e.name.startsWith('#') || e.name.equals("\$RECYCLE.BIN", true)) continue
@@ -201,6 +204,8 @@ class LibraryRepository(
                 sourceId = src.id, host = src.host, share = src.share, path = path,
                 size = e.size, modifiedMs = e.modifiedMs, subtitles = subs,
                 localPoster = poster, localBackdrop = backdrop,
+                nfo = if (src.kind == SourceKind.TV) (here.nfo ?: inherited.nfo)
+                else (nfoNames["$lstem.nfo"] ?: nfoNames["movie.nfo"]?.takeIf { files.count { FilenameParser.isVideo(it.name) } == 1 })?.let { rel(it.name) },
             )
             if (out.size % 50 == 0) _scan.value = ScanState.Scanning("Reading ${src.label} — videos found", out.size)
         }
@@ -274,8 +279,10 @@ class LibraryRepository(
                 coroutineContext.ensureActive()
                 _scan.value = ScanState.Scanning("Fetching artwork & info", ++done, total)
                 val o = overrides[movies[i].id]
+                val hintId = if (o == null) exactTmdbId(movies[i].file, isTv = false) else null
                 val meta = runCatching {
                     when {
+                        hintId != null -> tmdb.movieById(hintId)
                         o == null -> tmdb.movie(movies[i].title, movies[i].year)
                         o.tmdbId > 0 -> tmdb.movieById(o.tmdbId)
                         else -> Meta(tmdbId = 0, tmdbTitle = o.title, year = o.year)
@@ -301,7 +308,16 @@ class LibraryRepository(
                 var episodes = meta?.let { withEpisodeInfo(s.episodes, s.seasons, it, tmdb) } ?: s.episodes
                 // No user override and no episode matched TMDB's seasons (or no match yet): the title probably
                 // hit a different show with the same name, so try the next few candidates.
-                if (o == null && (meta == null || (meta.tmdbId > 0 && matchedEpisodes(episodes) == 0))) {
+                // A .nfo or {tmdb-…} tag names the show exactly: trust it over any search.
+                val hintId = if (o == null && meta == null) s.episodes.firstNotNullOfOrNull { exactTmdbId(it.file, isTv = true) } else null
+                if (hintId != null) {
+                    val m = runCatching { tmdb.showById(hintId) }.getOrNull()
+                    if (m != null) {
+                        meta = m
+                        episodes = withEpisodeInfo(s.episodes, s.seasons, m, tmdb)
+                    }
+                }
+                if (hintId == null && o == null && (meta == null || (meta.tmdbId > 0 && matchedEpisodes(episodes) == 0))) {
                     val candidates = runCatching { tmdb.showCandidates(s.title, s.year) }.getOrElse { if (it is TmdbAuthException) throw it else emptyList() }
                     val scored = candidates.map { m -> m to withEpisodeInfo(s.episodes, s.seasons, m, tmdb) }
                     val best = scored.maxByOrNull { matchedEpisodes(it.second) } ?: (null to s.episodes)
@@ -325,6 +341,22 @@ class LibraryRepository(
         }
         if (total > 0) Log.i(TAG, "metadata pass touched $done of $total titles")
         return lib.copy(movies = movies, shows = shows)
+    }
+
+    private val nfoCache = HashMap<String, NfoParser.Hint?>()
+
+    /** TMDB id from a {tmdb-…} tag in the path, else from the .nfo next to it (read once per scan). */
+    private fun exactTmdbId(f: VideoFile, isTv: Boolean): Int? {
+        val src = settings.current.sources.firstOrNull { it.id == f.sourceId }
+        val relPath = src?.path?.trim('/')?.let { root -> if (root.isEmpty()) f.path else f.path.removePrefix(root).trimStart('/') } ?: f.path
+        // For TV only the show folder counts (a tag on an episode file would name the episode).
+        val tagged = NfoParser.tmdbIdFromPath(if (isTv) relPath.substringBefore('/') else relPath)
+        if (tagged != null) return tagged
+        val nfo = f.nfo ?: return null
+        val hint = nfoCache.getOrPut("${f.host}/${f.share}/$nfo") {
+            runCatching { NfoParser.parse(fs.readAll(f.host, f.share, nfo).decodeToString()) }.getOrNull()
+        }
+        return hint?.tmdbId
     }
 
     /** Episodes that got a name or summary from TMDB: a quick check that the show match is right. */

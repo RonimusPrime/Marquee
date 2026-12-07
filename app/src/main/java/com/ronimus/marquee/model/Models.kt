@@ -46,6 +46,8 @@ data class VideoFile(
     /** Artwork found on the NAS next to the file (smb:// URIs), used before TMDB art. */
     val localPoster: String? = null,
     val localBackdrop: String? = null,
+    /** A .nfo describing this movie (or, for TV, the show's tvshow.nfo), path within the share. */
+    val nfo: String? = null,
 ) {
     val fileName: String get() = path.substringAfterLast('/')
 }
@@ -164,6 +166,10 @@ data class CustomCollection(
     val deleted: Boolean = false,
 )
 
+/** Where a season's intro runs, marked once by the user in the player. */
+@Serializable
+data class IntroMark(val startMs: Long, val endMs: Long, val updatedMs: Long)
+
 /** Favorites keep tombstones ([on] = false) so a removal on one device isn't undone by another. */
 @Serializable
 data class Favorite(val on: Boolean, val updatedMs: Long)
@@ -176,6 +182,10 @@ data class UserState(
     val hidden: Map<String, Favorite> = emptyMap(),
     /** User collections by id; last writer wins per collection. */
     val collections: Map<String, CustomCollection> = emptyMap(),
+    /** "showId|season" → intro span. */
+    val intros: Map<String, IntroMark> = emptyMap(),
+    /** Titles removed from Continue Watching; hidden until watched again after [Favorite.updatedMs]. */
+    val dismissed: Map<String, Favorite> = emptyMap(),
 ) {
     fun isFavorite(titleId: String): Boolean = favorites[titleId]?.on == true
     fun isHidden(titleId: String): Boolean = hidden[titleId]?.on == true

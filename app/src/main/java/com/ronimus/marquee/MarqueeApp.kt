@@ -47,6 +47,7 @@ class MarqueeApp : Application(), ImageLoaderFactory {
         installCrashRecorder()
         container = AppContainer(this)
         ArtworkWarmer(this, container).start()
+        com.ronimus.marquee.data.WatchNext(this, container.library, container.userState).start(container.scope)
     }
 
     /**

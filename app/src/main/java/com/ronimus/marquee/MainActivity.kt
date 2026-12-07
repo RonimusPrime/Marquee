@@ -119,6 +119,8 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        if (savedInstanceState == null) handleDeepLink(intent)
+
         setContent {
             MarqueeTheme {
                 CompositionLocalProvider(LocalIsTv provides isTv) {
@@ -223,6 +225,19 @@ class MainActivity : ComponentActivity() {
         val head = lines.take(30)
         val cause = if (causedBy > 30) listOf("…") + lines.drop(causedBy).take(15) else emptyList()
         return (head + cause).joinToString("\n")
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        handleDeepLink(intent)
+    }
+
+    private fun handleDeepLink(intent: android.content.Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme == "marquee" && data.host == "play") {
+            vm.openFromLauncher(data)
+            intent.data = null // don't replay on configuration changes
+        }
     }
 
     override fun onStart() {

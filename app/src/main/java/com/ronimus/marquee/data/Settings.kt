@@ -47,6 +47,9 @@ data class AppSettings(
     val subtitleLanguages: String = "en",
     val openSubtitlesUser: String = "",
     val traktScrobble: Boolean = true,
+    /** Switch the TV's refresh rate to match the video (24p etc.). */
+    val matchFrameRate: Boolean = true,
+    val nightMode: Boolean = false,
     val traktSyncWatched: Boolean = true,
     val traktImportWatchlist: Boolean = true,
 )

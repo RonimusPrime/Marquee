@@ -25,6 +25,7 @@ object FilenameParser {
     private val LEADING_NUMBER = Regex("""^(\d{1,3})(?:[ ._-]|$)""")
     private val YEAR = Regex("""(?:^|[ (\[])((?:19|20)\d{2})(?:[ )\]]|$)""")
     // Escape every bracket: Android's ICU regex rejects "[^]]" even though the JVM accepts it.
+    private val ID_TAG = Regex("""(?i)(?<![a-z])(?:tmdb|tvdb|imdb)(?:id)?-[a-z0-9]+""")
     private val BRACKETS = Regex("""\[[^\]]*\]|\{[^}]*\}""")
     private val JUNK = Regex(
         """(?i)\b(2160p|1080p|1080i|720p|576p|480p|4k|uhd|hdr10\+?|hdr|dv|dolby ?vision|bluray|blu-ray|bdrip|brrip|""" +
@@ -96,7 +97,7 @@ object FilenameParser {
     }
 
     private fun clean(raw: String): String {
-        var s = raw.replace(BRACKETS, " ")
+        var s = raw.replace(BRACKETS, " ").replace(ID_TAG, " ")
         // Dots/underscores are word separators in release names, but keep "Mr. Robot"-style abbreviations readable.
         s = s.replace('_', ' ').replace(Regex("""(?<=\S)\.(?=\S)"""), " ")
         s = s.replace(JUNK, " ")

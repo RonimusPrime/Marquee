@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package com.ronimus.marquee.ui
 
 import androidx.compose.foundation.background
@@ -299,14 +301,22 @@ private fun ShelfList(
 ) {
     val first = remember { FocusRequester() }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val isTv = LocalIsTv.current
-    // TV: when a row takes focus, snap it to the top of the list so no half-row peeks above it.
-    fun Modifier.snapOnFocus(index: Int): Modifier = if (!isTv) this else onFocusChanged { f ->
-        if (f.hasFocus) scope.launch { listState.animateScrollToItem(index) }
+    // TV: whenever focus moves, scroll so the focused row sits exactly at the top of the list (its
+    // title just showing) instead of the default "minimum scroll", which left a slice of the row
+    // above peeking out under the banner. The same pivot keeps the focused card near the left edge.
+    val pivotPx = with(androidx.compose.ui.platform.LocalDensity.current) { 44.dp.toPx() }
+    val spec = remember(pivotPx) {
+        object : androidx.compose.foundation.gestures.BringIntoViewSpec {
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = offset - pivotPx
+        }
     }
+    fun Modifier.snapOnFocus(@Suppress("UNUSED_PARAMETER") index: Int): Modifier = this
     // Collections sit after the personal rows (Continue Watching / My List) and Recently Added.
     val collectionsAfter = rows.indexOfFirst { it.title == "Recently Added" }.coerceAtLeast(0)
+    androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides (if (isTv) spec else androidx.compose.foundation.gestures.LocalBringIntoViewSpec.current),
+    ) {
     LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(18.dp)) {
         var index = 0
         if (header != null) { item(key = "hero") { header() }; index++ }
@@ -336,6 +346,7 @@ private fun ShelfList(
                 }
             }
         }
+    }
     }
     if (requestInitialFocus) LaunchedEffect(rows.isNotEmpty()) { runCatching { first.requestFocus() } }
 }

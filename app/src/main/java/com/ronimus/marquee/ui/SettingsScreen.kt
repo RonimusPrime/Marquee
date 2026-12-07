@@ -126,6 +126,11 @@ fun SettingsScreen(vm: AppViewModel) {
         }
         item { SettingRow("When the built-in player can't play a file", settings.fallback.label) { dialog = SettingsDialog.Fallback } }
         item {
+            SettingRow("Match the TV's refresh rate to the video", if (settings.matchFrameRate) "On — smooth 24p film without judder (the screen may blink once when playback starts)" else "Off") {
+                vm.updateSettings { it.copy(matchFrameRate = !it.matchFrameRate) }
+            }
+        }
+        item {
             SettingRow("Close button in the player", if (settings.showPlayerClose) "Shown with the controls (Back on the remote always exits)" else "Hidden — use Back or Options → Exit player") {
                 vm.updateSettings { it.copy(showPlayerClose = !it.showPlayerClose) }
             }
@@ -419,13 +424,15 @@ private fun TextDialog(title: String, help: String, initial: String, onDone: (St
 @Composable
 private fun SourceDialog(vm: AppViewModel, existing: Source?, onClose: () -> Unit) {
     val context = LocalContext.current
-    var host by remember { mutableStateOf(existing?.host ?: "") }
+    // A new folder starts from the last NAS connection so its login is reused, not re-asked.
+    val template = remember { existing ?: vm.lastSmbSource() }
+    var host by remember { mutableStateOf(template?.host ?: "") }
     var share by remember { mutableStateOf(existing?.share ?: "") }
     var path by remember { mutableStateOf(existing?.path ?: "") }
     var kind by remember { mutableStateOf(existing?.kind ?: SourceKind.MOVIES) }
-    var user by remember { mutableStateOf(existing?.username ?: "") }
+    var user by remember { mutableStateOf(template?.username ?: "") }
     var password by remember { mutableStateOf("") }
-    var domain by remember { mutableStateOf(existing?.domain ?: "") }
+    var domain by remember { mutableStateOf(template?.domain ?: "") }
     var discovering by remember { mutableStateOf(false) }
     var browsing by remember { mutableStateOf(false) }
     var type by remember { mutableStateOf(existing?.type ?: SourceType.SMB) }
@@ -434,7 +441,11 @@ private fun SourceDialog(vm: AppViewModel, existing: Source?, onClose: () -> Uni
     var treeUri by remember { mutableStateOf(existing?.treeUri ?: "") }
     var folderName by remember { mutableStateOf(existing?.displayName ?: "") }
     LaunchedEffect(picked) { picked?.let { (u, n) -> treeUri = u; folderName = n } }
-    val hadPassword = remember { existing?.let { vm.hasPassword(it) } ?: false }
+    // Re-evaluated as host/user change: typing a host you already use picks up its saved login.
+    val hadPassword = remember(host, user) { user.isNotBlank() && vm.hasPassword(host, user) }
+    LaunchedEffect(host) {
+        if (existing == null && user.isBlank()) vm.savedLoginFor(host)?.let { user = it.username; domain = it.domain }
+    }
 
     // "\\nas\share\Movies" pasted from Windows fills all three fields.
     fun applyUnc(text: String): Boolean {
@@ -473,7 +484,7 @@ private fun SourceDialog(vm: AppViewModel, existing: Source?, onClose: () -> Uni
                     found.forEach { nas -> ActionButton("${nas.name} — ${nas.host}", null, { host = nas.host; discovering = false }) }
                 }
                 OutlinedTextField(user, { user = it.trim() }, label = { Text("Username (blank for guest)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(password, { password = it }, label = { Text(if (hadPassword) "Password (leave blank to keep)" else "Password") },
+                OutlinedTextField(password, { password = it }, label = { Text(if (hadPassword) "Password (saved — leave blank to keep)" else "Password") },
                     singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
                 OutlinedTextField(domain, { domain = it.trim() }, label = { Text("Domain/workgroup (usually blank)") }, singleLine = true, modifier = Modifier.fillMaxWidth())

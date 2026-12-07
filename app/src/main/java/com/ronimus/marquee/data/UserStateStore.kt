@@ -3,6 +3,7 @@ package com.ronimus.marquee.data
 import android.util.Log
 import com.ronimus.marquee.model.Favorite
 import com.ronimus.marquee.model.CustomCollection
+import com.ronimus.marquee.model.IntroMark
 import com.ronimus.marquee.model.Progress
 import com.ronimus.marquee.model.UserState
 import com.ronimus.marquee.smb.SmbPool
@@ -62,6 +63,19 @@ class UserStateStore(
     fun unhideAll() = mutate { s ->
         val now = System.currentTimeMillis()
         s.copy(hidden = s.hidden.mapValues { Favorite(false, now) })
+    }
+
+    fun setIntro(key: String, startMs: Long?, endMs: Long?) = mutate { s ->
+        val cur = s.intros[key]
+        val start = startMs ?: cur?.startMs ?: 0L
+        val end = endMs ?: cur?.endMs ?: 0L
+        s.copy(intros = s.intros + (key to IntroMark(start, end, System.currentTimeMillis())))
+    }
+
+    fun clearIntro(key: String) = mutate { s -> s.copy(intros = s.intros - key) }
+
+    fun dismissFromContinue(titleId: String) = mutate { s ->
+        s.copy(dismissed = s.dismissed + (titleId to Favorite(true, System.currentTimeMillis())))
     }
 
     fun createCollection(name: String, firstTitleId: String?): String {
