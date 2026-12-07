@@ -19,6 +19,8 @@ object LibraryAudit {
 
     data class Source(val label: String, val root: String, val entries: List<Entry>, val error: String? = null)
 
+    private val SUBS_DIRS = setOf("subs", "subtitles", "sub")
+    private val EXTRAS_DIRS = setOf("extras", "featurettes", "behind the scenes", "deleted scenes", "interviews", "trailers", "samples", "sample", "bonus", "special features")
     private val TITLE_FOLDER = Regex("""^.+\s\((\d{4})\)$""")
 
     fun report(header: List<String>, sources: List<Source>, titles: List<TitleInfo>): String {
@@ -31,7 +33,10 @@ object LibraryAudit {
         for (src in sources) {
             sb.append("==================== ").append(src.label).append(" ====================\n")
             if (src.error != null) { sb.append("Couldn't read this folder: ").append(src.error).append("\n\n"); continue }
-            val files = src.entries.filter { !it.isDir }
+            fun inDir(path: String, names: Set<String>) = path.split('/').dropLast(1).any { it.lowercase() in names }
+            // Bonus material isn't scanned on purpose; Subs/ folders belong to the film beside them.
+            val extras = src.entries.filter { !it.isDir && FilenameParser.isVideo(it.path) && inDir(it.path, EXTRAS_DIRS) }
+            val files = src.entries.filter { !it.isDir && it !in extras }
             val dirs = src.entries.filter { it.isDir }.map { it.path }
             val videos = files.filter { FilenameParser.isVideo(it.path) }
             val problems = mutableListOf<Pair<String, String>>() // section → line
@@ -65,7 +70,14 @@ object LibraryAudit {
                         if (sharedWith.isNotEmpty()) "  (shared with ${sharedWith.take(3).joinToString { it.label }}${if (sharedWith.size > 3) ", …" else ""})" else ""
             }
             // 3. Subtitles/.nfo whose video isn't next to them (left behind by a move).
-            val byDir = files.groupBy { it.path.substringBeforeLast('/', "") }
+            val videoCountByDir = videos.groupingBy { it.path.substringBeforeLast('/', "") }.eachCount()
+            files.filter { it.path.endsWith(".archos.nfo", ignoreCase = true) }
+                .forEach { problems += "LEFTOVER .nfo FROM THE ARCHOS APP (safe to delete)" to it.path }
+            files.filter { FilenameParser.isSubtitle(it.path) && it.path.substringBeforeLast('/', "").substringAfterLast('/').lowercase() in SUBS_DIRS }
+                .filter { videoCountByDir[it.path.substringBeforeLast('/', "").substringBeforeLast('/', "")] != 1 }
+                .forEach { problems += "SUBTITLE/.nfo WITH NO MATCHING VIDEO" to it.path }
+            val byDir = files.filter { f -> f.path.substringBeforeLast('/', "").substringAfterLast('/').lowercase() !in SUBS_DIRS && !f.path.endsWith(".archos.nfo", true) }
+                .groupBy { it.path.substringBeforeLast('/', "") }
             for ((_, inDir) in byDir) {
                 val stems = inDir.filter { FilenameParser.isVideo(it.path) }.map { it.path.substringAfterLast('/').substringBeforeLast('.').lowercase() }
                 val folderOwned = stems.size == 1
@@ -81,7 +93,7 @@ object LibraryAudit {
             val nonEmpty = src.entries.map { it.path.substringBeforeLast('/', "") }.toSet()
             dirs.filter { it !in nonEmpty }.forEach { problems += "EMPTY FOLDER" to it }
 
-            sb.append("Files: ${files.size} (videos ${videos.size})   Folders: ${dirs.size}   Titles: ${srcTitles.size}\n\n")
+            sb.append("Files: ${files.size} (videos ${videos.size}, plus ${extras.size} in extras folders, not scanned)   Folders: ${dirs.size}   Titles: ${srcTitles.size}\n\n")
             if (problems.isEmpty()) sb.append("No problems found.\n\n")
             for ((section, lines) in problems.groupBy({ it.first }, { it.second })) {
                 sb.append("-- ").append(section).append(" (").append(lines.size).append(")\n")

@@ -20,4 +20,17 @@ class EditionTest {
         assertEquals(2005, p.year)
         assertEquals("Uncut Gems", FilenameParser.parse("Movies/Uncut Gems (2019).mkv", false).title)
     }
+
+    @Test fun partsAndAuditFindings() {
+        assertEquals("Part 2", FilenameParser.edition("Superheroes.A.Never-Ending.Battle.2013.Part2.1080p.BluRay.mp4"))
+        assertEquals(null, FilenameParser.edition("Justice League Crisis On Infinite Earths Part Three (2024).mkv"))
+        val ep = FilenameParser.parse("TV Series/The Hitchhiker (1983)/S04/4.01.Perfect Order.avi", preferEpisode = false)
+        assertEquals("The Hitchhiker", ep.title)
+        assertEquals(4, ep.season)
+        assertEquals(1, ep.episode)
+        assertEquals("Perfect Order", ep.episodeTitle)
+        val g = FilenameParser.parse("Movies/Thir13en.Ghosts .2001.1080p.BrRip.x264.YIFY.mp4", preferEpisode = false)
+        assertEquals("Thir13en Ghosts", g.title)
+        assertEquals(2001, g.year)
+    }
 }

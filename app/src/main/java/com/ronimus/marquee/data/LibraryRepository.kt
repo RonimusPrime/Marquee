@@ -175,6 +175,14 @@ class LibraryRepository(
         val entries = fs.list(src.host, src.share, dir)
         val files = entries.filter { !it.isDirectory }
         val subtitleNames = files.filter { FilenameParser.isSubtitle(it.name) }.map { it.name }
+        // Release folders often keep subtitles in "Subs/" (English.srt, 2_English.srt). They belong to
+        // the folder's film when it holds just one, and aren't a folder to scan.
+        val subsDirs = entries.filter { it.isDirectory && it.name.lowercase() in SUBS_DIRS }
+        val singleVideo = files.count { FilenameParser.isVideo(it.name) } == 1
+        val folderSubs = if (!singleVideo) emptyList() else subsDirs.flatMap { d ->
+            runCatching { fs.list(src.host, src.share, if (dir.isEmpty()) d.name else "$dir/${d.name}") }.getOrDefault(emptyList())
+                .filter { !it.isDirectory && FilenameParser.isSubtitle(it.name) }.map { "${d.name}/${it.name}" }
+        }
         val images = files.filter { it.name.substringAfterLast('.').lowercase() in IMAGE_EXTENSIONS }
             .associateBy { it.name.substringBeforeLast('.').lowercase() }
         fun uri(name: String) = SmbUri.build(src.host, src.share, if (dir.isEmpty()) name else "$dir/$name").toString()
@@ -191,14 +199,14 @@ class LibraryRepository(
             if (e.name.startsWith('.') || e.name.startsWith('@') || e.name.startsWith('#') || e.name.equals("\$RECYCLE.BIN", true)) continue
             val path = if (dir.isEmpty()) e.name else "$dir/${e.name}"
             if (e.isDirectory) {
-                if (!e.name.equals("extras", true) && !e.name.equals("featurettes", true)) walk(src, path, depth + 1, out, forChildren)
+                if (e.name.lowercase() !in EXTRAS_DIRS && e.name.lowercase() !in SUBS_DIRS) walk(src, path, depth + 1, out, forChildren)
                 continue
             }
             if (!FilenameParser.isVideo(e.name)) continue
             if (e.name.contains("sample", true) && e.size < 300L * 1024 * 1024) continue
             val stem = e.name.substringBeforeLast('.')
             val lstem = stem.lowercase()
-            val subs = subtitleNames.filter { it.startsWith(stem, ignoreCase = true) }.map { if (dir.isEmpty()) it else "$dir/$it" }
+            val subs = (subtitleNames.filter { it.startsWith(stem, ignoreCase = true) } + folderSubs).map { if (dir.isEmpty()) it else "$dir/$it" }
             val (poster, backdrop) = if (src.kind == SourceKind.TV) {
                 (here.poster ?: inherited.poster) to (here.backdrop ?: inherited.backdrop)
             } else {
@@ -792,7 +800,9 @@ class LibraryRepository(
         val newFile = f.copy(
             key = "${f.share}/${plan.newVideoPath}".lowercase(),
             path = plan.newVideoPath,
-            subtitles = plan.newSubtitles,
+            // Subtitles in a Subs/ folder aren't renamed; they move only if the whole folder does.
+            subtitles = plan.newSubtitles + f.subtitles.filter { it.substringBeforeLast('/').substringAfterLast('/').lowercase() in SUBS_DIRS }
+                .map { old -> plan.moves.firstOrNull { it.isFolder && old.startsWith(it.from + "/") }?.let { m -> m.to + old.removePrefix(m.from) } ?: old },
             localPoster = mapArt(f.localPoster),
             localBackdrop = mapArt(f.localBackdrop),
         )
@@ -907,6 +917,8 @@ class LibraryRepository(
         private const val MAX_DEPTH = 6
         const val RENAME_LOG = ".marquee/rename-log.txt"
         private val RESOLUTIONS = setOf("4K", "1080p", "720p", "480p")
+        val SUBS_DIRS = setOf("subs", "subtitles", "sub")
+        val EXTRAS_DIRS = setOf("extras", "featurettes", "behind the scenes", "deleted scenes", "interviews", "trailers", "samples", "sample", "bonus", "specials features", "special features")
         private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp")
     }
 }

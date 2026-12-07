@@ -19,6 +19,7 @@ object FilenameParser {
     val SUBTITLE_EXTENSIONS = setOf("srt", "ass", "ssa", "vtt", "sub")
 
     private val SXXEXX = Regex("""(?i)\bS(\d{1,2})[ ._-]?E(\d{1,3})(?:[ ._-]?E\d{1,3})*\b""")
+    private val LEADING_SXE = Regex("""^(\d{1,2})[.x ](\d{2,3})(?:[ ._-]+(.*))?$""")
     private val NXNN = Regex("""(?i)\b(\d{1,2})x(\d{2,3})\b""")
     private val SEASON_FOLDER = Regex("""(?i)^(?:season|series|staffel|saison|s)[ ._-]*(\d{1,2})$""")
     private val EPISODE_ONLY = Regex("""(?i)(?:^|[ ._-])(?:e|ep|episode)[ ._-]?(\d{1,3})\b""")
@@ -53,6 +54,7 @@ object FilenameParser {
         "imax(?:[ ._-]?edition)?" to "IMAX",
         "remastered" to "Remastered",
     ).map { (p, label) -> Regex("(?i)(?<![a-z])$p(?![a-z])") to label }
+    private val PART = Regex("""(?i)(?<![a-z])(?:part|pt|cd|disc|disk)[ ._-]?(\d{1,2})(?!\d)""")
     private val EDITION_TAG = Regex("""(?i)\{edition-([^}]+)\}""")
 
     /** The edition named in a file name: a Plex-style {edition-…} tag, or a spelled-out one after the year. */
@@ -61,6 +63,8 @@ object FilenameParser {
         val stem = fileName.substringBeforeLast('.').replace(Regex("""[._]"""), " ")
         val year = YEAR.findAll(stem).lastOrNull() ?: return null
         val tail = stem.substring(year.range.last + 1)
+        // Multi-file films ("Part2", "CD1") after the year: each part is offered like a version.
+        PART.find(tail)?.let { return "Part ${it.groupValues[1].toInt()}" }
         return EDITIONS.firstOrNull { (r, _) -> r.containsMatchIn(tail) }?.second
     }
 
@@ -102,6 +106,15 @@ object FilenameParser {
             return ParsedName(title, year, season, episode, after)
         }
 
+        // "4.01.Perfect Order" inside a season-4 folder: season.episode at the start of the name.
+        if (folderSeason != null) LEADING_SXE.matchEntire(stem)?.let { m ->
+            val season = m.groupValues[1].toInt()
+            if (season == folderSeason) {
+                val (title, year) = splitYear(showFolders.lastOrNull()?.let(::clean).orEmpty())
+                return ParsedName(title, year, season, m.groupValues[2].toInt(), cleanEpisodeTitle(m.groupValues[3]))
+            }
+        }
+
         if (!preferEpisode && folderSeason == null) return null
         val episode = EPISODE_ONLY.find(stem)?.groupValues?.get(1)?.toInt()
             ?: LEADING_NUMBER.find(stem.trim())?.groupValues?.get(1)?.toInt()
@@ -130,7 +143,7 @@ object FilenameParser {
     private fun clean(raw: String): String {
         var s = raw.replace(BRACKETS, " ").replace(ID_TAG, " ")
         // Dots/underscores are word separators in release names, but keep "Mr. Robot"-style abbreviations readable.
-        s = s.replace('_', ' ').replace(Regex("""(?<=\S)\.(?=\S)"""), " ")
+        s = s.replace('_', ' ').replace(Regex("""(?<=\S)\.(?=\S)"""), " ").replace(Regex("""(?<=\s)\.(?=\S)"""), " ")
         s = s.replace(JUNK, " ")
         s = s.replace(Regex("""\s+-\s*$"""), " ").replace(Regex("""\s+"""), " ")
         return s.trim().trim('-', ' ', '.')
