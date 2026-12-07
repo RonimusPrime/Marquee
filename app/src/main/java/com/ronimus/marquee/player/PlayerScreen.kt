@@ -419,10 +419,10 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
         )
 
         if (controllerVisible && panel == null && !activity.inPip) {
-            Focusable(onClick = { panel = Panel.MAIN }, shape = RoundedCornerShape(16.dp), modifier = Modifier.align(Alignment.TopEnd).padding(16.dp)) {
+            Focusable(onClick = { panel = Panel.MAIN }, shape = RoundedCornerShape(16.dp), modifier = Modifier.align(Alignment.TopEnd).padding(if (isTv) 40.dp else 16.dp)) {
                 Text("Options", color = Color.White, modifier = Modifier.background(Color(0x99000000)).padding(horizontal = 14.dp, vertical = 8.dp))
             }
-            Row(Modifier.align(Alignment.TopStart).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.align(Alignment.TopStart).padding(if (isTv) 40.dp else 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (settings.showPlayerClose) {
                     Focusable(onClick = { exitPlayer() }, shape = RoundedCornerShape(16.dp)) {
                         Text("✕  Close", color = Color.White, modifier = Modifier.background(Color(0x99000000)).padding(horizontal = 14.dp, vertical = 8.dp))

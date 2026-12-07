@@ -3,6 +3,9 @@ package com.ronimus.marquee.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.BoxWithConstraintsScope
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -139,10 +142,19 @@ fun HomeScreen(vm: AppViewModel, tab: HomeTab) {
                 ) {
                     items(titles, key = { it.id }) { t -> TitleListRow(t, progressFor(t, state), isTv) { open(t) } }
                 }
-                isTv -> {
-                    if (tab == HomeTab.HOME) Hero(heroTitle, state, height = 300, onPlay = null)
-                    ShelfList(rows, state, cardWidth = cardWidth, onOpen = open, onFocused = { hero = it }, contentPadding = PaddingValues(bottom = 48.dp), requestInitialFocus = true,
-                        collections = collections, onOpenCollection = openCollection)
+                isTv -> BoxWithConstraints(Modifier.fillMaxSize()) {
+                    // Size everything from the real screen: the hero takes the top ~45% and a full
+                    // row of posters (plus room for the focus zoom) must fit below it, on any TV.
+                    val heroH = if (tab == HomeTab.HOME) maxHeight * 0.45f else 0.dp
+                    val cardH = ((maxHeight - heroH) * 0.62f).coerceIn(140.dp, 320.dp)
+                    val tvCard = (cardH.value / 1.5f).toInt()
+                    if (tab == HomeTab.HOME) TvHeroBackdrop(heroTitle)
+                    Column(Modifier.fillMaxSize()) {
+                        if (tab == HomeTab.HOME) TvHeroText(heroTitle, state, heroH)
+                        ShelfList(rows, state, cardWidth = tvCard, onOpen = open, onFocused = { hero = it },
+                            contentPadding = PaddingValues(bottom = TV_SAFE_V), requestInitialFocus = true,
+                            collections = collections, onOpenCollection = openCollection)
+                    }
                 }
                 else -> ShelfList(
                     rows, state, cardWidth = cardWidth, onOpen = open, onFocused = null,
@@ -198,7 +210,7 @@ fun HomeScreen(vm: AppViewModel, tab: HomeTab) {
 private fun CollectionsShelf(collections: List<MovieCollection>, cardWidth: Int, onOpen: (MovieCollection) -> Unit) {
     Column {
         Text("Collections", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.padding(start = 24.dp, bottom = 8.dp))
-        LazyRow(contentPadding = PaddingValues(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyRow(contentPadding = PaddingValues(start = 24.dp, end = 48.dp, top = 8.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(collections, key = { it.id }) { c -> CollectionCard(c, cardWidth) { onOpen(c) } }
         }
     }
@@ -295,7 +307,7 @@ private fun ShelfList(
             item(key = "row-${row.title}") {
                 Column {
                     Text(row.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.padding(start = 24.dp, bottom = 8.dp))
-                    LazyRow(contentPadding = PaddingValues(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    LazyRow(contentPadding = PaddingValues(start = 24.dp, end = 48.dp, top = 8.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(row.items, key = { it.id }) { t ->
                             val isFirst = rowIndex == 0 && t === row.items.first()
                             PosterCard(
@@ -354,7 +366,7 @@ private fun Hero(title: Title?, state: UserState, height: Int, onPlay: ((Title) 
 @Composable
 private fun TvNavRail(vm: AppViewModel, tab: HomeTab) {
     Column(
-        Modifier.fillMaxHeight().width(72.dp).background(Color(0xFF0B0B0B)).padding(vertical = 24.dp),
+        Modifier.fillMaxHeight().width(84.dp).background(Color(0xFF0B0B0B)).padding(top = TV_SAFE_V, bottom = TV_SAFE_V, start = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -414,6 +426,42 @@ fun EmptyState(title: String, body: String, action: String?, onAction: () -> Uni
         if (action != null) {
             ActionButton(action, null, onAction, primary = true, modifier = Modifier.focusRequester(focus))
             LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+        }
+    }
+}
+
+/** Android TV overscan-safe margins: many TVs crop the outer few percent of the picture. */
+val TV_SAFE_V = 27.dp
+val TV_SAFE_H = 48.dp
+
+/** Full-bleed backdrop for the TV hero, anchored to the top so faces aren't cut off. */
+@Composable
+private fun BoxWithConstraintsScope.TvHeroBackdrop(title: Title?) {
+    val image = title?.backdropUrl ?: return
+    Box(Modifier.fillMaxWidth().height(maxHeight * 0.72f)) {
+        AsyncImage(
+            image, null, contentScale = ContentScale.Crop, alignment = Alignment.TopCenter,
+            modifier = Modifier.fillMaxSize(),
+        )
+        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Surface, 0.45f to Surface.copy(alpha = 0.55f), 1f to Color.Transparent)))
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to Surface)))
+    }
+}
+
+@Composable
+private fun TvHeroText(title: Title?, state: UserState, height: androidx.compose.ui.unit.Dp) {
+    Box(Modifier.fillMaxWidth().height(height).padding(start = 24.dp, end = TV_SAFE_H, top = TV_SAFE_V, bottom = 4.dp)) {
+        if (title == null) return@Box
+        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth(0.55f)) {
+            Text(title.displayTitle, color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(title.subtitleLine(), color = Color(0xFFDDDDDD), fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp))
+            if (title is Show) {
+                val next = Rows.nextUp(title, state)
+                Text("Next: ${next.code}" + (next.name?.let { " · $it" } ?: ""), color = Color.White, fontSize = 14.sp, modifier = Modifier.padding(top = 2.dp))
+            }
+            title.meta?.overview?.takeIf { it.isNotBlank() }?.let {
+                Text(it, color = Color.White, fontSize = 14.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
+            }
         }
     }
 }

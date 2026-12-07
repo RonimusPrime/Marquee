@@ -81,7 +81,7 @@ fun SettingsScreen(vm: AppViewModel) {
 
     LazyColumn(
         Modifier.fillMaxSize().background(Surface).statusBarsPadding(),
-        contentPadding = PaddingValues(horizontal = 32.dp, vertical = 24.dp),
+        contentPadding = if (LocalIsTv.current) PaddingValues(horizontal = TV_SAFE_H, vertical = TV_SAFE_V) else PaddingValues(horizontal = 32.dp, vertical = 24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item { TopNav(vm, "Settings") }

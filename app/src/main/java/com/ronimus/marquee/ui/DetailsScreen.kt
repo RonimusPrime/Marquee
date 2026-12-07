@@ -118,7 +118,8 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
         AsyncImage(title.backdropUrl, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().alpha(0.35f))
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(tintAnimated.copy(alpha = 0.75f), Surface.copy(alpha = 0.92f), Surface))))
 
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 32.dp, end = 32.dp, top = 12.dp, bottom = 48.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = if (isTv) PaddingValues(start = TV_SAFE_H, end = TV_SAFE_H, top = TV_SAFE_V, bottom = 48.dp)
+        else PaddingValues(start = 32.dp, end = 32.dp, top = 12.dp, bottom = 48.dp)) {
             item { TopNav(vm, modifier = Modifier.statusBarsPadding().padding(bottom = 12.dp)) }
 
             // Header panel: poster, facts, badges, synopsis, actions.
