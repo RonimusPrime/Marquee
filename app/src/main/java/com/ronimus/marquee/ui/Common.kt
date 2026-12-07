@@ -108,14 +108,14 @@ fun PosterCard(
         Focusable(onClick = onClick, onFocused = onFocused, modifier = Modifier.width(width).height(width * 1.5f)) {
             Box(Modifier.fillMaxSize().background(SurfaceRaised)) {
                 // Cards are small: TMDB's w342 loads ~2× faster than the stored w500.
-                val poster = title.posterUrl?.replace("/t/p/w500/", "/t/p/w342/")
+                val poster = title.posterUrl?.let(com.ronimus.marquee.ArtworkWarmer::cardUrl)
+                // Title underneath: visible while the poster loads (or if there is none), covered once it arrives.
+                Text(
+                    title.displayTitle, color = Color.White, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
+                    modifier = Modifier.align(Alignment.Center).padding(8.dp), maxLines = 4, overflow = TextOverflow.Ellipsis,
+                )
                 if (poster != null) {
                     AsyncImage(model = poster, contentDescription = title.displayTitle, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                } else {
-                    Text(
-                        title.displayTitle, color = Color.White, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
-                        modifier = Modifier.align(Alignment.Center).padding(8.dp), maxLines = 4, overflow = TextOverflow.Ellipsis,
-                    )
                 }
                 if (progress != null && progress > 0f) ProgressBar(progress, Modifier.align(Alignment.BottomStart))
                 if (watched) {

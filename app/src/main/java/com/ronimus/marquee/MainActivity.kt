@@ -106,6 +106,7 @@ class MainActivity : ComponentActivity() {
                             is Screen.Details -> DetailsScreen(vm, screen.titleId)
                             Screen.Search -> SearchScreen(vm)
                             Screen.Settings -> SettingsScreen(vm)
+                            is Screen.Collection -> com.ronimus.marquee.ui.CollectionScreen(vm, screen.id)
                             is Screen.Player -> PlayerScreen(vm, screen.request)
                         }
                         if (stack.last() !is Screen.Player) ScanBanner(vm)

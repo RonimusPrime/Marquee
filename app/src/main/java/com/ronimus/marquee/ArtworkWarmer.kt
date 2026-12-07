@@ -1,0 +1,57 @@
+package com.ronimus.marquee
+
+import android.content.Context
+import coil.imageLoader
+import coil.request.CachePolicy
+import coil.request.ImageRequest
+import coil.size.Size
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.coroutineScope
+
+/**
+ * Downloads every poster into the on-device artwork cache in the background, a few at a time, so
+ * scrolling an 800-title library shows art immediately instead of fetching it card by card.
+ * Already-cached images are skipped, so after the first run this costs almost nothing.
+ */
+class ArtworkWarmer(private val context: Context, private val container: AppContainer) {
+
+    @OptIn(FlowPreview::class)
+    fun start() {
+        container.scope.launch {
+            delay(4_000) // let the first screen load its own images first
+            container.library.library
+                .distinctUntilChangedBy { lib -> lib.titles.map { it.posterUrl } }
+                .debounce(3_000)
+                .collect { lib -> warm(lib.titles.mapNotNull { it.posterUrl?.let(::cardUrl) }.distinct()) }
+        }
+    }
+
+    private suspend fun warm(urls: List<String>) = coroutineScope {
+        val loader = context.imageLoader
+        val disk = loader.diskCache ?: return@coroutineScope
+        val gate = Semaphore(4)
+        for (url in urls) {
+            if (disk.openSnapshot(url)?.use { true } == true) continue
+            launch {
+                gate.withPermit {
+                    // Tiny target size: the point is the disk-cached download, not the decoded bitmap.
+                    loader.execute(
+                        ImageRequest.Builder(context).data(url).size(Size(8, 8))
+                            .memoryCachePolicy(CachePolicy.DISABLED).build(),
+                    )
+                }
+            }
+        }
+    }
+
+    companion object {
+        /** Same rewrite the poster cards use, so the cache keys match. */
+        fun cardUrl(url: String): String = url.replace("/t/p/w500/", "/t/p/w342/")
+    }
+}

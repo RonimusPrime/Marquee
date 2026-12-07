@@ -60,6 +60,11 @@ data class Meta(
     val director: String? = null,
     val cast: List<String> = emptyList(),
     val trailerKey: String? = null,
+    /** TMDB collection (e.g. "Mission: Impossible Collection"), movies only. */
+    val collectionId: Int? = null,
+    val collectionName: String? = null,
+    val collectionPoster: String? = null,
+    val collectionBackdrop: String? = null,
     /** Artwork the user picked in Fix match; wins over NAS and default TMDB art. */
     val userPoster: String? = null,
     val userBackdrop: String? = null,

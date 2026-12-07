@@ -112,6 +112,11 @@ class Tmdb(private val http: OkHttpClient, private val key: String) {
         @SerialName("release_dates") val releaseDates: ReleaseDates? = null,
         @SerialName("content_ratings") val contentRatings: ContentRatings? = null,
         @SerialName("created_by") val createdBy: List<Person> = emptyList(),
+        @SerialName("belongs_to_collection") val collection: Collection? = null,
+    )
+    @Serializable private data class Collection(
+        val id: Int, val name: String = "",
+        @SerialName("poster_path") val poster: String? = null, @SerialName("backdrop_path") val backdrop: String? = null,
     )
 
     /** Runtime, rating certificate, director/creator, top cast and a trailer, merged into [meta]. */
@@ -138,6 +143,10 @@ class Tmdb(private val http: OkHttpClient, private val key: String) {
             else e.credits?.crew.orEmpty().filter { it.job == "Director" }.joinToString { it.name }.ifBlank { null },
             cast = e.credits?.cast.orEmpty().sortedBy { it.order }.take(8).map { it.name },
             trailerKey = trailer,
+            collectionId = e.collection?.id,
+            collectionName = e.collection?.name?.ifBlank { null },
+            collectionPoster = image(e.collection?.poster, "w500"),
+            collectionBackdrop = image(e.collection?.backdrop, "w1280"),
         )
     }
 

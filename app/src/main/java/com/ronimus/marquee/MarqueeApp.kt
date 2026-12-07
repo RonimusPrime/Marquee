@@ -41,6 +41,7 @@ class MarqueeApp : Application(), ImageLoaderFactory {
         super.onCreate()
         installCrashRecorder()
         container = AppContainer(this)
+        ArtworkWarmer(this, container).start()
     }
 
     /**
@@ -71,6 +72,12 @@ class MarqueeApp : Application(), ImageLoaderFactory {
         .diskCache { DiskCache.Builder().directory(cacheDir.resolve("artwork")).maxSizeBytes(512L * 1024 * 1024).build() }
         // TMDB serves short cache headers; posters never change, so keep them regardless.
         .respectCacheHeaders(false)
+        // OkHttp allows 5 parallel requests per host by default; every poster comes from one TMDB host.
+        .okHttpClient {
+            OkHttpClient.Builder()
+                .dispatcher(okhttp3.Dispatcher().apply { maxRequests = 48; maxRequestsPerHost = 24 })
+                .build()
+        }
         .crossfade(150)
         .build()
 }

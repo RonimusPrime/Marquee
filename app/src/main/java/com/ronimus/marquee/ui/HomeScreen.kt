@@ -59,6 +59,7 @@ import com.ronimus.marquee.data.SortOrder
 import com.ronimus.marquee.data.ViewMode
 import com.ronimus.marquee.data.WatchFilter
 import com.ronimus.marquee.model.Library
+import com.ronimus.marquee.data.MovieCollection
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
@@ -94,19 +95,13 @@ fun HomeScreen(vm: AppViewModel, tab: HomeTab) {
             Rows.build(Library(library.movies.filter { it.id in ids }, library.shows.filter { it.id in ids }), state, tab)
         }
     }
-    // Warm the artwork cache for the first cards of every row so scrolling doesn't wait on the network.
-    val context = LocalContext.current
-    LaunchedEffect(rows) {
-        val loader = context.imageLoader
-        rows.flatMap { r -> r.items.take(10) }.distinctBy { it.id }.forEach { t ->
-            t.posterUrl?.replace("/t/p/w500/", "/t/p/w342/")?.let { url ->
-                loader.enqueue(ImageRequest.Builder(context).data(url).memoryCachePolicy(CachePolicy.DISABLED).build())
-            }
-        }
-    }
     var hero by remember(tab) { mutableStateOf<Title?>(null) }
     val heroTitle = hero ?: rows.firstOrNull()?.items?.firstOrNull()
     val open: (Title) -> Unit = { vm.navigate(Screen.Details(it.id)) }
+    val collections = remember(library, state, tab, genre, watch) {
+        if ((tab == HomeTab.HOME || tab == HomeTab.MOVIES) && genre == null && watch == WatchFilter.ALL) Rows.collections(library, state) else emptyList()
+    }
+    val openCollection: (MovieCollection) -> Unit = { vm.navigate(Screen.Collection(it.id)) }
     val cardWidth = if (isTv) 130 else 110
 
     @Composable
@@ -146,10 +141,12 @@ fun HomeScreen(vm: AppViewModel, tab: HomeTab) {
                 }
                 isTv -> {
                     if (tab == HomeTab.HOME) Hero(heroTitle, state, height = 300, onPlay = null)
-                    ShelfList(rows, state, cardWidth = cardWidth, onOpen = open, onFocused = { hero = it }, contentPadding = PaddingValues(bottom = 48.dp), requestInitialFocus = true)
+                    ShelfList(rows, state, cardWidth = cardWidth, onOpen = open, onFocused = { hero = it }, contentPadding = PaddingValues(bottom = 48.dp), requestInitialFocus = true,
+                        collections = collections, onOpenCollection = openCollection)
                 }
                 else -> ShelfList(
                     rows, state, cardWidth = cardWidth, onOpen = open, onFocused = null,
+                    collections = collections, onOpenCollection = openCollection,
                     contentPadding = PaddingValues(bottom = 32.dp),
                     header = if (tab == HomeTab.HOME) ({ Hero(heroTitle, state, height = 260, onPlay = { t -> vm.play(t) }, onInfo = open) }) else null,
                 )
@@ -193,6 +190,32 @@ fun HomeScreen(vm: AppViewModel, tab: HomeTab) {
         }
         "genre" -> ChoiceDialog("Genre", listOf("") + genres, genre ?: "", { it.ifEmpty { "All genres" } }) { v ->
             if (v != null) genre = v.ifEmpty { null }; picker = null
+        }
+    }
+}
+
+@Composable
+private fun CollectionsShelf(collections: List<MovieCollection>, cardWidth: Int, onOpen: (MovieCollection) -> Unit) {
+    Column {
+        Text("Collections", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.padding(start = 24.dp, bottom = 8.dp))
+        LazyRow(contentPadding = PaddingValues(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(collections, key = { it.id }) { c -> CollectionCard(c, cardWidth) { onOpen(c) } }
+        }
+    }
+}
+
+@Composable
+fun CollectionCard(c: MovieCollection, cardWidth: Int, onClick: () -> Unit) {
+    Column(Modifier.width(cardWidth.dp)) {
+        Focusable(onClick = onClick, modifier = Modifier.width(cardWidth.dp).height((cardWidth * 1.5f).dp)) {
+            Box(Modifier.fillMaxSize().background(SurfaceRaised)) {
+                Text(c.name, color = Color.White, fontWeight = FontWeight.SemiBold, modifier = Modifier.align(Alignment.Center).padding(8.dp), maxLines = 4)
+                c.poster?.let { AsyncImage(com.ronimus.marquee.ArtworkWarmer.cardUrl(it), c.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+                Text(
+                    "${c.movies.size} films", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp).background(Color(0xCC000000), RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
         }
     }
 }
@@ -257,11 +280,18 @@ private fun ShelfList(
     contentPadding: PaddingValues,
     requestInitialFocus: Boolean = false,
     header: (@Composable () -> Unit)? = null,
+    collections: List<MovieCollection> = emptyList(),
+    onOpenCollection: (MovieCollection) -> Unit = {},
 ) {
     val first = remember { FocusRequester() }
+    // Collections sit after the personal rows (Continue Watching / My List) and Recently Added.
+    val collectionsAfter = rows.indexOfFirst { it.title == "Recently Added" }.coerceAtLeast(0)
     LazyColumn(Modifier.fillMaxSize(), contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(18.dp)) {
         if (header != null) item(key = "hero") { header() }
         rows.forEachIndexed { rowIndex, row ->
+            if (rowIndex == collectionsAfter + 1 && collections.isNotEmpty()) {
+                item(key = "collections") { CollectionsShelf(collections, cardWidth, onOpenCollection) }
+            }
             item(key = "row-${row.title}") {
                 Column {
                     Text(row.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.padding(start = 24.dp, bottom = 8.dp))

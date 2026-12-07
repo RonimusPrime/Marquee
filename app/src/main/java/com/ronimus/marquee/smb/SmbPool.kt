@@ -165,6 +165,9 @@ class SmbPool(private val credentialsFor: (host: String) -> SmbCredentials) {
 
     fun mkdir(host: String, share: String, path: String) = share(host, share).mkdir(toSmb(path))
 
+    /** Deletes one file. Only ever called with paths the user confirmed on screen. */
+    fun deleteFile(host: String, share: String, path: String) = share(host, share).rm(toSmb(path))
+
     /** Removes an empty folder (non-recursive, so it can never delete media). */
     fun rmdir(host: String, share: String, path: String) = share(host, share).rmdir(toSmb(path), false)
 

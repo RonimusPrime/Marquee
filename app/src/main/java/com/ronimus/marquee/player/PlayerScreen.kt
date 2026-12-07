@@ -98,6 +98,7 @@ import com.ronimus.marquee.ui.PlayRequest
 import com.ronimus.marquee.ui.SurfaceRaised
 import com.ronimus.marquee.ui.TextDim
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -116,7 +117,7 @@ private val BOOSTS = listOf("Off" to 0, "+3 dB" to 300, "+6 dB" to 600, "+9 dB" 
 private val PICTURE_STEPS = listOf(0f, 0.1f, 0.2f, 0.3f, -0.3f, -0.2f, -0.1f)
 private val SLEEP = listOf("Off" to 0, "15 min" to 15, "30 min" to 30, "45 min" to 45, "60 min" to 60, "90 min" to 90, "End of this video" to -1)
 
-private enum class Panel { MAIN, SPEED, AUDIO, SUBS, SUB_SIZE, ASPECT, EQ, BOOST, SLEEP }
+private enum class Panel { MAIN, SPEED, AUDIO, SUBS, SUB_SIZE, ASPECT, EQ, BOOST, SLEEP, SUB_SEARCH }
 
 /** State of the picture/audio adjustments, kept across items in the queue. */
 private class Tweaks {
@@ -436,7 +437,29 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                 modifier = Modifier.align(Alignment.Center).background(Color(0x99000000), RoundedCornerShape(8.dp)).padding(horizontal = 20.dp, vertical = 10.dp))
         }
 
-        panel?.let { p ->
+        if (panel == Panel.SUB_SEARCH) {
+            val idx = player.currentMediaItemIndex
+            val file = queue.getOrNull(idx)
+            if (file != null) SubtitleSearchPanel(
+                vm = vm, request = currentRequest(), fileKey = file.key,
+                onPicked = { path, lang ->
+                    val updated = file.copy(subtitles = file.subtitles + path)
+                    val pos = player.currentPosition
+                    player.replaceMediaItem(idx, mediaItem(updated, labels[idx]))
+                    player.seekTo(idx, pos)
+                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                        .setPreferredTextLanguage(lang)
+                        .build()
+                    panel = null
+                    toast = "Subtitles added"
+                },
+                onClose = { panel = Panel.MAIN },
+                modifier = Modifier.align(Alignment.CenterEnd),
+            )
+        }
+
+        panel?.takeIf { it != Panel.SUB_SEARCH }?.let { p ->
             OptionsPanel(
                 panel = p, player = player, tweaks = tweaks, equalizer = equalizer, hasLoudness = loudness != null,
                 onNavigate = { panel = it },
@@ -481,6 +504,52 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
 }
 
 private const val UP_NEXT_SECONDS = 20
+
+@Composable
+private fun SubtitleSearchPanel(
+    vm: AppViewModel,
+    request: PlayRequest,
+    fileKey: String,
+    onPicked: (path: String, language: String) -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier,
+) {
+    var results by remember { mutableStateOf<List<com.ronimus.marquee.data.SubtitleResult>?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val first = remember { FocusRequester() }
+    androidx.activity.compose.BackHandler(onBack = onClose)
+    LaunchedEffect(fileKey) {
+        try { results = vm.searchSubtitles(request, fileKey) } catch (e: Exception) { error = e.message }
+    }
+    Column(
+        modifier.fillMaxHeight().width(440.dp).background(Color(0xEE111111)).verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text("Download subtitles", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp))
+        val list = results
+        when {
+            error != null -> Text(error!!, color = Color(0xFFFF8A80), fontSize = 14.sp)
+            list == null || busy -> Text(if (busy) "Downloading…" else "Searching…", color = TextDim)
+            list.isEmpty() -> Text("No subtitles found for this video.", color = TextDim)
+            else -> list.take(40).forEachIndexed { i, r ->
+                OptionRow(
+                    r.release.take(70),
+                    "${r.language.uppercase()} · ${r.downloads} dl" + if (r.hearingImpaired) " · HI" else "",
+                    if (i == 0) Modifier.focusRequester(first) else Modifier,
+                ) {
+                    busy = true
+                    scope.launch {
+                        try { onPicked(vm.downloadSubtitle(fileKey, r), r.language) } catch (e: Exception) { error = e.message } finally { busy = false }
+                    }
+                }
+            }
+        }
+        OptionRow("Back", "", if (list.isNullOrEmpty()) Modifier.focusRequester(first) else Modifier, onClick = onClose)
+    }
+    LaunchedEffect(results, error) { runCatching { first.requestFocus() } }
+}
 
 @Composable
 private fun UpNextCard(nextLabel: String, seconds: Int, onPlayNow: () -> Unit, onCancel: () -> Unit, modifier: Modifier) {
@@ -530,6 +599,7 @@ private fun OptionsPanel(
                 Panel.MAIN -> "Options"; Panel.SPEED -> "Playback speed"; Panel.AUDIO -> "Audio track"; Panel.SUBS -> "Subtitles"
                 Panel.SUB_SIZE -> "Subtitle size"; Panel.ASPECT -> "Aspect ratio"; Panel.EQ -> "Equalizer"; Panel.BOOST -> "Volume boost"
                 Panel.SLEEP -> "Sleep timer"
+                Panel.SUB_SEARCH -> "Download subtitles"
             },
             color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp),
         )
@@ -539,6 +609,7 @@ private fun OptionsPanel(
                 OptionRow("Playback speed", "${tweaks.speed}×", Modifier.firstFocus()) { onNavigate(Panel.SPEED) }
                 OptionRow("Audio track", selectedLabel(tracks, C.TRACK_TYPE_AUDIO) ?: "Default") { onNavigate(Panel.AUDIO) }
                 OptionRow("Subtitles", selectedLabel(tracks, C.TRACK_TYPE_TEXT) ?: "Off") { onNavigate(Panel.SUBS) }
+                OptionRow("Download subtitles…", "From OpenSubtitles, saved next to the video") { onNavigate(Panel.SUB_SEARCH) }
                 OptionRow("Subtitle size", SUB_SIZES[tweaks.subSize].first) { onNavigate(Panel.SUB_SIZE) }
                 OptionRow("Aspect ratio", ASPECTS[tweaks.aspect].first) { onNavigate(Panel.ASPECT) }
                 if (equalizer != null) OptionRow("Equalizer", if (tweaks.eqPreset < 0) "Off" else equalizer.getPresetName(tweaks.eqPreset.toShort())) { onNavigate(Panel.EQ) }
@@ -608,6 +679,7 @@ private fun OptionsPanel(
             Panel.BOOST -> BOOSTS.forEachIndexed { i, (name, _) ->
                 OptionRow(name, if (i == tweaks.boost) "✓" else "", if (i == tweaks.boost) Modifier.firstFocus() else Modifier) { tweaks.boost = i; onNavigate(Panel.MAIN) }
             }
+            Panel.SUB_SEARCH -> {} // rendered by SubtitleSearchPanel
             Panel.SLEEP -> SLEEP.forEach { (name, minutes) ->
                 OptionRow(name, if (minutes == tweaks.sleepMinutes) "✓" else "", if (minutes == tweaks.sleepMinutes) Modifier.firstFocus() else Modifier) {
                     tweaks.sleepMinutes = minutes

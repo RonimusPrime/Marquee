@@ -18,6 +18,9 @@ enum class SortOrder(val label: String) { ADDED("Recently added"), TITLE("A–Z"
 
 data class Row(val title: String, val items: List<Title>)
 
+/** Movies from one TMDB collection that are in the library. */
+data class MovieCollection(val id: Int, val name: String, val poster: String?, val backdrop: String?, val movies: List<Movie>)
+
 /** What "Play" means for a title right now: the file and where to start. */
 data class PlayTarget(val title: Title, val episode: Episode?, val startMs: Long) {
     val file get() = episode?.file ?: (title as Movie).file
@@ -112,6 +115,21 @@ object Rows {
             SortOrder.RATING -> filtered.sortedWith(compareByDescending<Title> { it.meta?.rating ?: 0.0 }.thenBy { sortKey(it.displayTitle) })
         }
     }
+
+    /** Collections with at least two films in the library, biggest first; films in release order. */
+    fun collections(library: Library, state: UserState): List<MovieCollection> =
+        library.movies.filter { it.meta?.collectionId != null && !state.isHidden(it.id) }
+            .groupBy { it.meta!!.collectionId!! }
+            .filterValues { it.size >= 2 }
+            .map { (id, movies) ->
+                val m = movies.first().meta!!
+                MovieCollection(
+                    id, (m.collectionName ?: movies.first().displayTitle).removeSuffix(" Collection").trim() + " Collection",
+                    m.collectionPoster ?: movies.first().posterUrl, m.collectionBackdrop,
+                    movies.sortedBy { it.displayYear ?: 9999 },
+                )
+            }
+            .sortedWith(compareByDescending<MovieCollection> { it.movies.size }.thenBy { it.name })
 
     fun sortKey(title: String): String =
         FilenameParser.normalize(title).removePrefix("the ").removePrefix("a ").removePrefix("an ")

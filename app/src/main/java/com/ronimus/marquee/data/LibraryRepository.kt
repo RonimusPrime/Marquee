@@ -109,6 +109,7 @@ class LibraryRepository(
         // This scan listed the folders after any earlier rename, so those remaps are now in the data.
         remaps.entries.removeIf { it.value.atMs < scanStartedMs }
         showRemaps.entries.removeIf { it.value.atMs < scanStartedMs }
+        deletedKeys.entries.removeIf { it.value < scanStartedMs }
         _scan.value = ScanState.Done(warnings)
     }
 
@@ -129,6 +130,8 @@ class LibraryRepository(
     /** Renamed shows, keyed by their old id; same lifetime rules as [remaps]. */
     private data class ShowRemap(val show: Show, val atMs: Long)
     private val showRemaps = java.util.concurrent.ConcurrentHashMap<String, ShowRemap>()
+    /** Files deleted while a scan may still hold them; filtered out until a later scan completes. */
+    private val deletedKeys = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     /** New id for a title that was renamed, so stale screens can follow it. */
     fun redirect(id: String): String? {
@@ -138,10 +141,10 @@ class LibraryRepository(
     }
 
     private fun applyRemaps(lib: Library): Library {
-        if (remaps.isEmpty() && showRemaps.isEmpty()) return lib
+        if (remaps.isEmpty() && showRemaps.isEmpty() && deletedKeys.isEmpty()) return lib
         val moved = remaps.values.map { it.movie }
         val movedIds = moved.map { it.id }.toSet()
-        val movies = lib.movies.filterNot { it.file.key in remaps.keys || it.id in movedIds } + moved
+        val movies = lib.movies.filterNot { it.file.key in remaps.keys || it.id in movedIds || it.file.key in deletedKeys } + moved
         val movedShows = showRemaps.values.map { it.show }
         val showIds = showRemaps.keys + movedShows.map { it.id }
         val shows = lib.shows.filterNot { it.id in showIds } + movedShows
@@ -296,6 +299,17 @@ class LibraryRepository(
                 }.getOrElse { if (it is TmdbAuthException) throw it else null } ?: Meta(tmdbId = 0)
                 shows[i] = s.copy(meta = meta.withUserArt(o), episodes = withEpisodeInfo(s.episodes, s.seasons, meta, tmdb))
             }
+            // Details pass: runtime, certificate, cast, trailer and collection for anything matched but not yet detailed.
+            val needDetails = movies.indices.filter { movies[it].meta?.let { m -> m.tmdbId > 0 && !m.extrasLoaded } == true }
+            needDetails.forEachIndexed { n, i ->
+                coroutineContext.ensureActive()
+                _scan.value = ScanState.Scanning("Fetching details", n + 1, needDetails.size)
+                val m = movies[i].meta!!
+                runCatching { tmdb.extras(m, isShow = false) }
+                    .onSuccess { movies[i] = movies[i].copy(meta = it.copy(userPoster = m.userPoster, userBackdrop = m.userBackdrop)) }
+                    .onFailure { if (it is TmdbAuthException) throw it }
+                if ((n + 1) % 25 == 0) publish(lib.copy(movies = movies, shows = shows))
+            }
         } catch (e: TmdbAuthException) {
             warnings += "TMDB rejected the API key; library kept without new posters."
         }
@@ -391,6 +405,67 @@ class LibraryRepository(
             shows = lib.shows.map { if (it.id == titleId && updated is Show) updated else it },
         ))
         updated
+    }
+
+    /**
+     * Saves a downloaded subtitle next to the video ("Movie.en.srt", or "Movie.en.2.srt" if taken)
+     * and records it on the file. Returns the new subtitle's path within the share.
+     */
+    suspend fun addSubtitle(fileKey: String, language: String, bytes: ByteArray): String = withContext(Dispatchers.IO) {
+        val lib = _library.value
+        val file = lib.movies.firstOrNull { it.file.key == fileKey }?.file
+            ?: lib.shows.flatMap { it.episodes }.firstOrNull { it.file.key == fileKey }?.file
+            ?: throw IllegalStateException("Video no longer in the library")
+        val stem = file.path.substringBeforeLast('.')
+        val lang = language.lowercase().filter { it.isLetter() }.take(3).ifEmpty { "und" }
+        var path = "$stem.$lang.srt"
+        var n = 2
+        while (pool.exists(file.host, file.share, path)) path = "$stem.$lang.${n++}.srt"
+        pool.writeAtomically(file.host, file.share, path, bytes)
+        val updatedFile = file.copy(subtitles = file.subtitles + path)
+        publish(lib.copy(
+            movies = lib.movies.map { if (it.file.key == fileKey) it.copy(file = updatedFile) else it },
+            shows = lib.shows.map { s -> s.copy(episodes = s.episodes.map { e -> if (e.file.key == fileKey) e.copy(file = updatedFile) else e }) },
+        ))
+        path
+    }
+
+    /** The movie's video plus its subtitles and same-name artwork: exactly what Delete would remove. */
+    suspend fun filesToDelete(movie: Movie): List<String> = withContext(Dispatchers.IO) {
+        val f = movie.file
+        val dir = f.path.substringBeforeLast('/', "")
+        val stem = f.fileName.substringBeforeLast('.')
+        val companions = pool.list(f.host, f.share, dir).filter { !it.isDirectory }.map { it.name }.filter { name ->
+            name != f.fileName && name.startsWith(stem, ignoreCase = true) &&
+                (name.length == stem.length || name[stem.length] in ".-_") &&
+                (FilenameParser.isSubtitle(name) || FilenameParser.extension(name) in setOf("jpg", "jpeg", "png", "webp", "nfo"))
+        }
+        listOf(f.path) + companions.map { if (dir.isEmpty()) it else "$dir/$it" }
+    }
+
+    /**
+     * Deletes the confirmed files, then the movie's folder if that leaves it empty (rmdir refuses
+     * non-empty folders, so nothing else can go). Removes the movie from the library.
+     */
+    suspend fun deleteMovie(movie: Movie, paths: List<String>) = withContext(Dispatchers.IO) {
+        val f = movie.file
+        val failed = mutableListOf<String>()
+        for (p in paths) runCatching { pool.deleteFile(f.host, f.share, p) }.onFailure { failed += p.substringAfterLast('/') }
+        if (f.path in paths && f.path.substringAfterLast('/') !in failed) {
+            val dir = f.path.substringBeforeLast('/', "")
+            val src = settings.current.sources.firstOrNull { it.id == f.sourceId }
+            // Folder-level art (poster.jpg etc.) would keep the folder alive; remove it only if nothing else is there.
+            if (dir.isNotEmpty() && src != null && !dir.equals(src.path.trim('/'), ignoreCase = true)) {
+                val left = runCatching { pool.list(f.host, f.share, dir) }.getOrDefault(emptyList())
+                val onlyArt = left.isNotEmpty() && left.all { !it.isDirectory && FilenameParser.extension(it.name) in setOf("jpg", "jpeg", "png", "webp", "nfo") }
+                if (onlyArt) left.forEach { runCatching { pool.deleteFile(f.host, f.share, "$dir/${it.name}") } }
+                runCatching { pool.rmdir(f.host, f.share, dir) }
+            }
+            deletedKeys[f.key] = System.currentTimeMillis()
+            val lib = _library.value
+            publish(lib.copy(movies = lib.movies.filterNot { it.id == movie.id }))
+        }
+        if (failed.isNotEmpty()) throw IllegalStateException("Couldn't delete: ${failed.joinToString()}. Does the NAS account have write access?")
     }
 
     fun exportOverrides(): Map<String, MatchOverride> = overrides

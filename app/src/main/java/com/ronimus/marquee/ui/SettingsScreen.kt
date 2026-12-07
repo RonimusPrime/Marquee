@@ -59,6 +59,10 @@ private sealed interface SettingsDialog {
     data object Skip : SettingsDialog
     data object GithubToken : SettingsDialog
     data object BackupPassphrase : SettingsDialog
+    data object OsKey : SettingsDialog
+    data object OsUser : SettingsDialog
+    data object OsPassword : SettingsDialog
+    data object SubLangs : SettingsDialog
 }
 
 @Composable
@@ -125,6 +129,16 @@ fun SettingsScreen(vm: AppViewModel) {
             val hidden = state.hidden.count { it.value.on }
             if (hidden > 0) SettingRow("Show hidden titles again", "$hidden hidden") { vm.unhideAll() }
         }
+
+        item { Header("Subtitles") }
+        item {
+            SettingRow("OpenSubtitles API key", if (vm.hasOpenSubtitles()) "Set" else "Needed for \"Download subtitles\" in the player. Free: opensubtitles.com → API consumers → New consumer") {
+                dialog = SettingsDialog.OsKey
+            }
+        }
+        item { SettingRow("OpenSubtitles account (optional)", settings.openSubtitlesUser.ifBlank { "Not set — a free account raises the daily download limit" }) { dialog = SettingsDialog.OsUser } }
+        if (settings.openSubtitlesUser.isNotBlank()) item { SettingRow("OpenSubtitles password", "Stored encrypted") { dialog = SettingsDialog.OsPassword } }
+        item { SettingRow("Subtitle languages", settings.subtitleLanguages + "  ·  e.g. en or en,es") { dialog = SettingsDialog.SubLangs } }
 
         item { Header("Sync") }
         item {
@@ -244,6 +258,18 @@ fun SettingsScreen(vm: AppViewModel) {
         ) { v ->
             if (v != null) vm.backupNow(v)
             dialog = null
+        }
+        SettingsDialog.OsKey -> TextDialog("OpenSubtitles API key", "On opensubtitles.com: sign in → API consumers → New consumer, then copy its API key.", "") { v ->
+            if (!v.isNullOrBlank()) vm.setOpenSubtitlesKey(v); dialog = null
+        }
+        SettingsDialog.OsUser -> TextDialog("OpenSubtitles username", "Your opensubtitles.com username (leave blank to download anonymously).", settings.openSubtitlesUser) { v ->
+            if (v != null) vm.updateSettings { it.copy(openSubtitlesUser = v.trim()) }; dialog = null
+        }
+        SettingsDialog.OsPassword -> TextDialog("OpenSubtitles password", "Stored encrypted on this device and included in encrypted backups.", "") { v ->
+            if (v != null) vm.setOpenSubtitlesPassword(v); dialog = null
+        }
+        SettingsDialog.SubLangs -> TextDialog("Subtitle languages", "Two-letter codes, comma-separated, in order of preference (en, es, fr, de…).", settings.subtitleLanguages) { v ->
+            if (v != null) vm.updateSettings { it.copy(subtitleLanguages = v.lowercase().replace(" ", "").ifBlank { "en" }) }; dialog = null
         }
         SettingsDialog.GithubToken -> TextDialog(
             "GitHub token",

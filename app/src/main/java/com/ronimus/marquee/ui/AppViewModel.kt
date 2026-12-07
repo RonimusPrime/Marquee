@@ -42,6 +42,7 @@ sealed interface Screen {
     data class Details(val titleId: String) : Screen
     data object Search : Screen
     data object Settings : Screen
+    data class Collection(val id: Int) : Screen
     data class Player(val request: PlayRequest) : Screen
 }
 
@@ -150,6 +151,40 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun dismissBackupUi() { _backupUi.value = BackupUi.Idle }
+
+    // --- online subtitles
+
+    fun hasOpenSubtitles() = c.settings.openSubtitlesKey.isNotBlank()
+    fun setOpenSubtitlesKey(v: String) { c.settings.openSubtitlesKey = v }
+    fun setOpenSubtitlesPassword(v: String) { c.settings.openSubtitlesPassword = v }
+
+    private fun openSubtitles() = com.ronimus.marquee.data.OpenSubtitles(
+        c.http, c.settings.openSubtitlesKey, settings.value.openSubtitlesUser, c.settings.openSubtitlesPassword,
+    )
+
+    /** Searches for the video in [request]: by TMDB id (movie) or show id + season/episode. */
+    suspend fun searchSubtitles(request: PlayRequest, fileKey: String): List<com.ronimus.marquee.data.SubtitleResult> = withContext(Dispatchers.IO) {
+        if (!hasOpenSubtitles()) throw IllegalStateException("Add an OpenSubtitles API key in Settings → Subtitles")
+        val title = library.value.find(request.titleId)
+        val langs = settings.value.subtitleLanguages.ifBlank { "en" }
+        val os = openSubtitles()
+        when (title) {
+            is Show -> {
+                val ep = title.episodes.firstOrNull { it.file.key == fileKey }
+                os.search(null, title.meta?.tmdbId?.takeIf { it > 0 }, ep?.season, ep?.episode,
+                    "${title.displayTitle} ${ep?.code.orEmpty()}", langs)
+            }
+            is Movie -> os.search(title.meta?.tmdbId?.takeIf { it > 0 }, null, null, null,
+                listOfNotNull(title.displayTitle, title.displayYear?.toString()).joinToString(" "), langs)
+            null -> emptyList()
+        }
+    }
+
+    /** Downloads, saves next to the video on the NAS, and returns the new file's path. */
+    suspend fun downloadSubtitle(fileKey: String, result: com.ronimus.marquee.data.SubtitleResult): String = withContext(Dispatchers.IO) {
+        val bytes = openSubtitles().download(result.fileId)
+        c.library.addSubtitle(fileKey, result.language, bytes)
+    }
 
     fun hasGithubToken() = c.settings.githubToken.isNotBlank()
 
@@ -276,6 +311,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         c.userState.migrateMany(r.keyMap, r.oldId, r.show.id)
         if (r.oldId != r.show.id) _backStack.update { stack -> stack.map { if (it is Screen.Details && it.titleId == r.oldId) Screen.Details(r.show.id) else it } }
         return r.show.id
+    }
+
+    suspend fun filesToDelete(movie: Movie): List<String> = c.library.filesToDelete(movie)
+
+    suspend fun deleteMovie(movie: Movie, paths: List<String>) {
+        c.library.deleteMovie(movie, paths)
+        _backStack.update { stack -> stack.filterNot { it is Screen.Details && it.titleId == movie.id }.ifEmpty { listOf(Screen.Home()) } }
+        _message.value = "Deleted ${movie.displayTitle}"
     }
 
     fun redirect(titleId: String): String? = c.library.redirect(titleId)

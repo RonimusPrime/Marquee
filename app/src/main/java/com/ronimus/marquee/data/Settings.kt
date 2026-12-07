@@ -43,6 +43,9 @@ data class AppSettings(
     val showPlayerClose: Boolean = true,
     /** Re-save the configuration backup on the NAS whenever settings change. */
     val autoBackup: Boolean = false,
+    /** OpenSubtitles: languages (comma-separated ISO 639-1) and account username; key/password are secrets. */
+    val subtitleLanguages: String = "en",
+    val openSubtitlesUser: String = "",
 )
 
 /**
@@ -83,6 +86,14 @@ class SettingsStore(context: Context) {
     var backupPassphrase: String
         get() = secrets.get(BACKUP_PASSPHRASE).orEmpty()
         set(value) = secrets.put(BACKUP_PASSPHRASE, value)
+
+    var openSubtitlesKey: String
+        get() = secrets.get("os_api_key").orEmpty()
+        set(value) = secrets.put("os_api_key", value.trim())
+
+    var openSubtitlesPassword: String
+        get() = secrets.get("os_password").orEmpty()
+        set(value) = secrets.put("os_password", value)
 
     var lastBackupMs: Long
         get() = prefs.getLong("last_backup_ms", 0L)

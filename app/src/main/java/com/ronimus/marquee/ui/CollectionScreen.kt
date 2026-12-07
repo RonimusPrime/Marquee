@@ -1,0 +1,73 @@
+package com.ronimus.marquee.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.ronimus.marquee.data.Rows
+
+/** All films of one collection in release order, with "Play next" for the first unwatched. */
+@Composable
+fun CollectionScreen(vm: AppViewModel, id: Int) {
+    val library by vm.library.collectAsState()
+    val state by vm.userState.collectAsState()
+    val collection = remember(library, state) { Rows.collections(library, state).firstOrNull { it.id == id } }
+        ?: return EmptyState("Collection not found", "Its films may have been removed or re-matched.", "Back") { vm.back() }
+    val isTv = LocalIsTv.current
+    val cardWidth = if (isTv) 140 else 110
+    val next = collection.movies.firstOrNull { !Rows.watched(it, state) } ?: collection.movies.first()
+
+    Box(Modifier.fillMaxSize().background(Surface)) {
+        collection.backdrop?.let { AsyncImage(it, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().alpha(0.3f)) }
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Surface))))
+        LazyVerticalGrid(
+            GridCells.Adaptive(cardWidth.dp), Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 32.dp, end = 32.dp, top = 12.dp, bottom = 48.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Column(Modifier.statusBarsPadding()) {
+                    TopNav(vm)
+                    Text(collection.name, color = Color.White, fontSize = if (isTv) 34.sp else 26.sp, fontWeight = FontWeight.Black, modifier = Modifier.padding(top = 12.dp))
+                    Text("${collection.movies.size} films in your library", color = TextDim, fontSize = 14.sp)
+                    ActionButton(
+                        "Play ${next.displayTitle}", Icons.Filled.PlayArrow, { vm.play(next) }, primary = true,
+                        modifier = Modifier.padding(top = 14.dp, bottom = 8.dp),
+                    )
+                }
+            }
+            items(collection.movies, key = { it.id }) { m ->
+                Column {
+                    PosterCard(m, cardWidth.dp, progressFor(m, state), onClick = { vm.navigate(Screen.Details(m.id)) }, watched = isWatched(m, state))
+                    Text(m.displayTitle, color = Color.White, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                    m.displayYear?.let { Text(it.toString(), color = TextDim, fontSize = 11.sp) }
+                }
+            }
+        }
+    }
+}
