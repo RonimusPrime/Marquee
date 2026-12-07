@@ -91,6 +91,66 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Set when a launch-time check finds an update, so MainActivity can offer it once. */
     val updatePrompt = MutableStateFlow<com.ronimus.marquee.data.UpdateInfo?>(null)
 
+    // --- configuration backup
+
+    sealed interface BackupUi {
+        data object Idle : BackupUi
+        data object Working : BackupUi
+        data class NeedPassphrase(val bytes: ByteArray) : BackupUi
+        data class ConfirmRestore(val snapshot: com.ronimus.marquee.data.ConfigSnapshot, val passphrase: String?) : BackupUi
+        data class Failed(val message: String) : BackupUi
+    }
+
+    private val _backupUi = MutableStateFlow<BackupUi>(BackupUi.Idle)
+    val backupUi: StateFlow<BackupUi> = _backupUi.asStateFlow()
+
+    fun backupPassphrase(): String = c.settings.backupPassphrase
+    fun lastBackupMs(): Long = c.settings.lastBackupMs
+
+    fun backupNow(passphrase: String) = viewModelScope.launch {
+        _backupUi.value = BackupUi.Working
+        try {
+            c.settings.backupPassphrase = passphrase
+            c.backup.backupNow()
+            updateSettings { it.copy(autoBackup = true) }
+            _message.value = if (passphrase.isEmpty()) "Backed up to the NAS (not encrypted)" else "Backed up to the NAS (encrypted)"
+            _backupUi.value = BackupUi.Idle
+        } catch (e: Exception) {
+            _backupUi.value = BackupUi.Failed(e.message ?: e.javaClass.simpleName)
+        }
+    }
+
+    fun startRestore() = viewModelScope.launch {
+        _backupUi.value = BackupUi.Working
+        try {
+            val bytes = c.backup.readBackup()
+            _backupUi.value = if (com.ronimus.marquee.data.ConfigBackup.isEncrypted(bytes)) BackupUi.NeedPassphrase(bytes)
+            else BackupUi.ConfirmRestore(com.ronimus.marquee.data.ConfigBackup.decode(bytes, null), null)
+        } catch (e: Exception) {
+            _backupUi.value = BackupUi.Failed(e.message ?: e.javaClass.simpleName)
+        }
+    }
+
+    fun unlockBackup(bytes: ByteArray, passphrase: String) = viewModelScope.launch {
+        _backupUi.value = try {
+            val snap = withContext(Dispatchers.Default) { com.ronimus.marquee.data.ConfigBackup.decode(bytes, passphrase) }
+            BackupUi.ConfirmRestore(snap, passphrase)
+        } catch (e: com.ronimus.marquee.data.WrongPassphraseException) {
+            BackupUi.Failed(e.message!!)
+        } catch (e: Exception) {
+            BackupUi.Failed(e.message ?: e.javaClass.simpleName)
+        }
+    }
+
+    fun applyRestore(snapshot: com.ronimus.marquee.data.ConfigSnapshot, passphrase: String?) = viewModelScope.launch(Dispatchers.IO) {
+        c.backup.restore(snapshot, passphrase)
+        _backupUi.value = BackupUi.Idle
+        _message.value = "Settings restored from ${snapshot.fromDevice}. Rescanning…"
+        rescan()
+    }
+
+    fun dismissBackupUi() { _backupUi.value = BackupUi.Idle }
+
     fun hasGithubToken() = c.settings.githubToken.isNotBlank()
 
     fun setGithubToken(token: String) {

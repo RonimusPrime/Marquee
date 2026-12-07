@@ -393,6 +393,14 @@ class LibraryRepository(
         updated
     }
 
+    fun exportOverrides(): Map<String, MatchOverride> = overrides
+
+    /** Restore: merge backed-up matches over current ones and persist. */
+    fun importOverrides(values: Map<String, MatchOverride>) {
+        overrides = overrides + values
+        overridesStore.write(overrides)
+    }
+
     private fun saveOverride(id: String, o: MatchOverride) {
         overrides = overrides + (id to o)
         overridesStore.write(overrides)

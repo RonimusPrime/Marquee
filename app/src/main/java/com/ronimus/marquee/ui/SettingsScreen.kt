@@ -58,6 +58,7 @@ private sealed interface SettingsDialog {
     data object Fallback : SettingsDialog
     data object Skip : SettingsDialog
     data object GithubToken : SettingsDialog
+    data object BackupPassphrase : SettingsDialog
 }
 
 @Composable
@@ -112,6 +113,11 @@ fun SettingsScreen(vm: AppViewModel) {
             SettingRow("External player", settings.externalOption().label + (if (!ok) " (not installed)" else "") + "  ·  for \"Play in…\" and when the built-in player can't play a file") { dialog = SettingsDialog.ExternalPlayer }
         }
         item { SettingRow("When the built-in player can't play a file", settings.fallback.label) { dialog = SettingsDialog.Fallback } }
+        item {
+            SettingRow("Close button in the player", if (settings.showPlayerClose) "Shown with the controls (Back on the remote always exits)" else "Hidden — use Back or Options → Exit player") {
+                vm.updateSettings { it.copy(showPlayerClose = !it.showPlayerClose) }
+            }
+        }
         item { SettingRow("Skip forward/back", "${settings.skipSeconds} seconds") { dialog = SettingsDialog.Skip } }
 
         item {
@@ -126,6 +132,30 @@ fun SettingsScreen(vm: AppViewModel) {
                 "Sync progress and My List through the NAS",
                 (if (settings.syncViaNas) "On — stored in .marquee on your first share" else "Off") + (syncError?.let { "\nLast sync failed: $it" } ?: ""),
             ) { vm.updateSettings { it.copy(syncViaNas = !it.syncViaNas) } }
+        }
+
+        item { Header("Backup") }
+        item {
+            val last = vm.lastBackupMs()
+            val ui by vm.backupUi.collectAsState()
+            val status = when (val u = ui) {
+                AppViewModel.BackupUi.Working -> "Working…"
+                is AppViewModel.BackupUi.Failed -> "Failed: ${u.message}"
+                else -> if (last == 0L) "Saves folders, logins, TMDB key, GitHub token, player choices and fixed matches to .marquee on your NAS"
+                else "Last backup " + java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(java.util.Date(last))
+            }
+            SettingRow("Back up settings to the NAS", status) { dialog = SettingsDialog.BackupPassphrase }
+        }
+        item {
+            SettingRow("Automatic backup", if (settings.autoBackup) "On — re-saved whenever settings change" else "Off") {
+                vm.updateSettings { it.copy(autoBackup = !it.autoBackup) }
+            }
+        }
+        item {
+            SettingRow(
+                "Restore settings from the NAS",
+                if (settings.sources.isEmpty()) "On a new device: add one NAS folder with its login first, then restore the rest" else "Replaces this device's settings with the backup",
+            ) { vm.startRestore() }
         }
 
         item { Header("Updates") }
@@ -159,6 +189,28 @@ fun SettingsScreen(vm: AppViewModel) {
     }
     LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
 
+    val backupUi by vm.backupUi.collectAsState()
+    when (val b = backupUi) {
+        is AppViewModel.BackupUi.NeedPassphrase -> TextDialog("Backup passphrase", "This backup is encrypted. Enter the passphrase it was saved with.", "") { v ->
+            if (v == null) vm.dismissBackupUi() else vm.unlockBackup(b.bytes, v)
+        }
+        is AppViewModel.BackupUi.ConfirmRestore -> AlertDialog(
+            onDismissRequest = { vm.dismissBackupUi() },
+            title = { Text("Restore this backup?") },
+            text = {
+                Text(
+                    "From ${b.snapshot.fromDevice}, " +
+                        java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(java.util.Date(b.snapshot.createdMs)) +
+                        ": ${b.snapshot.settings.sources.size} folder(s), ${if (b.snapshot.settings.tmdbKey.isNotBlank()) "TMDB key, " else ""}" +
+                        "${b.snapshot.secrets.size} saved login(s)/token(s), ${b.snapshot.overrides.size} fixed match(es). This device's settings will be replaced.",
+                )
+            },
+            confirmButton = { TextButton(onClick = { vm.applyRestore(b.snapshot, b.passphrase) }) { Text("Restore") } },
+            dismissButton = { TextButton(onClick = { vm.dismissBackupUi() }) { Text("Cancel") } },
+        )
+        else -> {}
+    }
+
     when (val d = dialog) {
         is SettingsDialog.EditSource -> SourceDialog(vm, d.source) { dialog = null }
         SettingsDialog.TmdbKey -> TextDialog("TMDB API key", "Free from themoviedb.org → Settings → API. A v3 key or a v4 read token both work.", settings.tmdbKey) { v ->
@@ -184,6 +236,14 @@ fun SettingsScreen(vm: AppViewModel) {
         }
         SettingsDialog.Skip -> ChoiceDialog("Skip forward/back", listOf(5, 10, 15, 30), settings.skipSeconds, { "$it seconds" }) { v ->
             if (v != null) vm.updateSettings { it.copy(skipSeconds = v) }; dialog = null
+        }
+        SettingsDialog.BackupPassphrase -> TextDialog(
+            "Backup passphrase",
+            "Encrypts the logins and keys in the backup. You'll need it to restore on another device. Leave blank to save unencrypted (anyone who can open the share could read them).",
+            vm.backupPassphrase(),
+        ) { v ->
+            if (v != null) vm.backupNow(v)
+            dialog = null
         }
         SettingsDialog.GithubToken -> TextDialog(
             "GitHub token",

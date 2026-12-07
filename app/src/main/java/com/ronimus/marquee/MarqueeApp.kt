@@ -30,6 +30,7 @@ class AppContainer(app: Application) {
     val userState = UserStateStore(app.filesDir, smb, settings, scope)
     val streamServer = LocalStreamServer(smb)
     val updater = com.ronimus.marquee.data.Updater(app, http)
+    val backup = com.ronimus.marquee.data.BackupManager(smb, settings, library, scope).also { it.startAutoBackup() }
 }
 
 class MarqueeApp : Application(), ImageLoaderFactory {

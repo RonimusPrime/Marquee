@@ -39,6 +39,10 @@ data class AppSettings(
     val viewMode: ViewMode = ViewMode.ROWS,
     val sortOrder: SortOrder = SortOrder.ADDED,
     val watchFilter: WatchFilter = WatchFilter.ALL,
+    /** Show the on-screen "Close" button in the player (Back/Stop always exit). */
+    val showPlayerClose: Boolean = true,
+    /** Re-save the configuration backup on the NAS whenever settings change. */
+    val autoBackup: Boolean = false,
 )
 
 /**
@@ -75,6 +79,23 @@ class SettingsStore(context: Context) {
         get() = secrets.get("github_token").orEmpty()
         set(value) = secrets.put("github_token", value.trim())
 
+    /** Passphrase used for NAS config backups; empty = backups are not encrypted. */
+    var backupPassphrase: String
+        get() = secrets.get(BACKUP_PASSPHRASE).orEmpty()
+        set(value) = secrets.put(BACKUP_PASSPHRASE, value)
+
+    var lastBackupMs: Long
+        get() = prefs.getLong("last_backup_ms", 0L)
+        set(value) { prefs.edit().putLong("last_backup_ms", value).apply() }
+
+    /** Secrets that belong in a backup (not the backup passphrase itself). */
+    fun exportSecrets(): Map<String, String> = secrets.all().filterKeys { it != BACKUP_PASSPHRASE }
+
+    fun importSecrets(values: Map<String, String>) = values.forEach { (k, v) -> if (k != BACKUP_PASSPHRASE) secrets.put(k, v) }
+
+    /** Replaces settings wholesale (restore). */
+    fun replace(settings: AppSettings) = update { settings }
+
     fun password(host: String, username: String): String? = secrets.get(secretKey(host, username))
 
     fun hasPassword(host: String, username: String): Boolean = secrets.get(secretKey(host, username)) != null
@@ -90,6 +111,7 @@ class SettingsStore(context: Context) {
 
     companion object {
         private const val KEY = "app_settings_v2"
+        private const val BACKUP_PASSPHRASE = "backup_passphrase"
     }
 }
 
@@ -116,6 +138,10 @@ class SecretBox(private val prefs: android.content.SharedPreferences) {
         val blob = cipher.iv + ct
         prefs.edit().putString(name, Base64.encodeToString(blob, Base64.NO_WRAP)).apply()
     }
+
+    /** All stored secrets, decrypted; entries that can't be decrypted are skipped. */
+    @Synchronized
+    fun all(): Map<String, String> = prefs.all.keys.mapNotNull { k -> get(k)?.let { k to it } }.toMap()
 
     @Synchronized
     fun get(name: String): String? {

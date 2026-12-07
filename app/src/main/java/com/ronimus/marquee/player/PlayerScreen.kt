@@ -407,8 +407,10 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                 Text("Options", color = Color.White, modifier = Modifier.background(Color(0x99000000)).padding(horizontal = 14.dp, vertical = 8.dp))
             }
             Row(Modifier.align(Alignment.TopStart).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Focusable(onClick = { exitPlayer() }, shape = RoundedCornerShape(16.dp)) {
-                    Text("✕  Close", color = Color.White, modifier = Modifier.background(Color(0x99000000)).padding(horizontal = 14.dp, vertical = 8.dp))
+                if (settings.showPlayerClose) {
+                    Focusable(onClick = { exitPlayer() }, shape = RoundedCornerShape(16.dp)) {
+                        Text("✕  Close", color = Color.White, modifier = Modifier.background(Color(0x99000000)).padding(horizontal = 14.dp, vertical = 8.dp))
+                    }
                 }
                 Text(labels.getOrElse(player.currentMediaItemIndex) { "" }, color = Color.White, fontSize = 16.sp, modifier = Modifier.padding(start = 14.dp))
             }
