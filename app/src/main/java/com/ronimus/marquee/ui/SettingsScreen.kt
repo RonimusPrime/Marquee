@@ -138,6 +138,10 @@ fun SettingsScreen(vm: AppViewModel) {
         }
         item { SettingRow("OpenSubtitles account (optional)", settings.openSubtitlesUser.ifBlank { "Not set — a free account raises the daily download limit" }) { dialog = SettingsDialog.OsUser } }
         if (settings.openSubtitlesUser.isNotBlank()) item { SettingRow("OpenSubtitles password", "Stored encrypted") { dialog = SettingsDialog.OsPassword } }
+        item {
+            val result by vm.subtitleTest.collectAsState()
+            SettingRow("Test OpenSubtitles connection", result ?: "Runs a test search (and login, if an account is set)") { vm.testOpenSubtitles() }
+        }
         item { SettingRow("Subtitle languages", settings.subtitleLanguages + "  ·  e.g. en or en,es") { dialog = SettingsDialog.SubLangs } }
 
         item { Header("Sync") }

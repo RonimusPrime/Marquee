@@ -162,6 +162,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         c.http, c.settings.openSubtitlesKey, settings.value.openSubtitlesUser, c.settings.openSubtitlesPassword,
     )
 
+    val subtitleTest = MutableStateFlow<String?>(null)
+
+    fun testOpenSubtitles() = viewModelScope.launch {
+        subtitleTest.value = "Testing…"
+        subtitleTest.value = try {
+            if (!hasOpenSubtitles()) "No API key set yet"
+            else withContext(Dispatchers.IO) { openSubtitles().test(settings.value.subtitleLanguages) }
+        } catch (e: Exception) {
+            "Failed: ${e.message ?: e.javaClass.simpleName}"
+        }
+    }
+
     /** Searches for the video in [request]: by TMDB id (movie) or show id + season/episode. */
     suspend fun searchSubtitles(request: PlayRequest, fileKey: String): List<com.ronimus.marquee.data.SubtitleResult> = withContext(Dispatchers.IO) {
         if (!hasOpenSubtitles()) throw IllegalStateException("Add an OpenSubtitles API key in Settings → Subtitles")

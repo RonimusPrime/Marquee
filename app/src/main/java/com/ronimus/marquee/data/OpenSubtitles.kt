@@ -78,6 +78,34 @@ class OpenSubtitles(private val http: OkHttpClient, private val apiKey: String, 
         }
     }
 
+    @Serializable private data class UserInfo(
+        @SerialName("allowed_downloads") val allowed: Int? = null,
+        @SerialName("remaining_downloads") val remaining: Int? = null,
+        val level: String? = null,
+    )
+    @Serializable private data class UserInfoResponse(val data: UserInfo? = null)
+
+    /**
+     * Connection check for Settings: a real search (Inception, TMDB 27205) proves the API key works;
+     * with a username it also logs in and reports the day's download allowance.
+     */
+    fun test(languages: String): String {
+        val found = search(27205, null, null, null, null, languages.ifBlank { "en" }).size
+        val sb = StringBuilder("API key OK — test search found $found subtitle(s).")
+        if (username.isNotBlank()) {
+            login()
+            if (token == null) return "$sb Login failed: check the username and password."
+            sb.append(" Logged in as $username.")
+            runCatching {
+                val info = json.decodeFromString(UserInfoResponse.serializer(), call(Request.Builder().url("$BASE/infos/user").get().header("Authorization", "Bearer $token"))).data
+                if (info?.remaining != null) sb.append(" Downloads left today: ${info.remaining}" + (info.allowed?.let { " of $it" } ?: "") + ".")
+            }
+        } else {
+            sb.append(" Not logged in (anonymous download limit applies).")
+        }
+        return sb.toString()
+    }
+
     private fun login() {
         val body = call(
             Request.Builder().url("$BASE/login")
