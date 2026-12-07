@@ -45,6 +45,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -296,16 +298,26 @@ private fun ShelfList(
     onOpenCollection: (MovieCollection) -> Unit = {},
 ) {
     val first = remember { FocusRequester() }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val isTv = LocalIsTv.current
+    // TV: when a row takes focus, snap it to the top of the list so no half-row peeks above it.
+    fun Modifier.snapOnFocus(index: Int): Modifier = if (!isTv) this else onFocusChanged { f ->
+        if (f.hasFocus) scope.launch { listState.animateScrollToItem(index) }
+    }
     // Collections sit after the personal rows (Continue Watching / My List) and Recently Added.
     val collectionsAfter = rows.indexOfFirst { it.title == "Recently Added" }.coerceAtLeast(0)
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        if (header != null) item(key = "hero") { header() }
+    LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        var index = 0
+        if (header != null) { item(key = "hero") { header() }; index++ }
         rows.forEachIndexed { rowIndex, row ->
             if (rowIndex == collectionsAfter + 1 && collections.isNotEmpty()) {
-                item(key = "collections") { CollectionsShelf(collections, cardWidth, onOpenCollection) }
+                val i = index++
+                item(key = "collections") { Box(Modifier.snapOnFocus(i)) { CollectionsShelf(collections, cardWidth, onOpenCollection) } }
             }
+            val i = index++
             item(key = "row-${row.title}") {
-                Column {
+                Column(Modifier.snapOnFocus(i)) {
                     Text(row.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.padding(start = 24.dp, bottom = 8.dp))
                     LazyRow(contentPadding = PaddingValues(start = 24.dp, end = 48.dp, top = 8.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(row.items, key = { it.id }) { t ->

@@ -37,7 +37,8 @@ class ArtworkWarmer(private val context: Context, private val container: AppCont
         val disk = loader.diskCache ?: return@coroutineScope
         val gate = Semaphore(4)
         for (url in urls) {
-            if (disk.openSnapshot(url)?.use { true } == true) continue
+            val key = if (url.startsWith("smb:") || url.startsWith("local:")) com.ronimus.marquee.smb.SmbImageFetcher.cacheKey(url) else url
+            if (disk.openSnapshot(key)?.use { true } == true) continue
             launch {
                 gate.withPermit {
                     // Tiny target size: the point is the disk-cached download, not the decoded bitmap.
