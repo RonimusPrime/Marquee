@@ -16,10 +16,7 @@ Netflix-style player for movies and TV shows on your NAS. It reads SMB shares di
 ## Build
 Pushing to `main` makes GitHub Actions run the unit tests and build a release APK (artifact `marquee-apk`). Tagging `vX.Y.Z` also publishes a GitHub Release.
 
-Do this once so every build is signed with the same key and installs over the last one:
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\setup-signing.ps1
-```
+Builds are signed with `signing/marquee-shared.jks` (committed to this private repo), so each new APK installs over the previous one. Don't run `scripts\setup-signing.ps1` unless you want a private key: switching keys means uninstalling once.
 
 Install on a TV or phone with network ADB enabled:
 ```powershell

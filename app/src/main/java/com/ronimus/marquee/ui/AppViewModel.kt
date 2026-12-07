@@ -9,6 +9,9 @@ import com.ronimus.marquee.data.AppSettings
 import com.ronimus.marquee.data.FallbackMode
 import com.ronimus.marquee.data.HomeTab
 import com.ronimus.marquee.data.Rows
+import com.ronimus.marquee.data.RenamePlan
+import com.ronimus.marquee.data.Tmdb
+import kotlinx.coroutines.withContext
 import com.ronimus.marquee.model.Episode
 import com.ronimus.marquee.model.Movie
 import com.ronimus.marquee.model.Show
@@ -140,6 +143,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun rematch(titleId: String) {
         c.library.forgetMetadata(titleId)
         rescan()
+    }
+
+    // --- fix match / rename
+
+    fun hasTmdbKey(): Boolean = settings.value.tmdbKey.isNotBlank()
+
+    suspend fun searchMatches(title: Title, query: String, year: Int?): List<Tmdb.Candidate> = withContext(Dispatchers.IO) {
+        val tmdb = c.library.tmdbClient() ?: throw IllegalStateException("Add a TMDB API key in Settings to search")
+        if (title is Show) tmdb.searchShows(query, year) else tmdb.searchMovies(query, year)
+    }
+
+    suspend fun applyMatch(titleId: String, tmdbId: Int, name: String, year: Int?): Title =
+        c.library.applyMatch(titleId, tmdbId, name, year)
+
+    suspend fun planRename(movie: Movie, ownFolder: Boolean): RenamePlan = c.library.planRename(movie, ownFolder)
+
+    /** Renames on the NAS, then carries progress and My List over to the new names. Returns the new title id. */
+    suspend fun executeRename(movie: Movie, plan: RenamePlan): String {
+        val r = c.library.executeRename(movie, plan)
+        c.userState.migrate(r.oldKey, r.movie.file.key, r.oldId, r.movie.id)
+        if (r.oldId != r.movie.id) _backStack.update { stack -> stack.map { if (it is Screen.Details && it.titleId == r.oldId) Screen.Details(r.movie.id) else it } }
+        return r.movie.id
     }
 
     // --- playback

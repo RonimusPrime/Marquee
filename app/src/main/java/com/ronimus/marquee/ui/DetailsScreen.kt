@@ -27,6 +27,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -58,6 +59,7 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
     val playFocus = remember { FocusRequester() }
 
     val show = title as? Show
+    var fixing by remember { mutableStateOf(false) }
     var season by remember(titleId) { mutableIntStateOf(target.episode?.season ?: show?.seasons?.firstOrNull() ?: 1) }
 
     Box(Modifier.fillMaxSize().background(Surface)) {
@@ -100,7 +102,7 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
                         val watched = isWatched(title, state)
                         ActionButton(if (watched) "Mark unwatched" else "Mark watched", null, { vm.setWatched(title, !watched) })
                     }
-                    if (title.meta != null) item { ActionButton("Re-match", null, { vm.rematch(title.id) }) }
+                    item { ActionButton(if (title is Movie) "Fix match / rename" else "Fix match", null, { fixing = true }) }
                 }
                 LaunchedEffect(titleId) { runCatching { playFocus.requestFocus() } }
             }
@@ -134,6 +136,7 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
             }
         }
     }
+    if (fixing) FixMatchDialog(vm, title) { fixing = false }
 }
 
 @Composable

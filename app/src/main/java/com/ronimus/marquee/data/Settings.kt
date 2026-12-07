@@ -31,6 +31,8 @@ data class AppSettings(
     val fallback: FallbackMode = FallbackMode.ASK,
     val syncViaNas: Boolean = true,
     val skipSeconds: Int = 10,
+    val viewMode: ViewMode = ViewMode.ROWS,
+    val sortOrder: SortOrder = SortOrder.ADDED,
 )
 
 /**

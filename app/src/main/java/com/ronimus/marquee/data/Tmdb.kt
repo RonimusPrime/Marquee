@@ -64,6 +64,36 @@ class Tmdb(private val http: OkHttpClient, private val key: String) {
         )
     }
 
+    @Serializable data class Candidate(val id: Int, val title: String, val year: Int?, val poster: String?, val overview: String)
+
+    @Serializable private data class Details(
+        val id: Int, val title: String? = null, val name: String? = null,
+        @SerialName("release_date") val releaseDate: String? = null, @SerialName("first_air_date") val firstAir: String? = null,
+        val overview: String = "", @SerialName("poster_path") val poster: String? = null,
+        @SerialName("backdrop_path") val backdrop: String? = null, @SerialName("vote_average") val rating: Double? = null,
+        @SerialName("vote_count") val votes: Int = 0, val genres: List<Genre> = emptyList(),
+    )
+
+    /** Candidates for the Fix Match dialog, best first. */
+    fun searchMovies(query: String, year: Int?): List<Candidate> =
+        get<Page<MovieHit>>("search/movie", "query" to query, "year" to year?.toString()).results
+            .sortedByDescending { scoreHit(it.title, it.releaseDate, it.votes, query, year) }
+            .map { Candidate(it.id, it.title, it.releaseDate?.take(4)?.toIntOrNull(), image(it.poster, "w185"), it.overview) }
+
+    fun searchShows(query: String, year: Int?): List<Candidate> =
+        get<Page<TvHit>>("search/tv", "query" to query, "first_air_date_year" to year?.toString()).results
+            .sortedByDescending { scoreHit(it.name, it.firstAir, it.votes, query, year) }
+            .map { Candidate(it.id, it.name, it.firstAir?.take(4)?.toIntOrNull(), image(it.poster, "w185"), it.overview) }
+
+    fun movieById(id: Int): Meta = get<Details>("movie/$id").toMeta()
+    fun showById(id: Int): Meta = get<Details>("tv/$id").toMeta()
+
+    private fun Details.toMeta() = Meta(
+        tmdbId = id, overview = overview, poster = image(poster, "w500"), backdrop = image(backdrop, "w1280"),
+        rating = rating?.takeIf { votes >= 20 }, genres = genres.map { it.name },
+        tmdbTitle = (title ?: name)?.ifBlank { null }, year = (releaseDate ?: firstAir)?.take(4)?.toIntOrNull(),
+    )
+
     fun season(tvId: Int, season: Int): List<TmdbEpisode> =
         runCatching { get<Season>("tv/$tvId/season/$season").episodes }.getOrElse { if (it is TmdbAuthException) throw it else emptyList() }
 

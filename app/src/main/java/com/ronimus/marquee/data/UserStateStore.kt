@@ -58,6 +58,19 @@ class UserStateStore(
         s.copy(favorites = s.favorites + (titleId to Favorite(!s.isFavorite(titleId), System.currentTimeMillis())))
     }
 
+    /** After a rename: move progress to the new file key and My List to the new title id. */
+    fun migrate(oldKey: String, newKey: String, oldId: String, newId: String) {
+        if (oldKey == newKey && oldId == newId) return
+        mutate { s ->
+            val progress = s.progress[oldKey]?.let { s.progress - oldKey + (newKey to it.copy(updatedMs = System.currentTimeMillis())) } ?: s.progress
+            val fav = s.favorites[oldId]?.let { f ->
+                val now = System.currentTimeMillis()
+                s.favorites + (oldId to Favorite(false, now)) + (newId to f.copy(updatedMs = now))
+            } ?: s.favorites
+            s.copy(progress = progress, favorites = fav)
+        }
+    }
+
     private fun mutate(f: (UserState) -> UserState) {
         _state.update(f)
         scope.launch(Dispatchers.IO) { local.write(_state.value) }

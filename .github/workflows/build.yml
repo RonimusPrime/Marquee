@@ -45,9 +45,6 @@ jobs:
           MARQUEE_KEY_ALIAS: ${{ secrets.MARQUEE_KEY_ALIAS }}
           MARQUEE_KEY_PASSWORD: ${{ secrets.MARQUEE_KEY_PASSWORD }}
         run: |
-          if [ -z "$MARQUEE_KEYSTORE_B64" ]; then
-            echo "::warning::No signing secrets set: APK is signed with this run's debug key. Run scripts/setup-signing.ps1 once so updates install over each other."
-          fi
           gradle :app:assembleRelease --stacktrace
           mkdir -p out
           cp app/build/outputs/apk/release/*.apk "out/marquee-${MARQUEE_VERSION_NAME}.apk"

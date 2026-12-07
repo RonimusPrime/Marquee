@@ -25,6 +25,14 @@ android {
     }
 
     signingConfigs {
+        // Shared key committed to this private repo: every build (CI or local) is signed the same way,
+        // so new versions install over old ones. A personal sideload app; CI secrets override it if set.
+        create("shared") {
+            storeFile = rootProject.file("signing/marquee-shared.jks")
+            storePassword = "marquee-sideload"
+            keyAlias = "marquee"
+            keyPassword = "marquee-sideload"
+        }
         if (!releaseKeystoreB64.isNullOrBlank()) {
             create("release") {
                 releaseKeystoreFile.parentFile.mkdirs()
@@ -38,10 +46,13 @@ android {
     }
 
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("shared")
+        }
         release {
             // R8 off: smbj and BouncyCastle rely on reflection; the size win isn't worth the breakage.
             isMinifyEnabled = false
-            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("shared")
         }
     }
 

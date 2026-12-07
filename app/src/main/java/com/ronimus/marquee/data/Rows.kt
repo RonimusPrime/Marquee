@@ -10,6 +10,10 @@ import com.ronimus.marquee.model.UserState
 
 enum class HomeTab { HOME, MOVIES, SHOWS, MY_LIST }
 
+enum class ViewMode(val label: String) { ROWS("Rows"), GRID("Poster grid"), LIST("Detailed list") }
+
+enum class SortOrder(val label: String) { ADDED("Recently added"), TITLE("A–Z"), YEAR("Year (newest)"), RATING("Rating") }
+
 data class Row(val title: String, val items: List<Title>)
 
 /** What "Play" means for a title right now: the file and where to start. */
@@ -54,6 +58,29 @@ object Rows {
         return rows.map { it.copy(items = it.items.distinctBy { t -> t.id }) }
             .filter { it.items.isNotEmpty() }
             .distinctBy { it.title }
+    }
+
+    /** Titles for a tab, before genre/sort. */
+    fun pool(library: Library, state: UserState, tab: HomeTab): List<Title> = when (tab) {
+        HomeTab.HOME -> library.titles
+        HomeTab.MOVIES -> library.movies
+        HomeTab.SHOWS -> library.shows
+        HomeTab.MY_LIST -> library.titles.filter { state.isFavorite(it.id) }
+    }
+
+    /** Genres in [titles], most common first. */
+    fun genres(titles: List<Title>): List<String> =
+        titles.flatMap { it.meta?.genres.orEmpty() }.groupingBy { it }.eachCount().entries
+            .sortedByDescending { it.value }.map { it.key }
+
+    fun filterSort(titles: List<Title>, genre: String?, sort: SortOrder): List<Title> {
+        val filtered = if (genre == null) titles else titles.filter { genre in it.meta?.genres.orEmpty() }
+        return when (sort) {
+            SortOrder.ADDED -> filtered.sortedByDescending { it.addedMs }
+            SortOrder.TITLE -> filtered.sortedBy { sortKey(it.displayTitle) }
+            SortOrder.YEAR -> filtered.sortedWith(compareByDescending<Title> { it.displayYear ?: 0 }.thenBy { sortKey(it.displayTitle) })
+            SortOrder.RATING -> filtered.sortedWith(compareByDescending<Title> { it.meta?.rating ?: 0.0 }.thenBy { sortKey(it.displayTitle) })
+        }
     }
 
     fun sortKey(title: String): String =

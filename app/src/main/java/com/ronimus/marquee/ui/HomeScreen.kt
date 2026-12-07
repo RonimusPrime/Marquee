@@ -51,6 +51,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.ronimus.marquee.data.HomeTab
+import com.ronimus.marquee.data.SortOrder
+import com.ronimus.marquee.data.ViewMode
+import com.ronimus.marquee.model.Library
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import com.ronimus.marquee.data.Row as ShelfRow
 import com.ronimus.marquee.data.Rows
 import com.ronimus.marquee.data.ScanState
@@ -65,12 +71,72 @@ fun HomeScreen(vm: AppViewModel, tab: HomeTab) {
     val state by vm.userState.collectAsState()
     val scan by vm.scan.collectAsState()
     val settings by vm.settings.collectAsState()
-    val rows = remember(library, state, tab) { Rows.build(library, state, tab) }
     val isTv = LocalIsTv.current
+    var genre by remember(tab) { mutableStateOf<String?>(null) }
+    var picker by remember { mutableStateOf<String?>(null) }
+
+    // Home is always rows; the library tabs follow the chosen view, genre and sort.
+    val mode = if (tab == HomeTab.HOME) ViewMode.ROWS else settings.viewMode
+    val sort = if (tab == HomeTab.HOME) SortOrder.ADDED else settings.sortOrder
+    val pool = remember(library, state, tab) { Rows.pool(library, state, tab) }
+    val genres = remember(pool) { Rows.genres(pool) }
+    val titles = remember(pool, genre, sort) { Rows.filterSort(pool, genre, sort) }
+    val rows = remember(library, state, tab, titles, genre) {
+        if (genre == null) Rows.build(library, state, tab)
+        else {
+            val ids = titles.map { it.id }.toSet()
+            Rows.build(Library(library.movies.filter { it.id in ids }, library.shows.filter { it.id in ids }), state, tab)
+        }
+    }
     var hero by remember(tab) { mutableStateOf<Title?>(null) }
     val heroTitle = hero ?: rows.firstOrNull()?.items?.firstOrNull()
-
     val open: (Title) -> Unit = { vm.navigate(Screen.Details(it.id)) }
+    val cardWidth = if (isTv) 130 else 110
+
+    @Composable
+    fun Body() {
+        Column(Modifier.fillMaxSize()) {
+            if (tab != HomeTab.HOME) {
+                LibraryToolbar(
+                    mode = mode, genre = genre, sort = sort, count = titles.size,
+                    onView = { picker = "view" }, onGenre = { picker = "genre" }, onSort = { picker = "sort" },
+                )
+            }
+            when {
+                titles.isEmpty() && genre != null -> EmptyState("No $genre titles here", "Pick another genre.", "Show all") { genre = null }
+                tab == HomeTab.MY_LIST && titles.isEmpty() -> EmptyState("Your list is empty", "Add titles with \"My List\" on any details page.", null) {}
+                mode == ViewMode.GRID -> LazyVerticalGrid(
+                    GridCells.Adaptive(cardWidth.dp), Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 48.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(18.dp),
+                ) {
+                    gridItems(titles, key = { it.id }) { t ->
+                        Column {
+                            PosterCard(t, cardWidth.dp, progressFor(t, state), onClick = { open(t) })
+                            Text(t.displayTitle, color = Color.White, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                            t.displayYear?.let { Text(it.toString(), color = TextDim, fontSize = 11.sp) }
+                        }
+                    }
+                }
+                mode == ViewMode.LIST -> LazyColumn(
+                    Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 48.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(titles, key = { it.id }) { t -> TitleListRow(t, progressFor(t, state), isTv) { open(t) } }
+                }
+                isTv -> {
+                    if (tab == HomeTab.HOME) Hero(heroTitle, state, height = 300, onPlay = null)
+                    ShelfList(rows, state, cardWidth = cardWidth, onOpen = open, onFocused = { hero = it }, contentPadding = PaddingValues(bottom = 48.dp), requestInitialFocus = true)
+                }
+                else -> ShelfList(
+                    rows, state, cardWidth = cardWidth, onOpen = open, onFocused = null,
+                    contentPadding = PaddingValues(bottom = 32.dp),
+                    header = if (tab == HomeTab.HOME) ({ Hero(heroTitle, state, height = 260, onPlay = { t -> vm.play(t) }, onInfo = open) }) else null,
+                )
+            }
+        }
+    }
 
     Box(Modifier.fillMaxSize().background(Surface)) {
         when {
@@ -79,33 +145,80 @@ fun HomeScreen(vm: AppViewModel, tab: HomeTab) {
                 "Marquee plays straight from your SMB shares. Add a Movies folder and a TV folder in Settings.",
                 "Open Settings",
             ) { vm.navigate(Screen.Settings) }
-            rows.isEmpty() && scan is ScanState.Scanning -> EmptyState("Scanning your library…", (scan as ScanState.Scanning).let { "${it.phase} — ${it.found} found" }, null) {}
-            rows.isEmpty() -> EmptyState(
-                if (tab == HomeTab.MY_LIST) "Your list is empty" else "Nothing here yet",
-                if (tab == HomeTab.MY_LIST) "Add titles with \"My List\" on any details page." else "No videos were found in your sources. Check the folders in Settings, then rescan.",
-                if (tab == HomeTab.MY_LIST) null else "Rescan",
+            pool.isEmpty() && scan is ScanState.Scanning -> EmptyState("Scanning your library…", "Titles appear here as they're found.", null) {}
+            pool.isEmpty() && tab != HomeTab.MY_LIST -> EmptyState(
+                "Nothing here yet",
+                "No videos were found in your sources. Check the folders in Settings, then rescan.",
+                "Rescan",
             ) { vm.rescan() }
             isTv -> Row(Modifier.fillMaxSize()) {
                 TvNavRail(vm, tab)
-                Column(Modifier.fillMaxSize()) {
-                    Hero(heroTitle, state, height = 300, onPlay = null)
-                    ShelfList(rows, state, cardWidth = 130, onOpen = open, onFocused = { hero = it }, contentPadding = PaddingValues(bottom = 48.dp), requestInitialFocus = true)
-                }
+                Body()
             }
             else -> Column(Modifier.fillMaxSize()) {
                 PhoneTopBar(vm, tab)
-                ShelfList(
-                    rows, state, cardWidth = 110, onOpen = open, onFocused = null,
-                    contentPadding = PaddingValues(bottom = 32.dp),
-                    header = { Hero(heroTitle, state, height = 260, onPlay = { t -> vm.play(t) }, onInfo = open) },
-                )
+                Body()
             }
         }
-        if (scan is ScanState.Scanning && rows.isNotEmpty()) {
-            val s = scan as ScanState.Scanning
-            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0xCC000000)).padding(8.dp)) {
-                Text("${s.phase} — ${s.found}", color = TextDim, fontSize = 12.sp)
-                LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 4.dp), color = Accent)
+    }
+
+    when (picker) {
+        "view" -> ChoiceDialog("View", ViewMode.entries, mode, { it.label }) { v ->
+            if (v != null) vm.updateSettings { it.copy(viewMode = v) }; picker = null
+        }
+        "sort" -> ChoiceDialog("Sort by", SortOrder.entries, sort, { it.label }) { v ->
+            if (v != null) vm.updateSettings { it.copy(sortOrder = v) }; picker = null
+        }
+        "genre" -> ChoiceDialog("Genre", listOf("") + genres, genre ?: "", { it.ifEmpty { "All genres" } }) { v ->
+            if (v != null) genre = v.ifEmpty { null }; picker = null
+        }
+    }
+}
+
+@Composable
+private fun LibraryToolbar(
+    mode: ViewMode, genre: String?, sort: SortOrder, count: Int,
+    onView: () -> Unit, onGenre: () -> Unit, onSort: () -> Unit,
+) {
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        item { ToolbarChip("View: ${mode.label}", onView) }
+        item { ToolbarChip("Genre: ${genre ?: "All"}", onGenre) }
+        item { ToolbarChip("Sort: ${sort.label}", onSort) }
+        item { Text("$count titles", color = TextDim, fontSize = 13.sp) }
+    }
+}
+
+@Composable
+private fun ToolbarChip(label: String, onClick: () -> Unit) {
+    Focusable(onClick = onClick, shape = RoundedCornerShape(18.dp), focusScale = 1.05f) { focused ->
+        Text(
+            label, color = if (focused) Color.Black else Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.background(if (focused) Color.White else Color(0x33FFFFFF)).padding(horizontal = 14.dp, vertical = 7.dp),
+        )
+    }
+}
+
+@Composable
+private fun TitleListRow(t: Title, progress: Float?, isTv: Boolean, onClick: () -> Unit) {
+    Focusable(onClick = onClick, focusScale = 1.01f, modifier = Modifier.fillMaxWidth()) { focused ->
+        Row(Modifier.fillMaxWidth().background(if (focused) Color(0x33FFFFFF) else SurfaceRaised).padding(10.dp)) {
+            Box(Modifier.width(if (isTv) 80.dp else 64.dp).height(if (isTv) 120.dp else 96.dp).background(Color.DarkGray)) {
+                t.posterUrl?.let { AsyncImage(it, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+                if (progress != null && progress > 0f) ProgressBar(progress, Modifier.align(Alignment.BottomStart))
+            }
+            Column(Modifier.padding(start = 14.dp).weight(1f)) {
+                Text(t.displayTitle, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    t.subtitleLine() + if (t is Show) "   ${t.seasons.size} season(s) · ${t.episodes.size} episodes" else "",
+                    color = TextDim, fontSize = 13.sp, modifier = Modifier.padding(top = 2.dp),
+                )
+                t.meta?.overview?.takeIf { it.isNotBlank() }?.let {
+                    Text(it, color = Color(0xFFDDDDDD), fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+                }
             }
         }
     }

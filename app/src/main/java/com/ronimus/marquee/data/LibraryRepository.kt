@@ -11,6 +11,10 @@ import com.ronimus.marquee.model.SourceKind
 import com.ronimus.marquee.model.VideoFile
 import com.ronimus.marquee.smb.SmbPool
 import com.ronimus.marquee.smb.SmbUri
+import com.ronimus.marquee.model.Title
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,9 +27,12 @@ import okhttp3.OkHttpClient
 import java.io.File
 import kotlin.coroutines.coroutineContext
 
+@Serializable
+data class MatchOverride(val tmdbId: Int, val title: String, val year: Int?)
+
 sealed interface ScanState {
     data object Idle : ScanState
-    data class Scanning(val phase: String, val found: Int) : ScanState
+    data class Scanning(val phase: String, val found: Int, val total: Int? = null) : ScanState
     data class Done(val warnings: List<String>) : ScanState
 }
 
@@ -46,6 +53,10 @@ class LibraryRepository(
     private val _scan = MutableStateFlow<ScanState>(ScanState.Idle)
     val scan: StateFlow<ScanState> = _scan.asStateFlow()
     private val scanLock = Mutex()
+
+    /** User-chosen matches from Fix Match, keyed by title id. Survive rescans. */
+    private val overridesStore = JsonFile(File(dir, "overrides.json"), MapSerializer(String.serializer(), MatchOverride.serializer()))
+    @Volatile private var overrides: Map<String, MatchOverride> = overridesStore.read() ?: emptyMap()
 
     suspend fun scan() = withContext(Dispatchers.IO) {
         if (!scanLock.tryLock()) return@withContext
@@ -146,7 +157,7 @@ class LibraryRepository(
                 size = e.size, modifiedMs = e.modifiedMs, subtitles = subs,
                 localPoster = poster, localBackdrop = backdrop,
             )
-            if (out.size % 50 == 0) _scan.value = ScanState.Scanning("Reading ${src.label}", out.size)
+            if (out.size % 50 == 0) _scan.value = ScanState.Scanning("Reading ${src.label} — videos found", out.size)
         }
     }
 
@@ -169,7 +180,8 @@ class LibraryRepository(
             if (src.kind == SourceKind.TV || parsed.isEpisode) {
                 if (!parsed.isEpisode) continue
                 val id = FilenameParser.showId(parsed.title)
-                showInfo.putIfAbsent(id, parsed.title to parsed.year)
+                val o = overrides[id]
+                showInfo.putIfAbsent(id, (o?.title ?: parsed.title) to (o?.year ?: parsed.year))
                 val prev = prevEpisodes[f.key]
                 episodesByShow.getOrPut(id) { mutableListOf() } += Episode(
                     parsed.season!!, parsed.episode!!, f,
@@ -177,10 +189,12 @@ class LibraryRepository(
                 )
             } else {
                 val id = FilenameParser.movieId(parsed.title, parsed.year)
+                val o = overrides[id]
                 // Two files for one film (e.g. 1080p and 4K): keep the larger.
                 val existing = movies[id]
                 if (existing == null || f.size > existing.file.size) {
-                    movies[id] = Movie(id, parsed.title, parsed.year, f, prevMeta[id])
+                    val meta = prevMeta[id]?.takeUnless { o != null && it.tmdbId != o.tmdbId }
+                    movies[id] = Movie(id, o?.title ?: parsed.title, o?.year ?: parsed.year, f, meta)
                 }
             }
         }
@@ -198,7 +212,8 @@ class LibraryRepository(
         val shows = episodesByShow.map { (id, eps) ->
             val (title, year) = showInfo.getValue(id)
             val unique = eps.groupBy { it.season to it.episode }.map { (_, dupes) -> dupes.maxBy { it.file.size } }
-            Show(id, title, year, unique.sortedWith(compareBy({ it.season }, { it.episode })), prevMeta[id])
+            val o = overrides[id]
+            Show(id, title, year, unique.sortedWith(compareBy({ it.season }, { it.episode })), prevMeta[id]?.takeUnless { o != null && it.tmdbId != o.tmdbId })
         }
         return Library(movies.values.toList(), shows, System.currentTimeMillis())
     }
@@ -212,8 +227,15 @@ class LibraryRepository(
             for (i in movies.indices) {
                 if (movies[i].meta != null) continue
                 coroutineContext.ensureActive()
-                _scan.value = ScanState.Scanning("Fetching posters", ++done)
-                val meta = runCatching { tmdb.movie(movies[i].title, movies[i].year) }.getOrElse { if (it is TmdbAuthException) throw it else null }
+                _scan.value = ScanState.Scanning("Fetching artwork & info", ++done, total)
+                val o = overrides[movies[i].id]
+                val meta = runCatching {
+                    when {
+                        o == null -> tmdb.movie(movies[i].title, movies[i].year)
+                        o.tmdbId > 0 -> tmdb.movieById(o.tmdbId)
+                        else -> Meta(tmdbId = 0, tmdbTitle = o.title, year = o.year)
+                    }
+                }.getOrElse { if (it is TmdbAuthException) throw it else null }
                 movies[i] = movies[i].copy(meta = meta ?: Meta(tmdbId = 0))
                 if (done % 25 == 0) publish(lib.copy(movies = movies, shows = shows))
             }
@@ -222,27 +244,133 @@ class LibraryRepository(
                 val needsEpisodes = s.episodes.any { it.overview == null }
                 if (s.meta != null && (s.meta.tmdbId == 0 || !needsEpisodes)) continue
                 coroutineContext.ensureActive()
-                _scan.value = ScanState.Scanning("Fetching posters", ++done)
-                val meta = s.meta ?: runCatching { tmdb.show(s.title, s.year) }.getOrElse { if (it is TmdbAuthException) throw it else null } ?: Meta(tmdbId = 0)
-                var episodes = s.episodes
-                if (meta.tmdbId != 0) {
-                    val bySeason = s.seasons.associateWith { tmdb.season(meta.tmdbId, it).associateBy { e -> e.number } }
-                    episodes = episodes.map { e ->
-                        val t = bySeason[e.season]?.get(e.episode) ?: return@map e
-                        e.copy(
-                            name = t.name ?: e.name,
-                            overview = t.overview?.takeIf { it.isNotBlank() } ?: e.overview ?: "",
-                            still = t.still?.let { "https://image.tmdb.org/t/p/w300$it" } ?: e.still,
-                        )
+                _scan.value = ScanState.Scanning("Fetching artwork & info", ++done, total)
+                val o = overrides[s.id]
+                val meta = s.meta ?: runCatching {
+                    when {
+                        o == null -> tmdb.show(s.title, s.year)
+                        o.tmdbId > 0 -> tmdb.showById(o.tmdbId)
+                        else -> Meta(tmdbId = 0, tmdbTitle = o.title, year = o.year)
                     }
-                }
-                shows[i] = s.copy(meta = meta, episodes = episodes)
+                }.getOrElse { if (it is TmdbAuthException) throw it else null } ?: Meta(tmdbId = 0)
+                shows[i] = s.copy(meta = meta, episodes = withEpisodeInfo(s.episodes, s.seasons, meta, tmdb))
             }
         } catch (e: TmdbAuthException) {
             warnings += "TMDB rejected the API key; library kept without new posters."
         }
         if (total > 0) Log.i(TAG, "metadata pass touched $done of $total titles")
         return lib.copy(movies = movies, shows = shows)
+    }
+
+    private fun withEpisodeInfo(episodes: List<Episode>, seasons: List<Int>, meta: Meta, tmdb: Tmdb): List<Episode> {
+        if (meta.tmdbId == 0) return episodes
+        val bySeason = seasons.associateWith { tmdb.season(meta.tmdbId, it).associateBy { e -> e.number } }
+        return episodes.map { e ->
+            val t = bySeason[e.season]?.get(e.episode) ?: return@map e
+            e.copy(
+                name = t.name ?: e.name,
+                overview = t.overview?.takeIf { it.isNotBlank() } ?: e.overview ?: "",
+                still = t.still?.let { "https://image.tmdb.org/t/p/w300$it" } ?: e.still,
+            )
+        }
+    }
+
+    fun tmdbClient(): Tmdb? = settings.current.tmdbKey.trim().takeIf { it.isNotEmpty() }?.let { Tmdb(http, it) }
+
+    /**
+     * Applies a Fix Match choice: [tmdbId] > 0 pulls that TMDB entry; 0 just sets the title/year
+     * by hand. Saved as an override so later scans keep it.
+     */
+    suspend fun applyMatch(titleId: String, tmdbId: Int, title: String, year: Int?): Title = withContext(Dispatchers.IO) {
+        val lib = _library.value
+        val current = lib.find(titleId) ?: throw IllegalStateException("Title no longer in the library")
+        val tmdb = tmdbClient()
+        val meta: Meta = when {
+            tmdbId == 0 -> Meta(tmdbId = 0, tmdbTitle = title, year = year)
+            tmdb == null -> throw IllegalStateException("Add a TMDB API key in Settings first")
+            current is Show -> tmdb.showById(tmdbId)
+            else -> tmdb.movieById(tmdbId)
+        }
+        saveOverride(titleId, MatchOverride(tmdbId, meta.tmdbTitle ?: title, meta.year ?: year))
+        val updated: Title = when (current) {
+            is Movie -> current.copy(title = meta.tmdbTitle ?: title, year = meta.year ?: year, meta = meta)
+            is Show -> current.copy(
+                title = meta.tmdbTitle ?: title, year = meta.year ?: year, meta = meta,
+                episodes = if (tmdb != null) withEpisodeInfo(current.episodes, current.seasons, meta, tmdb) else current.episodes,
+            )
+        }
+        publish(lib.copy(
+            movies = lib.movies.map { if (it.id == titleId && updated is Movie) updated else it },
+            shows = lib.shows.map { if (it.id == titleId && updated is Show) updated else it },
+        ))
+        updated
+    }
+
+    private fun saveOverride(id: String, o: MatchOverride) {
+        overrides = overrides + (id to o)
+        overridesStore.write(overrides)
+    }
+
+    data class RenameResult(val movie: Movie, val oldKey: String, val oldId: String)
+
+    /** Lists the video's folder and plans the rename, for the preview. */
+    suspend fun planRename(movie: Movie, ownFolder: Boolean): RenamePlan = withContext(Dispatchers.IO) {
+        val f = movie.file
+        val src = settings.current.sources.firstOrNull { it.id == f.sourceId } ?: throw IllegalStateException("Its source folder was removed")
+        val dir = f.path.substringBeforeLast('/', "")
+        val names = pool.list(f.host, f.share, dir).filter { !it.isDirectory }.map { it.name }
+        RenamePlanner.plan(f.path, names, src.path, movie.displayTitle, movie.displayYear, ownFolder)
+    }
+
+    /**
+     * Executes a rename plan over SMB. Checks every target first and never overwrites; if a step
+     * fails, completed steps are undone in reverse so files aren't left half-renamed.
+     */
+    suspend fun executeRename(movie: Movie, plan: RenamePlan): RenameResult = withContext(Dispatchers.IO) {
+        val f = movie.file
+        if (plan.isNoOp) return@withContext RenameResult(movie, f.key, movie.id)
+        // Targets of the folder move must be free; file targets inside a freshly created folder are free by definition.
+        for (m in plan.moves) {
+            if (m.to.equals(m.from, ignoreCase = true)) continue // case-only change on a case-insensitive share
+            val exists = if (m.isFolder) pool.folderExists(f.host, f.share, m.to) else pool.exists(f.host, f.share, m.to)
+            if (exists) throw IllegalStateException("\"${m.to.substringAfterLast('/')}\" already exists — nothing was changed")
+        }
+        val newDir = plan.newVideoPath.substringBeforeLast('/', "")
+        val createdDir = plan.moves.none { it.isFolder } && newDir != f.path.substringBeforeLast('/', "") &&
+            !pool.folderExists(f.host, f.share, newDir)
+        if (createdDir) pool.mkdir(f.host, f.share, newDir)
+        val done = mutableListOf<FileMove>()
+        try {
+            for (m in plan.moves) {
+                pool.rename(f.host, f.share, m.from, m.to)
+                done += m
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "rename failed at step ${done.size + 1}", e)
+            for (m in done.asReversed()) runCatching { pool.rename(f.host, f.share, m.to, m.from) }
+            if (createdDir) runCatching { pool.rmdir(f.host, f.share, newDir) }
+            throw IllegalStateException("Rename failed (${e.message}). Changes were undone. Does the NAS account have write access?", e)
+        }
+
+        fun mapArt(uri: String?): String? {
+            if (uri == null || !uri.startsWith("smb:")) return uri
+            val p = SmbUri.parse(android.net.Uri.parse(uri))
+            val to = plan.artworkMap[p.path] ?: return uri
+            return SmbUri.build(f.host, f.share, to).toString()
+        }
+        val newFile = f.copy(
+            key = "${f.share}/${plan.newVideoPath}".lowercase(),
+            path = plan.newVideoPath,
+            subtitles = plan.newSubtitles,
+            localPoster = mapArt(f.localPoster),
+            localBackdrop = mapArt(f.localBackdrop),
+        )
+        val newId = FilenameParser.movieId(movie.displayTitle, movie.displayYear)
+        overrides[movie.id]?.let { saveOverride(newId, it) }
+        val updated = movie.copy(id = newId, title = movie.displayTitle, year = movie.displayYear, file = newFile)
+        val lib = _library.value
+        publish(lib.copy(movies = (lib.movies.filterNot { it.id == movie.id || it.id == newId } + updated)))
+        RenameResult(updated, f.key, movie.id)
     }
 
     /** Clears stored metadata for one title so the next scan re-matches it. */

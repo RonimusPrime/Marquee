@@ -47,6 +47,9 @@ import com.ronimus.marquee.ui.MarqueeTheme
 import com.ronimus.marquee.ui.Screen
 import com.ronimus.marquee.ui.SearchScreen
 import com.ronimus.marquee.ui.SettingsScreen
+import com.ronimus.marquee.ui.ScanBanner
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -98,12 +101,15 @@ class MainActivity : ComponentActivity() {
 
                     BackHandler(enabled = stack.size > 1 || (stack.last() as? Screen.Home)?.tab?.let { it != com.ronimus.marquee.data.HomeTab.HOME } == true) { vm.back() }
 
-                    when (val screen = stack.last()) {
-                        is Screen.Home -> HomeScreen(vm, screen.tab)
-                        is Screen.Details -> DetailsScreen(vm, screen.titleId)
-                        Screen.Search -> SearchScreen(vm)
-                        Screen.Settings -> SettingsScreen(vm)
-                        is Screen.Player -> PlayerScreen(vm, screen.request)
+                    Box(Modifier.fillMaxSize()) {
+                        when (val screen = stack.last()) {
+                            is Screen.Home -> HomeScreen(vm, screen.tab)
+                            is Screen.Details -> DetailsScreen(vm, screen.titleId)
+                            Screen.Search -> SearchScreen(vm)
+                            Screen.Settings -> SettingsScreen(vm)
+                            is Screen.Player -> PlayerScreen(vm, screen.request)
+                        }
+                        if (stack.last() !is Screen.Player) ScanBanner(vm)
                     }
 
                     prompt?.let { p ->

@@ -147,6 +147,29 @@ class SmbPool(private val credentialsFor: (host: String) -> SmbCredentials) {
         }
     }
 
+    fun folderExists(host: String, share: String, path: String): Boolean = share(host, share).folderExists(toSmb(path))
+
+    fun mkdir(host: String, share: String, path: String) = share(host, share).mkdir(toSmb(path))
+
+    /** Removes an empty folder (non-recursive, so it can never delete media). */
+    fun rmdir(host: String, share: String, path: String) = share(host, share).rmdir(toSmb(path), false)
+
+    /**
+     * Renames or moves a file or folder within one share. Never overwrites: fails if [to] exists,
+     * so a bad plan can't destroy another file.
+     */
+    fun rename(host: String, share: String, from: String, to: String) {
+        val disk = share(host, share)
+        disk.open(
+            toSmb(from),
+            EnumSet.of(AccessMask.DELETE, AccessMask.FILE_READ_ATTRIBUTES),
+            null,
+            SMB2ShareAccess.ALL,
+            SMB2CreateDisposition.FILE_OPEN,
+            null,
+        ).use { it.rename(toSmb(to), false) }
+    }
+
     companion object {
         fun toSmb(path: String): String = path.trim('/').replace('/', '\\')
     }
