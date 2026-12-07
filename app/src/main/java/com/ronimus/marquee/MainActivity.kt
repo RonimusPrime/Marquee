@@ -201,8 +201,10 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             MarqueeTheme {
+                val firstSeen by vm.firstSeen.collectAsState()
                 CompositionLocalProvider(
                     LocalIsTv provides isTv,
+                    com.ronimus.marquee.ui.LocalFirstSeen provides firstSeen,
                     androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides
                         (if (isTv) com.ronimus.marquee.ui.SmoothBringIntoView else androidx.compose.foundation.gestures.LocalBringIntoViewSpec.current),
                 ) {
@@ -260,6 +262,7 @@ class MainActivity : ComponentActivity() {
                             Screen.Search -> SearchScreen(vm)
                             Screen.Settings -> SettingsScreen(vm)
                             is Screen.Collection -> com.ronimus.marquee.ui.CollectionScreen(vm, screen.id)
+                            is Screen.Person -> com.ronimus.marquee.ui.PersonScreen(vm, screen.id, screen.name)
                             is Screen.Player -> PlayerScreen(vm, screen.request)
                         }
                         if (stack.last() !is Screen.Player) ScanBanner(vm)

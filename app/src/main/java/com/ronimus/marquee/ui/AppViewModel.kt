@@ -47,6 +47,7 @@ sealed interface Screen {
     data object Search : Screen
     data object Settings : Screen
     data class Collection(val id: String) : Screen
+    data class Person(val id: Int, val name: String) : Screen
     data class Player(val request: PlayRequest) : Screen
 }
 
@@ -257,7 +258,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (c.settings.githubToken.isNotBlank()) checkForUpdates(manual = false)
         val stale = System.currentTimeMillis() - library.value.scannedAtMs > 6 * 3_600_000L
         if (settings.value.sources.isNotEmpty() && stale) rescan()
+        // A TV app stays open for hours: keep checking for new media while it's running.
+        viewModelScope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(30 * 60_000L)
+                val old = System.currentTimeMillis() - library.value.scannedAtMs > 6 * 3_600_000L
+                if (settings.value.sources.isNotEmpty() && old && scan.value !is ScanState.Scanning) rescan()
+            }
+        }
     }
+
+    /** When Marquee first saw each file (by key); drives the NEW badge. */
+    val firstSeen = c.library.firstSeen
 
     // --- navigation
 
@@ -662,6 +674,54 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val v = compute()
         synchronized(homeMemo) { homeMemo[key] = v }
         return v
+    }
+
+    // --- Audio/subtitle choices remembered per title (a show counts as one title): the language you
+    // picked in the player is used the next time that title plays. Kept on this device.
+    data class TrackMemory(val audio: String?, val text: String?)
+    private val trackPrefs by lazy { getApplication<Application>().getSharedPreferences("track_memory", android.content.Context.MODE_PRIVATE) }
+
+    fun trackMemory(titleId: String): TrackMemory? {
+        val a = trackPrefs.getString("a:$titleId", null)
+        val t = trackPrefs.getString("t:$titleId", null)
+        return if (a == null && t == null) null else TrackMemory(a, t)
+    }
+
+    /** [audio]/[text] are language codes; text "off" means subtitles off. A null leaves that part as it was. */
+    fun rememberTracks(titleId: String, audio: String?, text: String?) {
+        trackPrefs.edit().apply {
+            audio?.takeIf { it.isNotBlank() && it != "und" }?.let { putString("a:$titleId", it) }
+            text?.takeIf { it.isNotBlank() && it != "und" }?.let { putString("t:$titleId", it) }
+        }.apply()
+    }
+
+    /** A person's page: who they are and which of their films/shows are in the library. */
+    data class PersonPage(val credits: com.ronimus.marquee.data.Tmdb.PersonCredits, val titles: List<Title>)
+
+    suspend fun personPage(id: Int, name: String): PersonPage = withContext(Dispatchers.IO) {
+        val tmdb = c.library.tmdbClient() ?: throw IllegalStateException("Add a TMDB key in Settings")
+        val pid = id.takeIf { it > 0 } ?: tmdb.findPerson(name) ?: throw IllegalStateException("Couldn't find $name on TMDB")
+        val credits = tmdb.person(pid)
+        val lib = c.library.library.value
+        val owned: List<Title> = lib.movies.filter { (it.meta?.tmdbId ?: 0) in credits.movieIds } +
+            lib.shows.filter { (it.meta?.tmdbId ?: 0) in credits.tvIds }
+        PersonPage(credits, owned.sortedByDescending { it.displayYear ?: 0 })
+    }
+
+    data class MissingEpisode(val season: Int, val episode: Int, val name: String?, val airDate: String?)
+
+    /** Aired episodes TMDB lists for this show that aren't in the library (specials left out). */
+    suspend fun missingEpisodes(show: Show): List<MissingEpisode> = withContext(Dispatchers.IO) {
+        val tmdb = c.library.tmdbClient() ?: throw IllegalStateException("Add a TMDB key in Settings")
+        val id = show.meta?.tmdbId?.takeIf { it > 0 } ?: throw IllegalStateException("This show isn't matched yet — use Fix Info")
+        val today = java.time.LocalDate.now().toString()
+        val have = show.episodes.map { it.season to it.episode }.toSet()
+        tmdb.seasonCounts(id).toSortedMap().flatMap { (season, count) ->
+            if (have.count { it.first == season } >= count) emptyList()
+            else tmdb.season(id, season)
+                .filter { (season to it.number) !in have && it.airDate != null && it.airDate <= today }
+                .map { MissingEpisode(season, it.number, it.name?.ifBlank { null }, it.airDate) }
+        }
     }
 
     fun stopOrganize() { organizeStop = true }

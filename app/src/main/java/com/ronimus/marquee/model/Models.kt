@@ -71,6 +71,8 @@ data class Meta(
     val tagline: String? = null,
     val director: String? = null,
     val cast: List<String> = emptyList(),
+    /** Top cast with TMDB person ids and photos, for browsing an actor's films in the library. */
+    val people: List<CastMember> = emptyList(),
     val trailerKey: String? = null,
     /** TMDB collection (e.g. "Mission: Impossible Collection"), movies only. */
     val collectionId: Int? = null,
@@ -81,6 +83,9 @@ data class Meta(
     val userPoster: String? = null,
     val userBackdrop: String? = null,
 )
+
+@Serializable
+data class CastMember(val id: Int, val name: String, val character: String? = null, val photo: String? = null)
 
 sealed interface Title {
     val id: String

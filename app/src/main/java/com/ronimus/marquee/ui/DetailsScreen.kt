@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,6 +33,9 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -97,6 +101,7 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
     val playFocus = remember { FocusRequester() }
     var fixing by remember { mutableStateOf(false) }
     var collecting by remember { mutableStateOf(false) }
+    var missingOpen by remember(title.id) { mutableStateOf(false) }
     var deleteFiles by remember { mutableStateOf<List<String>?>(null) }
     var deleteStage by remember { mutableIntStateOf(0) }
     var deleteError by remember { mutableStateOf<String?>(null) }
@@ -147,6 +152,7 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
                     }
                     ActionStrip(vm, title, target, settings.defaultPlayer(), settings.externalOption(), state, playFocus, context,
                         nextInSeries = nextInSeries,
+                        onMissing = { missingOpen = true },
                         onCollect = { collecting = true },
                         onDelete = if (title is Movie) ({
                             scope.launch {
@@ -176,7 +182,26 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
                 item {
                     Section("Cast & crew") {
                         meta?.director?.let { InfoLine(if (title is Show) "Created by" else "Director", it) }
-                        if (cast.isNotEmpty()) InfoLine("Starring", cast.joinToString(", "))
+                        if (meta?.people.isNullOrEmpty() && cast.isNotEmpty()) InfoLine("Starring", cast.joinToString(", "))
+                    }
+                }
+            }
+            // Cast you can open: each person's page lists what of theirs is in your library.
+            val people = meta?.people.orEmpty()
+            if (people.isNotEmpty()) item {
+                androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
+                    items(people.size) { i ->
+                        val p = people[i]
+                        Focusable(onClick = { vm.navigate(Screen.Person(p.id, p.name)) }, shape = RoundedCornerShape(10.dp), focusScale = 1.06f) {
+                            Column(Modifier.width(96.dp).padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Box(Modifier.size(84.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color(0xFF333333)), contentAlignment = Alignment.Center) {
+                                    if (p.photo != null) coil.compose.AsyncImage(p.photo, p.name, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                    else Text(p.name.split(' ').mapNotNull { it.firstOrNull() }.take(2).joinToString(""), color = Color.White, fontWeight = FontWeight.Bold)
+                                }
+                                Text(p.name, color = Color.White, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(top = 4.dp))
+                                p.character?.let { Text(it, color = TextDim, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center) }
+                            }
+                        }
                     }
                 }
             }
@@ -243,6 +268,7 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
     }
     if (fixing) FixMatchDialog(vm, title) { fixing = false }
     if (collecting) AddToCollectionDialog(vm, title.id, state) { collecting = false }
+    if (missingOpen && title is Show) MissingEpisodesDialog(vm, title) { missingOpen = false }
 
     // Two confirmations before anything is deleted from the NAS.
     val files = deleteFiles
@@ -335,6 +361,7 @@ private fun ActionStrip(
     playFocus: FocusRequester,
     context: Context,
     nextInSeries: Title? = null,
+    onMissing: () -> Unit = {},
     onCollect: () -> Unit = {},
     onDelete: (() -> Unit)? = null,
     onFix: () -> Unit,
@@ -374,6 +401,7 @@ private fun ActionStrip(
             val watched = isWatched(title, state)
             ActionButton(if (watched) "Mark unwatched" else "Mark watched", null, { vm.setWatched(title, !watched) })
         }
+        if (title is Show) item { ActionButton("Missing episodes", null, onMissing) }
         item { ActionButton("Add to collection…", null, onCollect) }
         item { ActionButton("Fix Info", null, onFix) }
         if (onDelete != null) item { ActionButton("Delete…", null, onDelete) }
@@ -495,5 +523,38 @@ private fun AddToCollectionDialog(vm: AppViewModel, titleId: String, state: User
             }) { Text(if (naming) "Create" else "Done") }
         },
         dismissButton = if (naming) ({ androidx.compose.material3.TextButton(onClick = { naming = false }) { Text("Cancel") } }) else null,
+    )
+}
+
+/** Aired episodes TMDB lists that aren't on the NAS, by season. */
+@Composable
+private fun MissingEpisodesDialog(vm: AppViewModel, show: Show, onClose: () -> Unit) {
+    var result by remember(show.id) { mutableStateOf<Result<List<AppViewModel.MissingEpisode>>?>(null) }
+    LaunchedEffect(show.id) { result = runCatching { vm.missingEpisodes(show) } }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Missing episodes — ${show.displayTitle}") },
+        text = {
+            Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
+                val r = result
+                when {
+                    r == null -> Text("Checking TMDB…", color = TextDim)
+                    r.isFailure -> Text("Couldn't check: ${r.exceptionOrNull()?.message}", color = Color(0xFFFF8A80))
+                    r.getOrThrow().isEmpty() -> Text("You have every episode that has aired. Specials aren't counted.")
+                    else -> {
+                        val list = r.getOrThrow()
+                        Text("${list.size} aired episode(s) aren't in your library. Specials aren't counted.", color = TextDim, fontSize = 13.sp)
+                        list.groupBy { it.season }.forEach { (season, eps) ->
+                            Text("Season $season (${eps.size})", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp))
+                            eps.forEach { e ->
+                                Text("S%02dE%02d".format(e.season, e.episode) + (e.name?.let { " · $it" } ?: "") + (e.airDate?.let { "  ($it)" } ?: ""),
+                                    color = Color(0xFFDDDDDD), fontSize = 13.sp)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = onClose) { Text("Close") } },
     )
 }

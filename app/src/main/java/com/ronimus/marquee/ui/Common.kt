@@ -95,6 +95,17 @@ val ShuffleIcon: androidx.compose.ui.graphics.vector.ImageVector by lazy {
 /** True on Android TV / Google TV; drives D-pad layout versus touch layout. */
 val LocalIsTv = staticCompositionLocalOf { false }
 
+/** First-seen time per file key (see LibraryRepository.firstSeen), for the NEW badge. */
+val LocalFirstSeen = androidx.compose.runtime.compositionLocalOf<Map<String, Long>> { emptyMap() }
+
+/** Unwatched and added to the library in the last 7 days. */
+fun isNewTitle(t: Title, seen: Map<String, Long>, watched: Boolean): Boolean {
+    if (watched) return false
+    val cutoff = System.currentTimeMillis() - 7 * 24 * 3_600_000L
+    val keys = when (t) { is com.ronimus.marquee.model.Movie -> t.allFiles.map { it.key }; is com.ronimus.marquee.model.Show -> t.episodes.map { it.file.key } }
+    return keys.any { (seen[it] ?: 0L) > cutoff }
+}
+
 /** Picks a size by device class. Tablet = smallest width ≥ 600dp (stable across rotation). */
 @Composable
 fun <T> sized(phone: T, tablet: T, tv: T): T = when {
@@ -178,6 +189,13 @@ fun PosterCard(
                             )
                         }
                     }
+                }
+                val seen = LocalFirstSeen.current
+                if (remember(title.id, seen, watched) { isNewTitle(title, seen, watched) }) {
+                    Text(
+                        "NEW", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Black,
+                        modifier = Modifier.align(Alignment.TopEnd).padding(5.dp).background(Color(0xFFE50914), RoundedCornerShape(3.dp)).padding(horizontal = 5.dp, vertical = 1.dp),
+                    )
                 }
                 if (watched) {
                     Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(22.dp).background(Accent, RoundedCornerShape(11.dp)), contentAlignment = Alignment.Center) {

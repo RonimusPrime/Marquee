@@ -157,6 +157,21 @@ fun SettingsScreen(vm: AppViewModel) {
         }
 
         item { Header("Playback") }
+        item {
+            val label = AUDIO_LANGS.firstOrNull { it.first == settings.audioLanguage }?.second ?: settings.audioLanguage
+            SettingRow("Audio language", "$label  ·  press to change. Choices you make in the player are remembered per title.") {
+                val i = AUDIO_LANGS.indexOfFirst { it.first == settings.audioLanguage }
+                vm.updateSettings { it.copy(audioLanguage = AUDIO_LANGS[(i + 1).mod(AUDIO_LANGS.size)].first) }
+            }
+        }
+        item {
+            val modes = listOf("OFF" to "Off", "FORCED" to "Only for foreign dialogue", "ALWAYS" to "Always (first subtitle language)")
+            val cur = modes.firstOrNull { it.first == settings.subtitleMode } ?: modes[1]
+            SettingRow("Subtitles", "${cur.second}  ·  press to change") {
+                val i = modes.indexOf(cur)
+                vm.updateSettings { it.copy(subtitleMode = modes[(i + 1) % modes.size].first) }
+            }
+        }
         item { SettingRow("Default player", settings.defaultPlayer().label + "  ·  used every time you press Play") { dialog = SettingsDialog.DefaultPlayer } }
         item {
             val ok = ExternalPlayers.isAvailable(context, settings.externalPlayer)
@@ -725,3 +740,9 @@ private fun ProgressDialog(title: String, done: Int, total: Int, status: String,
         confirmButton = { if (onStop != null) TextButton(onClick = onStop) { Text("Stop") } },
     )
 }
+
+/** Audio languages offered in Settings (ISO 639-1 codes Media3 matches against). */
+private val AUDIO_LANGS = listOf(
+    "" to "File's default", "en" to "English", "es" to "Spanish", "fr" to "French", "de" to "German", "it" to "Italian",
+    "pt" to "Portuguese", "ja" to "Japanese", "ko" to "Korean", "zh" to "Chinese",
+)

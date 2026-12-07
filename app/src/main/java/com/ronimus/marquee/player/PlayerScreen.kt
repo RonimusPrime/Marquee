@@ -185,6 +185,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
             .build()
             .apply {
                 setAudioSessionId(audioSession)
+                trackSelectionParameters = preferredTracks(trackSelectionParameters, settings, vm.trackMemory(request.titleId))
                 setMediaItems(queue.mapIndexed { i, f -> mediaItem(f, labels[i]) }, 0, request.startMs)
                 prepare()
                 playWhenReady = true
@@ -568,6 +569,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                         null -> { vm.clearIntro(k); toast = "Intro cleared" }
                     }
                 },
+                onTracksChosen = { audio, text -> vm.rememberTracks(request.titleId, audio, text) },
                 modifier = Modifier.align(Alignment.CenterEnd),
             )
         }
@@ -677,6 +679,8 @@ private fun OptionsPanel(
     introMark: com.ronimus.marquee.model.IntroMark?,
     /** true = mark start, false = mark end, null = clear. */
     onIntro: (Boolean?) -> Unit,
+    /** The viewer picked a track: (audio language, subtitle language or "off"); null = unchanged. */
+    onTracksChosen: (String?, String?) -> Unit,
     modifier: Modifier,
 ) {
     val first = remember(panel) { FocusRequester() }
@@ -745,6 +749,7 @@ private fun OptionsPanel(
                             if (supported) {
                                 player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                                     .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i)).build()
+                                onTracksChosen(f.language, null)
                                 onNavigate(Panel.MAIN)
                             }
                         }
@@ -755,6 +760,7 @@ private fun OptionsPanel(
                 val off = player.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)
                 OptionRow("Off", if (off) "✓" else "", Modifier.firstFocus()) {
                     player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+                    onTracksChosen(null, "off")
                     onNavigate(Panel.MAIN)
                 }
                 tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }.forEach { g ->
@@ -763,6 +769,7 @@ private fun OptionsPanel(
                             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                                 .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i)).build()
+                            onTracksChosen(null, g.getTrackFormat(i).language)
                             onNavigate(Panel.MAIN)
                         }
                     }
@@ -856,6 +863,29 @@ private fun describeCodec(f: Format): String = when (f.sampleMimeType) {
     MimeTypes.APPLICATION_PGS -> "PGS"
     MimeTypes.APPLICATION_VOBSUB -> "VobSub"
     else -> f.sampleMimeType?.substringAfter('/')?.uppercase() ?: ""
+}
+
+/**
+ * Starting track choice: what you picked last time for this title, else the Settings defaults.
+ * Subtitles in FORCED mode ignore "default"-flagged tracks so only forced ones (foreign dialogue)
+ * show; OFF ignores both. You can still pick any track in Options.
+ */
+private fun preferredTracks(
+    base: androidx.media3.common.TrackSelectionParameters,
+    settings: com.ronimus.marquee.data.AppSettings,
+    memory: com.ronimus.marquee.ui.AppViewModel.TrackMemory?,
+): androidx.media3.common.TrackSelectionParameters {
+    val b = base.buildUpon()
+    (memory?.audio ?: settings.audioLanguage.ifBlank { null })?.let { b.setPreferredAudioLanguage(it) }
+    val subLang = settings.subtitleLanguages.split(',', ' ', ';').map { it.trim() }.firstOrNull { it.isNotEmpty() }
+    when {
+        memory?.text == "off" -> b.setIgnoredTextSelectionFlags(C.SELECTION_FLAG_DEFAULT or C.SELECTION_FLAG_FORCED)
+        memory?.text != null -> b.setPreferredTextLanguage(memory.text).setSelectUndeterminedTextLanguage(true)
+        settings.subtitleMode == "ALWAYS" -> b.setPreferredTextLanguage(subLang).setSelectUndeterminedTextLanguage(true)
+        settings.subtitleMode == "OFF" -> b.setIgnoredTextSelectionFlags(C.SELECTION_FLAG_DEFAULT or C.SELECTION_FLAG_FORCED)
+        else -> b.setIgnoredTextSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+    }
+    return b.build()
 }
 
 private fun mediaItem(f: VideoFile, label: String): MediaItem {

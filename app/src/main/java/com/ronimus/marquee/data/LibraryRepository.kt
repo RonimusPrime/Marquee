@@ -65,6 +65,31 @@ class LibraryRepository(
     private val overridesStore = JsonFile(File(dir, "overrides.json"), MapSerializer(String.serializer(), MatchOverride.serializer()))
     @Volatile private var overrides: Map<String, MatchOverride> = overridesStore.read() ?: emptyMap()
 
+    // When each file was first seen (by key), so "new" means new to the library, whatever the file's
+    // own date says (Windows copies keep the old modified time). The first scan sets a 0 baseline.
+    private val seenStore = JsonFile(File(dir, "first_seen.json"), MapSerializer(String.serializer(), Long.serializer()))
+    private val _firstSeen = MutableStateFlow(seenStore.read() ?: emptyMap())
+    val firstSeen: StateFlow<Map<String, Long>> = _firstSeen.asStateFlow()
+
+    private fun recordSeen(lib: Library, complete: Boolean) {
+        val keys = lib.movies.flatMap { m -> m.allFiles.map { it.key } } + lib.shows.flatMap { s -> s.episodes.map { it.file.key } }
+        val old = _firstSeen.value
+        val now = System.currentTimeMillis()
+        val baseline = old.isEmpty()
+        val next = (if (complete) old.filterKeys { it in keys.toSet() } else old).toMutableMap()
+        keys.forEach { k -> if (k !in next) next[k] = if (baseline) 0L else now }
+        if (next != old) { _firstSeen.value = next; runCatching { seenStore.write(next) } }
+    }
+
+    /** A rename moves files to new keys: they keep their first-seen time. */
+    private fun carrySeen(keyMap: Map<String, String>) {
+        if (keyMap.isEmpty()) return
+        val next = _firstSeen.value.toMutableMap()
+        keyMap.forEach { (from, to) -> next[from]?.let { next[to] = it } }
+        _firstSeen.value = next
+        runCatching { seenStore.write(next) }
+    }
+
     suspend fun scan() = withContext(Dispatchers.IO) {
         if (!scanLock.tryLock()) return@withContext
         try {
@@ -99,6 +124,7 @@ class LibraryRepository(
             return
         }
         publish(lib)
+        recordSeen(lib, complete = failedSourceIds.isEmpty())
 
         val key = settings.current.tmdbKey.trim()
         if (key.isEmpty()) {
@@ -443,7 +469,8 @@ class LibraryRepository(
     suspend fun loadExtras(titleId: String) = withContext(Dispatchers.IO) {
         val t = _library.value.find(titleId) ?: return@withContext
         val meta = t.meta ?: return@withContext
-        if (meta.extrasLoaded || meta.tmdbId <= 0) return@withContext
+        // Details loaded before cast photos/ids were kept are fetched once more.
+        if ((meta.extrasLoaded && (meta.people.isNotEmpty() || meta.cast.isEmpty())) || meta.tmdbId <= 0) return@withContext
         val tmdb = tmdbClient() ?: return@withContext
         val full = runCatching { tmdb.extras(meta, t is Show) }.getOrElse { Log.w(TAG, "extras failed", it); return@withContext }
         // Re-read: the library may have changed while we were fetching.
@@ -1010,6 +1037,7 @@ class LibraryRepository(
         val lib = _library.value
         publish(lib.copy(movies = (lib.movies.filterNot { it.id == movie.id || it.id == newId } + updated)))
         logRenames(f.host, f.share, movie.displayTitle, plan.moves)
+        carrySeen(mapOf(f.key to newFile.key) + versionKeys)
         RenameResult(updated, f.key, movie.id, versionKeys)
     }
 
@@ -1088,6 +1116,7 @@ class LibraryRepository(
         val lib = _library.value
         publish(lib.copy(shows = lib.shows.filterNot { it.id == show.id || it.id == newId } + updated))
         logRenames(host, share, show.displayTitle, plan.allSteps)
+        carrySeen(keyMap)
         ShowRenameResult(updated, keyMap, show.id)
     }
 

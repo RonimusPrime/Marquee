@@ -49,6 +49,10 @@ data class AppSettings(
     val traktScrobble: Boolean = true,
     /** Switch the TV's refresh rate to match the video (24p etc.). */
     val matchFrameRate: Boolean = true,
+    /** Preferred audio language (ISO code), "" = the file's default track. */
+    val audioLanguage: String = "",
+    /** OFF, FORCED (only when the dialogue is in another language) or ALWAYS (in the first subtitle language). */
+    val subtitleMode: String = "FORCED",
     val nightMode: Boolean = false,
     /** Save confident matches as .nfo files next to the videos after each scan (NAS folders only). */
     val writeNfo: Boolean = false,

@@ -1,5 +1,6 @@
 package com.ronimus.marquee.data
 
+import com.ronimus.marquee.model.CastMember
 import com.ronimus.marquee.model.Meta
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -37,6 +38,7 @@ class Tmdb(private val http: OkHttpClient, private val key: String) {
     @Serializable data class TmdbEpisode(
         @SerialName("episode_number") val number: Int, val name: String? = null, val overview: String? = null,
         @SerialName("still_path") val still: String? = null,
+        @SerialName("air_date") val airDate: String? = null,
     )
     @Serializable private data class Season(val episodes: List<TmdbEpisode> = emptyList())
 
@@ -100,7 +102,10 @@ class Tmdb(private val http: OkHttpClient, private val key: String) {
         tmdbTitle = (title ?: name)?.ifBlank { null }, year = (releaseDate ?: firstAir)?.take(4)?.toIntOrNull(),
     )
 
-    @Serializable private data class Person(val name: String = "", val job: String? = null, val order: Int = 999)
+    @Serializable private data class Person(
+        val id: Int = 0, val name: String = "", val job: String? = null, val order: Int = 999,
+        val character: String? = null, @SerialName("profile_path") val profile: String? = null,
+    )
     @Serializable private data class Credits(val cast: List<Person> = emptyList(), val crew: List<Person> = emptyList())
     @Serializable private data class Video(val site: String = "", val type: String = "", val key: String = "", val official: Boolean = false)
     @Serializable private data class Videos(val results: List<Video> = emptyList())
@@ -148,6 +153,8 @@ class Tmdb(private val http: OkHttpClient, private val key: String) {
             director = if (isShow) e.createdBy.joinToString { it.name }.ifBlank { null }
             else e.credits?.crew.orEmpty().filter { it.job == "Director" }.joinToString { it.name }.ifBlank { null },
             cast = e.credits?.cast.orEmpty().sortedBy { it.order }.take(8).map { it.name },
+            people = e.credits?.cast.orEmpty().sortedBy { it.order }.take(15).filter { it.id > 0 }
+                .map { CastMember(it.id, it.name, it.character?.ifBlank { null }, image(it.profile, "w185")) },
             trailerKey = trailer,
             collectionId = e.collection?.id,
             collectionName = e.collection?.name?.ifBlank { null },
@@ -165,6 +172,38 @@ class Tmdb(private val http: OkHttpClient, private val key: String) {
         return i.posters.sortedByDescending { it.votes }.take(30).mapNotNull { image(it.path, "w500") } to
             i.backdrops.sortedByDescending { it.votes }.take(20).mapNotNull { image(it.path, "w1280") }
     }
+
+    // --- People: an actor's films and shows, to match against the library.
+    @Serializable private data class Credit(val id: Int = 0, @SerialName("media_type") val mediaType: String = "")
+    @Serializable private data class CombinedCredits(val cast: List<Credit> = emptyList(), val crew: List<Credit> = emptyList())
+    @Serializable private data class PersonDetails(
+        val id: Int = 0, val name: String = "", val biography: String = "",
+        @SerialName("profile_path") val profile: String? = null,
+        @SerialName("known_for_department") val department: String? = null,
+        @SerialName("combined_credits") val credits: CombinedCredits? = null,
+    )
+    @Serializable private data class PersonHit(val id: Int = 0, val name: String = "", val popularity: Double = 0.0)
+    @Serializable private data class PersonSearch(val results: List<PersonHit> = emptyList())
+
+    data class PersonCredits(val id: Int, val name: String, val bio: String, val photo: String?, val department: String?, val movieIds: Set<Int>, val tvIds: Set<Int>)
+
+    fun person(id: Int): PersonCredits {
+        val p = get<PersonDetails>("person/$id", "append_to_response" to "combined_credits")
+        val all = p.credits?.cast.orEmpty() + p.credits?.crew.orEmpty()
+        return PersonCredits(p.id, p.name, p.biography, image(p.profile, "w342"), p.department,
+            all.filter { it.mediaType == "movie" }.map { it.id }.toSet(), all.filter { it.mediaType == "tv" }.map { it.id }.toSet())
+    }
+
+    /** For cast saved before person ids were kept: the most popular person with that exact name. */
+    fun findPerson(name: String): Int? =
+        get<PersonSearch>("search/person", "query" to name).results.filter { it.name.equals(name, true) }.maxByOrNull { it.popularity }?.id
+
+    @Serializable private data class SeasonSummary(@SerialName("season_number") val number: Int = 0, @SerialName("episode_count") val count: Int = 0)
+    @Serializable private data class ShowSeasons(val seasons: List<SeasonSummary> = emptyList())
+
+    /** Episode count per regular season (specials, season 0, left out). */
+    fun seasonCounts(tvId: Int): Map<Int, Int> =
+        get<ShowSeasons>("tv/$tvId").seasons.filter { it.number > 0 }.associate { it.number to it.count }
 
     fun season(tvId: Int, season: Int): List<TmdbEpisode> =
         runCatching { get<Season>("tv/$tvId/season/$season").episodes }.getOrElse { if (it is TmdbAuthException) throw it else emptyList() }
