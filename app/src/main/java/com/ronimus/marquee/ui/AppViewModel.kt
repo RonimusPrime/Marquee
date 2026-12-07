@@ -445,13 +445,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     @Volatile private var organizeStop = false
 
     /** Plans every title without touching anything, for the preview. */
-    fun planOrganize() {
+    private fun Title.firstFile() = if (this is Movie) file else (this as Show).episodes.first().file
+    private fun topFolder(f: VideoFile) = f.path.substringBefore('/', "")
+
+    /** Top-level folders of the NAS titles, with how many titles each holds, for scoping Organize. */
+    fun organizeFolders(): List<Pair<String, Int>> {
+        val lib = c.library.library.value
+        return (lib.movies + lib.shows.filter { it.episodes.isNotEmpty() })
+            .map { it.firstFile() }.filter { it.host != com.ronimus.marquee.smb.LocalFs.HOST }
+            .groupingBy { topFolder(it) }.eachCount().toList().sortedBy { it.first.lowercase() }
+    }
+
+    /** Plans every title (or only those under one top-level [folder]) without touching anything, for the preview. */
+    fun planOrganize(folder: String? = null) {
         if (organizeJob?.isActive == true) return
         organizeJob = viewModelScope.launch(Dispatchers.IO) {
             val lib = c.library.library.value
             val titles: List<Title> = (lib.movies + lib.shows.filter { it.episodes.isNotEmpty() }).filter { t ->
-                val f = if (t is Movie) t.file else (t as Show).episodes.first().file
-                f.host != com.ronimus.marquee.smb.LocalFs.HOST
+                val f = t.firstFile()
+                f.host != com.ronimus.marquee.smb.LocalFs.HOST && (folder == null || topFolder(f) == folder)
             }.sortedBy { it.displayTitle.lowercase() }
             val items = mutableListOf<OrganizeItem>()
             val already = mutableListOf<String>()

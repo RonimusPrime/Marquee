@@ -74,6 +74,7 @@ fun SettingsScreen(vm: AppViewModel) {
     val scan by vm.scan.collectAsState()
     val nfoUi by vm.nfoUi.collectAsState()
     val organizeUi by vm.organizeUi.collectAsState()
+    var organizeChooser by remember { mutableStateOf<List<Pair<String, Int>>?>(null) }
     val syncError by vm.syncError.collectAsState()
     var dialog by remember { mutableStateOf<SettingsDialog?>(null) }
     var traktIdDraft by remember { mutableStateOf("") }
@@ -137,7 +138,7 @@ fun SettingsScreen(vm: AppViewModel) {
             SettingRow(
                 "Organize library into folders",
                 "Puts each title in its own folder (Title (Year), Show/Season 01), moves subtitles and artwork with it, and writes .nfo files. Shows a preview first.",
-            ) { vm.planOrganize() }
+            ) { organizeChooser = vm.organizeFolders() }
         }
         item {
             val st by vm.auditStatus.collectAsState()
@@ -327,6 +328,27 @@ fun SettingsScreen(vm: AppViewModel) {
     }
 
     OrganizeDialogs(vm, organizeUi)
+    organizeChooser?.let { folders ->
+        AlertDialog(
+            onDismissRequest = { organizeChooser = null },
+            title = { Text("Organize which folder?") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("Try one small folder first. You'll see a preview before anything moves.", color = TextDim, fontSize = 13.sp)
+                    folders.forEach { (name, count) ->
+                        TextButton(onClick = { organizeChooser = null; vm.planOrganize(name) }) {
+                            Text("${name.ifEmpty { "(top level of the share)" }}  —  $count titles")
+                        }
+                    }
+                    TextButton(onClick = { organizeChooser = null; vm.planOrganize(null) }) {
+                        Text("Everything  —  ${folders.sumOf { it.second }} titles")
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { organizeChooser = null }) { Text("Cancel") } },
+        )
+    }
 
     val backupUi by vm.backupUi.collectAsState()
     when (val b = backupUi) {
