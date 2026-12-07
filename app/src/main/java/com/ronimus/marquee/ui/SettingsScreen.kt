@@ -73,7 +73,6 @@ private sealed interface SettingsDialog {
 @Composable
 fun SettingsScreen(vm: AppViewModel) {
     val settings by vm.settings.collectAsState()
-    val scan by vm.scan.collectAsState()
     val nfoUi by vm.nfoUi.collectAsState()
     val organizeUi by vm.organizeUi.collectAsState()
     val cleanupUi by vm.cleanupUi.collectAsState()
@@ -116,6 +115,8 @@ fun SettingsScreen(vm: AppViewModel) {
             SettingRow("TMDB API key", if (settings.tmdbKey.isBlank()) "Not set: no posters or descriptions" else "Set") { dialog = SettingsDialog.TmdbKey }
         }
         item {
+            // Read scan progress here, inside this one row, so its updates don't redraw all of Settings.
+            val scan by vm.scan.collectAsState()
             val status = when (val s = scan) {
                 is ScanState.Scanning -> "${s.phase} — ${s.found}"
                 is ScanState.Done -> if (s.warnings.isEmpty()) "Last scan finished cleanly" else s.warnings.joinToString("\n")

@@ -80,7 +80,7 @@ class LibraryRepository(
         val warnings = mutableListOf<String>()
         val files = mutableListOf<Pair<Source, VideoFile>>()
         for (src in sources) {
-            _scan.value = ScanState.Scanning("Reading ${src.label}", files.size)
+            progress(ScanState.Scanning("Reading ${src.label}", files.size))
             try {
                 walk(src, src.path.trim('/'), 0, files)
             } catch (e: Exception) {
@@ -108,7 +108,7 @@ class LibraryRepository(
             publish(lib)
         }
         if (settings.current.writeNfo && key.isNotEmpty()) {
-            val r = writeNfos(lib = _library.value) { done, total -> _scan.value = ScanState.Scanning("Saving matches to .nfo", done, total) }
+            val r = writeNfos(lib = _library.value) { done, total -> progress(ScanState.Scanning("Saving matches to .nfo", done, total)) }
             if (r.failed.isNotEmpty()) warnings += "Couldn't write ${r.failed.size} .nfo file(s): ${r.failed.first()}"
         }
         // This scan listed the folders after any earlier rename, so those remaps are now in the data.
@@ -141,6 +141,16 @@ class LibraryRepository(
      * after the rename has finished.
      */
     private data class Remap(val movie: Movie, val atMs: Long)
+
+    @Volatile private var lastProgressMs = 0L
+
+    /** Scan progress for the UI, at most ~4 updates a second (each one redraws whatever shows it). */
+    private fun progress(state: ScanState.Scanning) {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastProgressMs < 250 && _scan.value is ScanState.Scanning) return
+        lastProgressMs = now
+        _scan.value = state
+    }
 
     /** Where [path] is after [moves] (folder moves first, then files addressed by their new folder). */
     private fun afterMoves(path: String?, moves: List<FileMove>): String? {
@@ -246,7 +256,7 @@ class LibraryRepository(
                 nfo = if (src.kind == SourceKind.TV) (here.nfo ?: inherited.nfo)
                 else (nfoNames["$lstem.nfo"] ?: nfoNames["movie.nfo"]?.takeIf { files.count { FilenameParser.isVideo(it.name) } == 1 })?.let { rel(it.name) },
             )
-            if (out.size % 50 == 0) _scan.value = ScanState.Scanning("Reading ${src.label} — videos found", out.size)
+            if (out.size % 50 == 0) progress(ScanState.Scanning("Reading ${src.label} — videos found", out.size))
         }
     }
 
@@ -320,7 +330,7 @@ class LibraryRepository(
             for (i in movies.indices) {
                 if (movies[i].meta != null) continue
                 coroutineContext.ensureActive()
-                _scan.value = ScanState.Scanning("Fetching artwork & info", ++done, total)
+                progress(ScanState.Scanning("Fetching artwork & info", ++done, total))
                 val o = overrides[movies[i].id]
                 val hintId = if (o == null) exactTmdbId(movies[i].file, isTv = false) else null
                 val meta = runCatching {
@@ -339,7 +349,7 @@ class LibraryRepository(
                 val needsEpisodes = s.episodes.any { it.overview == null }
                 if (s.meta != null && (s.meta.tmdbId == 0 || !needsEpisodes)) continue
                 coroutineContext.ensureActive()
-                _scan.value = ScanState.Scanning("Fetching artwork & info", ++done, total)
+                progress(ScanState.Scanning("Fetching artwork & info", ++done, total))
                 val o = overrides[s.id]
                 var meta = s.meta ?: runCatching {
                     when {
@@ -372,7 +382,7 @@ class LibraryRepository(
             val needDetails = movies.indices.filter { movies[it].meta?.let { m -> m.tmdbId > 0 && !m.extrasLoaded } == true }
             needDetails.forEachIndexed { n, i ->
                 coroutineContext.ensureActive()
-                _scan.value = ScanState.Scanning("Fetching details", n + 1, needDetails.size)
+                progress(ScanState.Scanning("Fetching details", n + 1, needDetails.size))
                 val m = movies[i].meta!!
                 runCatching { tmdb.extras(m, isShow = false) }
                     .onSuccess { movies[i] = movies[i].copy(meta = it.copy(userPoster = m.userPoster, userBackdrop = m.userBackdrop)) }
@@ -844,6 +854,14 @@ class LibraryRepository(
             }
         }
         failed
+    }
+
+    /** Writes a text report to `.marquee/<name>` on the first NAS folder's share; returns its UNC path. */
+    suspend fun writeReport(name: String, text: String): String = withContext(Dispatchers.IO) {
+        val target = settings.current.sources.firstOrNull { it.type == com.ronimus.marquee.model.SourceType.SMB }
+            ?: throw IllegalStateException("No NAS folder")
+        pool.writeAtomically(target.host, target.share, ".marquee/$name", text.encodeToByteArray())
+        "\\\\${target.host}\\${target.share}\\.marquee\\$name"
     }
 
     fun exportOverrides(): Map<String, MatchOverride> = overrides

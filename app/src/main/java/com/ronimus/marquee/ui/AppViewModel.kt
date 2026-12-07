@@ -597,6 +597,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun dismissCleanup() { if (cleanupJob?.isActive != true) _cleanupUi.value = CleanupUi.Idle }
 
+    fun saveProblemReport(text: String) {
+        viewModelScope.launch {
+            _message.value = try {
+                "Saved to " + c.library.writeReport("last-problem.txt", text)
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                "Couldn't save to the NAS: ${e.message ?: e.javaClass.simpleName}"
+            }
+        }
+    }
+
     fun stopOrganize() { organizeStop = true }
     fun dismissOrganize() { if (organizeJob?.isActive != true) _organizeUi.value = OrganizeUi.Idle }
 

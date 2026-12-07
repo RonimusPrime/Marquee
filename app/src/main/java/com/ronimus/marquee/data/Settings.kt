@@ -145,7 +145,14 @@ class SettingsStore(context: Context) {
 class SecretBox(private val prefs: android.content.SharedPreferences) {
     private val alias = "marquee_secrets"
 
-    private fun key(): SecretKey {
+    // Every Keystore call is an IPC to a system-wide service. Settings checks several secrets on each
+    // redraw and SMB asks for passwords per connection, so decrypt each secret once and remember it.
+    private var cachedKey: SecretKey? = null
+    private val plain = HashMap<String, String?>()
+
+    private fun key(): SecretKey = cachedKey ?: loadKey().also { cachedKey = it }
+
+    private fun loadKey(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getEntry(alias, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
         val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
@@ -164,6 +171,7 @@ class SecretBox(private val prefs: android.content.SharedPreferences) {
         val ct = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
         val blob = cipher.iv + ct
         prefs.edit().putString(name, Base64.encodeToString(blob, Base64.NO_WRAP)).apply()
+        plain[name] = value
     }
 
     /** All stored secrets, decrypted; entries that can't be decrypted are skipped. */
@@ -172,6 +180,11 @@ class SecretBox(private val prefs: android.content.SharedPreferences) {
 
     @Synchronized
     fun get(name: String): String? {
+        if (plain.containsKey(name)) return plain[name]
+        return decrypt(name).also { plain[name] = it }
+    }
+
+    private fun decrypt(name: String): String? {
         val blob = prefs.getString(name, null)?.let { Base64.decode(it, Base64.NO_WRAP) } ?: return null
         return try {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")

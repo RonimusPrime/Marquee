@@ -45,6 +45,7 @@ class MarqueeApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         installCrashRecorder()
+        recordPreviousExit()
         container = AppContainer(this)
         ArtworkWarmer(this, container).start()
         com.ronimus.marquee.data.WatchNext(this, container.library, container.userState).start(container.scope)
@@ -54,6 +55,54 @@ class MarqueeApp : Application(), ImageLoaderFactory {
      * Saves the stack trace of a crash so the next launch can show it. Sideloaded builds have no
      * Play Console, and adb logcat isn't practical on a TV.
      */
+    /**
+     * A freeze (ANR), an out-of-memory kill or a native crash never reaches the handler below. Android 11+
+     * keeps the reason the process last ended, with the stuck threads' stacks for an ANR: copy the
+     * newest such record we haven't reported yet into the crash file, so the next launch shows it.
+     */
+    private fun recordPreviousExit() {
+        if (android.os.Build.VERSION.SDK_INT < 30) return
+        runCatching {
+            val am = getSystemService(android.app.ActivityManager::class.java) ?: return
+            val prefs = getSharedPreferences("exit_reasons", MODE_PRIVATE)
+            val seen = prefs.getLong("reported_ts", 0L)
+            val interesting = setOf(
+                android.app.ApplicationExitInfo.REASON_ANR, android.app.ApplicationExitInfo.REASON_LOW_MEMORY,
+                android.app.ApplicationExitInfo.REASON_CRASH_NATIVE, android.app.ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE,
+                android.app.ApplicationExitInfo.REASON_INITIALIZATION_FAILURE,
+            )
+            val dayAgo = System.currentTimeMillis() - 2 * 24 * 3600_000L
+            val info = am.getHistoricalProcessExitReasons(packageName, 0, 10)
+                .filter { it.reason in interesting && it.timestamp > seen && it.timestamp > dayAgo }
+                .maxByOrNull { it.timestamp } ?: return
+            prefs.edit().putLong("reported_ts", info.timestamp).apply()
+            if (java.io.File(filesDir, CRASH_FILE).exists()) return // a Java crash is already waiting to be shown
+            val reason = when (info.reason) {
+                android.app.ApplicationExitInfo.REASON_ANR -> "Froze (not responding)"
+                android.app.ApplicationExitInfo.REASON_LOW_MEMORY -> "Stopped: out of memory"
+                android.app.ApplicationExitInfo.REASON_CRASH_NATIVE -> "Native crash"
+                android.app.ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "Stopped: too much CPU/memory"
+                else -> "Failed to start"
+            }
+            val trace = if (info.reason == android.app.ApplicationExitInfo.REASON_ANR)
+                info.traceInputStream?.bufferedReader()?.use { it.readText() }?.let(::mainThreadOf) else null
+            val whenText = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date(info.timestamp))
+            java.io.File(filesDir, CRASH_FILE).writeText(
+                "$reason at $whenText\nMarquee ${BuildConfig.VERSION_NAME} · Android ${android.os.Build.VERSION.RELEASE} · ${android.os.Build.MODEL}\n" +
+                    "Memory at exit: ${info.pss / 1024} MB · ${info.description ?: ""}\n\n" + (trace ?: "(no thread dump)"),
+            )
+        }
+    }
+
+    /** From an ANR dump, the main thread's stack (what it was stuck on), then the other Marquee frames. */
+    private fun mainThreadOf(dump: String): String {
+        val lines = dump.lines()
+        val start = lines.indexOfFirst { it.startsWith("\"main\"") }
+        val main = if (start < 0) emptyList() else lines.drop(start).takeWhile { it.isNotBlank() }.take(60)
+        val ours = lines.filter { "com.ronimus.marquee" in it }.distinct().take(40)
+        return (main + listOf("", "-- Marquee frames on other threads --") + ours).joinToString("\n")
+    }
+
     private fun installCrashRecorder() {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
