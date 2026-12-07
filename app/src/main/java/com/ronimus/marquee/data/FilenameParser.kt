@@ -24,7 +24,8 @@ object FilenameParser {
     private val SEASON_FOLDER = Regex("""(?i)^(?:season|series|staffel|saison|s)[ ._-]*(\d{1,2})$""")
     private val EPISODE_ONLY = Regex("""(?i)(?:^|[ ._-])(?:e|ep|episode)[ ._-]?(\d{1,3})\b""")
     private val LEADING_NUMBER = Regex("""^(\d{1,3})(?:[ ._-]|$)""")
-    private val YEAR = Regex("""(?:^|[ (\[])((?:19|20)\d{2})(?:[ )\]]|$)""")
+    // Look-around, not consuming the separators, so "Wonder Woman 1984 2020" sees both years.
+    private val YEAR = Regex("""(?<![^ (\[])((?:19|20)\d{2})(?=[ )\]]|$)""")
     // Escape every bracket: Android's ICU regex rejects "[^]]" even though the JVM accepts it.
     private val ID_TAG = Regex("""(?i)(?<![a-z])(?:tmdb|tvdb|imdb)(?:id)?-[a-z0-9]+""")
     private val BRACKETS = Regex("""\[[^\]]*\]|\{[^}]*\}""")
@@ -63,9 +64,13 @@ object FilenameParser {
         val stem = fileName.substringBeforeLast('.').replace(Regex("""[._]"""), " ")
         val year = YEAR.findAll(stem).lastOrNull() ?: return null
         val tail = stem.substring(year.range.last + 1)
+        val before = stem.substring(0, year.range.first)
         // Multi-file films ("Part2", "CD1") after the year: each part is offered like a version.
         PART.find(tail)?.let { return "Part ${it.groupValues[1].toInt()}" }
-        return EDITIONS.firstOrNull { (r, _) -> r.containsMatchIn(tail) }?.second
+        EDITIONS.firstOrNull { (r, _) -> r.containsMatchIn(tail) }?.second?.let { return it }
+        // "Alien.Directors.Cut.1979": an unambiguous edition phrase right before the year.
+        val trailing = TRAILING_EDITION.find(before.trimEnd(' ', '(', '[', '-')) ?: return null
+        return EDITIONS.firstOrNull { (r, _) -> r.containsMatchIn(trailing.value) }?.second
     }
 
     fun extension(name: String): String = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
@@ -128,8 +133,32 @@ object FilenameParser {
     }
 
     private fun movieFrom(stem: String): ParsedName {
-        val (title, year) = splitYear(clean(stem))
-        return ParsedName(title, year)
+        // Find the year before dropping release junk: junk words like UNRATED or EXTENDED often come
+        // before it ("Saw.II.UNRATED.2005") and cutting there would lose the year.
+        val (rawTitle, year) = splitYear(separators(stem))
+        val title = stripTrailingEdition(clean(rawTitle)).ifBlank { clean(rawTitle) }
+        return if (year == null) ParsedName(stripTrailingEdition(clean(stem)).ifBlank { clean(stem) }, null) else ParsedName(title, year)
+    }
+
+    private fun separators(raw: String): String =
+        raw.replace(BRACKETS, " ").replace(ID_TAG, " ").replace('_', ' ')
+            .replace(Regex("""(?<=\S)\.(?=\S)"""), " ").replace(Regex("""(?<=\s)\.(?=\S)"""), " ")
+            .replace(Regex("""\s+"""), " ").trim()
+
+    // Editions that can end a title in a release name ("Alien.Directors.Cut.1979"). Only unambiguous
+    // phrases: "The Final Cut" and "Uncut Gems" are films, so those words aren't stripped here.
+    private val TRAILING_EDITION = Regex(
+        """(?i)\s+(director'?s cut|extended(?: cut| edition| version)?|unrated(?: cut| edition)?|ultimate (?:cut|edition)|special edition|""" +
+            """theatrical (?:cut|version)|remastered|collector'?s edition|anniversary edition)\s*$""")
+
+    private fun stripTrailingEdition(title: String): String {
+        var t = title.trim()
+        while (true) {
+            val m = TRAILING_EDITION.find(t) ?: return t
+            val rest = t.substring(0, m.range.first).trim()
+            if (rest.isBlank()) return t
+            t = rest
+        }
     }
 
     private fun splitYear(text: String): Pair<String, Int?> {

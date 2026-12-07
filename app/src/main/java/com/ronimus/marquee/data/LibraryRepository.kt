@@ -104,7 +104,7 @@ class LibraryRepository(
         if (key.isEmpty()) {
             warnings += "No TMDB key: posters and descriptions are off (Settings → TMDB)."
         } else {
-            lib = enrich(lib, Tmdb(http, key), warnings)
+            lib = mergeSameFilm(enrich(lib, Tmdb(http, key), warnings))
             publish(lib)
         }
         if (settings.current.writeNfo && key.isNotEmpty()) {
@@ -623,6 +623,27 @@ class LibraryRepository(
     }
 
     private fun Title.file(): VideoFile = when (this) { is Movie -> file; is Show -> episodes.first().file }
+
+    /**
+     * Two titles that confidently match the same TMDB film (file names carrying different years, e.g.
+     * a 2019 and a 2020 copy) become one title with versions. Doubtful matches are never merged, so a
+     * wrong match can't swallow another film.
+     */
+    private fun mergeSameFilm(lib: Library): Library {
+        val groups = lib.movies.filter { (it.meta?.tmdbId ?: 0) > 0 && confident(it) }
+            .groupBy { it.meta!!.tmdbId }.values.filter { it.size > 1 }
+        if (groups.isEmpty()) return lib
+        val drop = mutableSetOf<String>()
+        val replace = mutableMapOf<String, Movie>()
+        for (ms in groups) {
+            val keep = ms.firstOrNull { it.year == it.meta?.year } ?: ms.first()
+            val all = ms.flatMap { it.allFiles }.distinctBy { it.key }
+                .sortedWith(compareBy<VideoFile> { it.edition != null }.thenByDescending { it.size })
+            replace[keep.id] = keep.copy(file = all.first(), versions = all.drop(1))
+            ms.filter { it.id != keep.id }.forEach { drop += it.id }
+        }
+        return lib.copy(movies = lib.movies.filterNot { it.id in drop }.map { replace[it.id] ?: it })
+    }
 
     fun isConfidentMatch(t: Title): Boolean = confident(t)
 

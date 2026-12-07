@@ -74,13 +74,31 @@ object NfoWriter {
     }
 
     /** True when a search result is the same title and year the file name gave, so writing it down is safe. */
-    fun sameTitle(parsedTitle: String, parsedYear: Int?, tmdbTitle: String?, tmdbYear: Int?): Boolean =
-        tmdbTitle != null && parsedYear != null && parsedYear == tmdbYear && norm(parsedTitle) == norm(tmdbTitle)
+    /**
+     * Same film: the names agree (ignoring punctuation, a leading "The", Roman vs Arabic numbers) and the
+     * years are within one (release names often carry the festival or home-release year). A name that
+     * matches only the part before TMDB's subtitle ("Terminator 2" / "Terminator 2: Judgment Day") also
+     * counts, but then the year must be exact.
+     */
+    fun sameTitle(parsedTitle: String, parsedYear: Int?, tmdbTitle: String?, tmdbYear: Int?): Boolean {
+        if (tmdbTitle == null || parsedYear == null || tmdbYear == null) return false
+        val a = norm(parsedTitle)
+        if (a.isEmpty()) return false
+        if (a == norm(tmdbTitle) && kotlin.math.abs(parsedYear - tmdbYear) <= 1) return true
+        return ':' in tmdbTitle && parsedYear == tmdbYear && a == norm(tmdbTitle.substringBefore(':'))
+    }
 
     /** Show names: years are often missing from folder names, so only the name has to agree. */
     fun sameName(parsedTitle: String, tmdbTitle: String?): Boolean = tmdbTitle != null && norm(parsedTitle) == norm(tmdbTitle)
 
-    private fun norm(s: String) = s.lowercase().replace("&", "and").filter { it.isLetterOrDigit() }
+    private val ROMAN = mapOf("ii" to "2", "iii" to "3", "iv" to "4", "v" to "5", "vi" to "6", "vii" to "7", "viii" to "8", "ix" to "9")
+
+    private fun norm(s: String): String {
+        val t = s.lowercase().replace("&", " and ").replace("æ", "ae").replace("œ", "oe").replace("²", " 2").replace("³", " 3")
+        val words = java.text.Normalizer.normalize(t, java.text.Normalizer.Form.NFD).replace(Regex("""\p{M}+"""), "")
+            .replace("'", "").split(Regex("""[^a-z0-9]+""")).filter { it.isNotEmpty() }.map { ROMAN[it] ?: it }
+        return (if (words.firstOrNull() == "the") words.drop(1) else words).joinToString("")
+    }
 
     /** Cheap well-formedness check: every opening tag is closed in order. Catches truncated or hand-mangled files. */
     private fun balanced(text: String): Boolean {
