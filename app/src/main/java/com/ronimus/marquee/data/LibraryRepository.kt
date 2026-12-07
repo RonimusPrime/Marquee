@@ -781,8 +781,33 @@ class LibraryRepository(
 
     // --- Leftover files: Archos player files, .nfo files Marquee wrote whose video has moved on, empty folders.
 
-    enum class LeftoverKind { ARCHOS, ORPHAN_NFO, EMPTY_FOLDER }
-    data class Leftover(val host: String, val share: String, val path: String, val kind: LeftoverKind)
+    enum class LeftoverKind { ARCHOS, ORPHAN_NFO, EMPTY_FOLDER, STRAY_SUBTITLE }
+    /** [target] is set for STRAY_SUBTITLE: where the subtitle goes, beside its film. */
+    data class Leftover(val host: String, val share: String, val path: String, val kind: LeftoverKind, val target: String? = null)
+
+    private val LANG_TAIL = Regex("""(?i)[._ -](eng|en|english)$""")
+
+    /**
+     * A subtitle left loose after its video moved ("Back.To.The.Future.Part2…YIFY.srt" in Movies/):
+     * read its name like a film's and find the one film it certainly belongs to. Null if none, or if
+     * that film's folder already has a subtitle by the name it would get.
+     */
+    private fun strayTarget(host: String, share: String, path: String): String? {
+        val name = path.substringAfterLast('/')
+        val stem = name.substringBeforeLast('.')
+        val english = LANG_TAIL.containsMatchIn(stem)
+        val p = FilenameParser.parse(path.substringBeforeLast('/', "") + "/" + LANG_TAIL.replace(stem, "") + ".mkv", preferEpisode = false)
+        if (p.season != null) return null
+        val matches = _library.value.movies.filter { m ->
+            m.file.host.equals(host, true) && m.file.share.equals(share, true) &&
+                NfoWriter.sameTitle(p.title, p.year, m.displayTitle, m.displayYear)
+        }
+        val movie = matches.singleOrNull() ?: return null
+        val vStem = movie.file.path.substringBeforeLast('.')
+        val target = "$vStem${if (english) ".en" else ""}.${name.substringAfterLast('.')}"
+        if (target.equals(path, true) || pool.exists(host, share, target)) return null
+        return target
+    }
 
     private fun isArchosLeftover(name: String): Boolean {
         val n = name.lowercase()
@@ -810,6 +835,7 @@ class LibraryRepository(
                 val entries = pool.list(src.host, src.share, dir).filter { !it.name.startsWith(".") && !it.name.equals("\$RECYCLE.BIN", true) && !it.name.equals("System Volume Information", true) }
                 if (entries.isEmpty() && dir.isNotEmpty() && dir != root) { out += Leftover(src.host, src.share, dir, LeftoverKind.EMPTY_FOLDER); return }
                 val names = entries.filter { !it.isDirectory }.map { it.name }
+                val videoStems = names.filter { FilenameParser.isVideo(it) }.map { it.substringBeforeLast('.').lowercase() }
                 for (e in entries) {
                     coroutineContext.ensureActive()
                     val p = if (dir.isEmpty()) e.name else "$dir/${e.name}"
@@ -817,6 +843,10 @@ class LibraryRepository(
                         e.isDirectory -> walkAll(p, depth + 1)
                         isArchosLeftover(e.name) -> out += Leftover(src.host, src.share, p, LeftoverKind.ARCHOS)
                         isOrphanMarqueeNfo(src.host, src.share, p, names) -> out += Leftover(src.host, src.share, p, LeftoverKind.ORPHAN_NFO)
+                        // Loose subtitle in a folder whose videos (if any) it doesn't belong to.
+                        FilenameParser.isSubtitle(e.name) && videoStems.size != 1 && dir.substringAfterLast('/').lowercase() !in SUBS_DIRS &&
+                            videoStems.none { e.name.lowercase().startsWith(it) } ->
+                            strayTarget(src.host, src.share, p)?.let { out += Leftover(src.host, src.share, p, LeftoverKind.STRAY_SUBTITLE, it) }
                     }
                     if (++seen % 500 == 0) onProgress(seen)
                 }
@@ -847,6 +877,11 @@ class LibraryRepository(
                         pool.deleteFile(l.host, l.share, l.path)
                     }
                     LeftoverKind.EMPTY_FOLDER -> pool.rmdir(l.host, l.share, l.path)
+                    LeftoverKind.STRAY_SUBTITLE -> {
+                        val to = checkNotNull(l.target)
+                        check(FilenameParser.isSubtitle(l.path) && !pool.exists(l.host, l.share, to)) { "target exists, left as is" }
+                        pool.rename(l.host, l.share, l.path, to)
+                    }
                 }
             } catch (e: Exception) {
                 failed += "${l.path}: ${e.message ?: e.javaClass.simpleName}"
@@ -885,7 +920,9 @@ class LibraryRepository(
         fs.requireNas(f.host, "Renaming files")
         val src = settings.current.sources.firstOrNull { it.id == f.sourceId } ?: throw IllegalStateException("Its source folder was removed")
         val dir = f.path.substringBeforeLast('/', "")
-        val names = pool.list(f.host, f.share, dir).filter { !it.isDirectory }.map { it.name }
+        val listing = pool.list(f.host, f.share, dir)
+        val names = listing.filter { !it.isDirectory }.map { it.name }
+        val subsDirNames = listing.filter { it.isDirectory && it.name.lowercase() in SUBS_DIRS }.map { it.name }
         val prefix = "$dir/".lowercase()
         val mine = movie.allFiles.map { it.key }.toSet()
         fun under(v: VideoFile) = v.host == f.host && v.share == f.share && v.key !in mine && v.path.lowercase().startsWith(prefix)
@@ -897,8 +934,14 @@ class LibraryRepository(
             val vDir = v.path.substringBeforeLast('/', "")
             VersionInput(v.path, v.edition, quality(v), if (vDir == dir) names else pool.list(f.host, f.share, vDir).filter { !it.isDirectory }.map { it.name })
         }
-        RenamePlanner.plan(f.path, names, src.path, movie.displayTitle, movie.displayYear, ownFolder, folderHasOtherTitles = others,
+        val plan = RenamePlanner.plan(f.path, names, src.path, movie.displayTitle, movie.displayYear, ownFolder, folderHasOtherTitles = others,
             edition = f.edition, quality = quality(f), versions = versions)
+        // The film leaves a folder it had to itself (no folder rename): its Subs/ folder goes with it.
+        val newDir = plan.newVideoPath.substringBeforeLast('/', "")
+        val soleVideo = names.count { FilenameParser.isVideo(it) } == 1
+        if (soleVideo && newDir != dir && plan.moves.none { it.isFolder } && subsDirNames.isNotEmpty()) {
+            plan.copy(moves = plan.moves + subsDirNames.map { FileMove(if (dir.isEmpty()) it else "$dir/$it", "$newDir/$it", isFolder = true) })
+        } else plan
     }
 
     /**
@@ -915,7 +958,8 @@ class LibraryRepository(
             if (exists) throw IllegalStateException("\"${m.to.substringAfterLast('/')}\" already exists — nothing was changed")
         }
         val newDir = plan.newVideoPath.substringBeforeLast('/', "")
-        val createdDir = plan.moves.none { it.isFolder } && newDir != f.path.substringBeforeLast('/', "") &&
+        // A new folder is needed unless the film's own folder is being renamed (a Subs/ move doesn't count).
+        val createdDir = plan.moves.none { it.isFolder && it.from == f.path.substringBeforeLast('/', "") } && newDir != f.path.substringBeforeLast('/', "") &&
             !pool.folderExists(f.host, f.share, newDir)
         if (createdDir) pool.mkdir(f.host, f.share, newDir)
         val done = mutableListOf<FileMove>()

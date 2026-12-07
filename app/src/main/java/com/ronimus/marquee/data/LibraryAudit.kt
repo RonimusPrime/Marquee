@@ -54,11 +54,14 @@ object LibraryAudit {
             videos.filter { ownerOf[it.path.lowercase()] == null }.forEach { problems += "VIDEO NOT IN THE LIBRARY" to it.path }
 
             val srcTitles = titles.filter { t -> t.videoPaths.any { p -> videos.any { it.path.equals(p, true) } } }
+            val paths = src.entries.map { it.path.lowercase() }.toHashSet()
             for (t in srcTitles) {
+                // A show's .nfo is tvshow.nfo in its own folder, not beside the episodes.
+                val hasNfo = t.hasNfo || (t.isShow && homeFolder(t, src.root)?.let { "$it/tvshow.nfo".lowercase() in paths } == true)
                 when {
                     t.tmdbId <= 0 -> problems += "NOT MATCHED (use Fix Info)" to "${t.label}  —  ${t.videoPaths.first()}"
                     !t.confident -> problems += "MATCH NOT CERTAIN (check with Fix Info)" to "${t.label}  —  ${t.videoPaths.first()}"
-                    !t.hasNfo -> problems += "NO .nfo" to "${t.label}  —  ${t.videoPaths.first()}"
+                    !hasNfo -> problems += "NO .nfo" to "${t.label}  —  ${t.videoPaths.first()}"
                 }
                 val home = homeFolder(t, src.root)
                 val sharedWith = if (home == null) emptyList() else {

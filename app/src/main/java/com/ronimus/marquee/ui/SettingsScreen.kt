@@ -149,7 +149,7 @@ fun SettingsScreen(vm: AppViewModel) {
             SettingRow("Review matches", "Titles whose match isn't certain: confirm the right ones in one click, fix the wrong ones. Organize skips them until then.") { reviewing = true }
         }
         item {
-            SettingRow("Remove leftover files", "Archos player files, .nfo files Marquee left where a video used to be, and empty folders. Shows what it found before deleting.") { vm.findLeftovers() }
+            SettingRow("Tidy leftover files", "Deletes Archos player files, .nfo files Marquee left where a video used to be and empty folders; moves stray subtitles beside their film. Shows everything first.") { vm.findLeftovers() }
         }
         item {
             val st by vm.auditStatus.collectAsState()
@@ -670,21 +670,23 @@ private fun CleanupDialogs(vm: AppViewModel, ui: AppViewModel.CleanupUi) {
         is AppViewModel.CleanupUi.Finding -> ProgressDialog("Looking…", 0, 0, "Checked ${ui.seen} files", "Nothing is deleted yet.")
         is AppViewModel.CleanupUi.Confirm -> AlertDialog(
             onDismissRequest = { vm.dismissCleanup() },
-            title = { Text(if (ui.items.isEmpty()) "Nothing to remove" else "Delete ${ui.items.size} leftovers?") },
+            title = { Text(if (ui.items.isEmpty()) "Nothing to tidy" else "Tidy ${ui.items.size} leftovers?") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()).widthIn(max = 640.dp)) {
                     val by = ui.items.groupBy { it.kind }
                     Text("Archos files: ${by[LibraryRepository.LeftoverKind.ARCHOS]?.size ?: 0}   " +
                         "Old .nfo files Marquee wrote: ${by[LibraryRepository.LeftoverKind.ORPHAN_NFO]?.size ?: 0}   " +
-                        "Empty folders: ${by[LibraryRepository.LeftoverKind.EMPTY_FOLDER]?.size ?: 0}")
+                        "Empty folders: ${by[LibraryRepository.LeftoverKind.EMPTY_FOLDER]?.size ?: 0}   " +
+                        "Subtitles to move beside their film: ${by[LibraryRepository.LeftoverKind.STRAY_SUBTITLE]?.size ?: 0}")
                     Text("Videos, subtitles, artwork and any .nfo from another program are never touched. Each item is checked again just before it's deleted. This can't be undone.",
                         color = TextDim, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+                    ListBlock("Subtitles moved to their film (not deleted)", by[LibraryRepository.LeftoverKind.STRAY_SUBTITLE].orEmpty().map { "${it.path}\n   →  ${it.target}" }, limit = 200)
                     ListBlock("Old .nfo files", by[LibraryRepository.LeftoverKind.ORPHAN_NFO].orEmpty().map { it.path }, limit = 200)
                     ListBlock("Empty folders", by[LibraryRepository.LeftoverKind.EMPTY_FOLDER].orEmpty().map { it.path }, limit = 200)
                     ListBlock("Archos files (examples)", by[LibraryRepository.LeftoverKind.ARCHOS].orEmpty().take(20).map { it.path }, limit = 20)
                 }
             },
-            confirmButton = { if (ui.items.isNotEmpty()) TextButton(onClick = { vm.deleteLeftovers(ui.items) }) { Text("Delete ${ui.items.size}") } },
+            confirmButton = { if (ui.items.isNotEmpty()) TextButton(onClick = { vm.deleteLeftovers(ui.items) }) { Text("Tidy ${ui.items.size}") } },
             dismissButton = { TextButton(onClick = { vm.dismissCleanup() }) { Text("Cancel") } },
         )
         is AppViewModel.CleanupUi.Deleting -> ProgressDialog("Deleting…", ui.done, ui.total, "${ui.done} of ${ui.total}", null)
@@ -693,7 +695,7 @@ private fun CleanupDialogs(vm: AppViewModel, ui: AppViewModel.CleanupUi) {
             title = { Text("Done") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()).widthIn(max = 640.dp)) {
-                    Text("Deleted ${ui.deleted}. Failed: ${ui.failed.size}.")
+                    Text("Done: ${ui.deleted}. Failed: ${ui.failed.size}.")
                     ListBlock("Failed (does the NAS account have write access?)", ui.failed)
                 }
             },
