@@ -24,7 +24,8 @@ object FilenameParser {
     private val EPISODE_ONLY = Regex("""(?i)(?:^|[ ._-])(?:e|ep|episode)[ ._-]?(\d{1,3})\b""")
     private val LEADING_NUMBER = Regex("""^(\d{1,3})(?:[ ._-]|$)""")
     private val YEAR = Regex("""(?:^|[ (\[])((?:19|20)\d{2})(?:[ )\]]|$)""")
-    private val BRACKETS = Regex("""\[[^]]*]|\{[^}]*}""")
+    // Escape every bracket: Android's ICU regex rejects "[^]]" even though the JVM accepts it.
+    private val BRACKETS = Regex("""\[[^\]]*\]|\{[^}]*\}""")
     private val JUNK = Regex(
         """(?i)\b(2160p|1080p|1080i|720p|576p|480p|4k|uhd|hdr10\+?|hdr|dv|dolby ?vision|bluray|blu-ray|bdrip|brrip|""" +
             """web-?dl|webrip|web|hdtv|dvdrip|dvd|remux|x264|x265|h ?264|h ?265|hevc|avc|xvid|divx|aac\d?(?: \d\.\d)?|ac3|eac3|""" +

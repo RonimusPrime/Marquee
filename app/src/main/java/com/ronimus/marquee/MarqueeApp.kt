@@ -35,7 +35,30 @@ class MarqueeApp : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        installCrashRecorder()
         container = AppContainer(this)
+    }
+
+    /**
+     * Saves the stack trace of a crash so the next launch can show it. Sideloaded builds have no
+     * Play Console, and adb logcat isn't practical on a TV.
+     */
+    private fun installCrashRecorder() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            runCatching {
+                val trace = java.io.StringWriter().also { error.printStackTrace(java.io.PrintWriter(it)) }.toString()
+                java.io.File(filesDir, CRASH_FILE).writeText(
+                    "Marquee ${BuildConfig.VERSION_NAME} · Android ${android.os.Build.VERSION.RELEASE} · ${android.os.Build.MODEL}\n" +
+                        "Thread: ${thread.name}\n\n$trace",
+                )
+            }
+            previous?.uncaughtException(thread, error)
+        }
+    }
+
+    companion object {
+        const val CRASH_FILE = "last_crash.txt"
     }
 
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)

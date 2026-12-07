@@ -25,6 +25,13 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -122,6 +129,23 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
+                    var crash by remember { mutableStateOf(readCrash()) }
+                    crash?.let { text ->
+                        AlertDialog(
+                            onDismissRequest = {},
+                            title = { Text("Marquee crashed last time") },
+                            text = {
+                                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                                    Text("Take a photo of this and send it to Claude.", fontSize = 13.sp)
+                                    Text(text, fontSize = 11.sp, fontFamily = FontFamily.Monospace, lineHeight = 13.sp)
+                                }
+                            },
+                            confirmButton = {
+                                TextButton(onClick = { java.io.File(filesDir, MarqueeApp.CRASH_FILE).delete(); crash = null }) { Text("Dismiss") }
+                            },
+                        )
+                    }
+
                     LaunchedEffect(message) {
                         message?.let {
                             Toast.makeText(this@MainActivity, it, Toast.LENGTH_LONG).show()
@@ -131,6 +155,17 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    /** Top of the saved trace: the exception and the frames that matter. */
+    private fun readCrash(): String? {
+        val f = java.io.File(filesDir, MarqueeApp.CRASH_FILE)
+        if (!f.exists()) return null
+        val lines = f.readLines()
+        val causedBy = lines.indexOfLast { it.startsWith("Caused by") }
+        val head = lines.take(30)
+        val cause = if (causedBy > 30) listOf("…") + lines.drop(causedBy).take(15) else emptyList()
+        return (head + cause).joinToString("\n")
     }
 
     override fun onStart() {

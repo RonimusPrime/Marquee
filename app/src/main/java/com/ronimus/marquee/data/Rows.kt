@@ -50,7 +50,10 @@ object Rows {
             .take(12)
             .forEach { (genre, titles) -> rows += Row(genre, titles.sortedByDescending { it.addedMs }.take(ROW_LIMIT)) }
         rows += Row("A–Z", pool.sortedBy { sortKey(it.displayTitle) })
-        return rows.filter { it.items.isNotEmpty() }
+        // Lazy lists crash on duplicate keys; guard against a title appearing twice in a row or two rows sharing a name.
+        return rows.map { it.copy(items = it.items.distinctBy { t -> t.id }) }
+            .filter { it.items.isNotEmpty() }
+            .distinctBy { it.title }
     }
 
     fun sortKey(title: String): String =

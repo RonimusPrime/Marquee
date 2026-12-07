@@ -108,9 +108,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // --- library / state
 
-    fun rescan() = viewModelScope.launch {
-        c.library.scan()
-        c.userState.syncNow()
+    fun rescan() = viewModelScope.launch(Dispatchers.IO) {
+        try {
+            c.library.scan()
+            c.userState.syncNow()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.e("AppViewModel", "scan failed", e)
+            _message.value = "Scan failed: ${e.message ?: e.javaClass.simpleName}"
+        }
     }
 
     fun onForeground() = viewModelScope.launch(Dispatchers.IO) { c.userState.syncNow() }

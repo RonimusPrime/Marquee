@@ -72,7 +72,13 @@ class LibraryRepository(
 
         val previous = _library.value
         val failedSourceIds = sources.filter { s -> warnings.any { it.startsWith(s.label) } }.map { it.id }.toSet()
-        var lib = assemble(files, previous, failedSourceIds)
+        var lib = try {
+            assemble(files, previous, failedSourceIds)
+        } catch (e: Exception) {
+            Log.e(TAG, "assemble failed", e)
+            _scan.value = ScanState.Done(warnings + "Couldn't build the library: ${e.message}")
+            return
+        }
         publish(lib)
 
         val key = settings.current.tmdbKey.trim()
