@@ -61,7 +61,7 @@ val TextDim = Color(0xFFB3B3B3)
  * restarting on every step.
  */
 val Glide: androidx.compose.animation.core.AnimationSpec<Float> =
-    androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 260f)
+    androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 420f)
 
 /**
  * Default scroll-to-focus for lists and grids on TV: don't move while the focused item sits comfortably

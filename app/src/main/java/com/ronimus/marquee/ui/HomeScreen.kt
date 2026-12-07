@@ -115,7 +115,7 @@ fun HomeScreen(vm: AppViewModel, tab: HomeTab) {
     val pendingHero = remember(tab) { mutableStateOf<Title?>(null) }
     LaunchedEffect(tab) {
         androidx.compose.runtime.snapshotFlow { pendingHero.value }.collectLatest { t ->
-            if (t != null) { kotlinx.coroutines.delay(220); heroState.value = t }
+            if (t != null) { kotlinx.coroutines.delay(160); heroState.value = t }
         }
     }
     val heroTitle = rows.firstOrNull()?.items?.firstOrNull()

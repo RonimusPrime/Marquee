@@ -108,9 +108,18 @@ class MainActivity : ComponentActivity() {
             ?: return launchSystemVoice()
         recognizer = r
         fun finish() { r.destroy(); if (recognizer === r) recognizer = null; vm.setVoiceListening(false) }
+        var heardSpeech = false
+        var retries = 0
+        val intent = recognizerIntent()
+            .putExtra(android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            // Longer pauses before it decides you've finished. Google's recognizer may ignore these,
+            // so a silent start is also retried below.
+            .putExtra(android.speech.RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L)
+            .putExtra(android.speech.RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
+            .putExtra(android.speech.RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 4000L)
         r.setRecognitionListener(object : android.speech.RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) { vm.setVoiceListening(true) }
-            override fun onBeginningOfSpeech() {}
+            override fun onBeginningOfSpeech() { heardSpeech = true }
             override fun onRmsChanged(rmsdB: Float) {}
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() {}
@@ -123,6 +132,12 @@ class MainActivity : ComponentActivity() {
                 finish()
             }
             override fun onError(error: Int) {
+                // Nothing said yet: keep listening (about 15 s in all) instead of giving up after ~5 s.
+                val silentStart = !heardSpeech && (error == android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT || error == android.speech.SpeechRecognizer.ERROR_NO_MATCH)
+                if (silentStart && retries < 2 && recognizer === r) {
+                    retries++
+                    runCatching { r.cancel(); r.startListening(intent) }.onSuccess { return }
+                }
                 finish()
                 when (error) {
                     android.speech.SpeechRecognizer.ERROR_NO_MATCH, android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
@@ -133,7 +148,7 @@ class MainActivity : ComponentActivity() {
             }
         })
         try {
-            r.startListening(recognizerIntent().putExtra(android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS, true))
+            r.startListening(intent)
         } catch (_: Exception) { finish(); launchSystemVoice() }
     }
 
