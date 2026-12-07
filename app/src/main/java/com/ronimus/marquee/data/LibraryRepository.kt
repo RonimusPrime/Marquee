@@ -144,7 +144,7 @@ class LibraryRepository(
         if (remaps.isEmpty() && showRemaps.isEmpty() && deletedKeys.isEmpty()) return lib
         val moved = remaps.values.map { it.movie }
         val movedIds = moved.map { it.id }.toSet()
-        val movies = lib.movies.filterNot { it.file.key in remaps.keys || it.id in movedIds || it.file.key in deletedKeys } + moved
+        val movies = lib.movies.filterNot { it.file.key in remaps.keys || it.id in movedIds || deletedKeys.containsKey(it.file.key) } + moved
         val movedShows = showRemaps.values.map { it.show }
         val showIds = showRemaps.keys + movedShows.map { it.id }
         val shows = lib.shows.filterNot { it.id in showIds } + movedShows
