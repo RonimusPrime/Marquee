@@ -151,7 +151,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
     // Queue: a film is one item; a show plays from the chosen episode to the end, auto-advancing.
     val queue: List<VideoFile> = remember(request) {
         when (title) {
-            is Movie -> listOf(title.file)
+            is Movie -> listOf(title.fileFor(request.episodeKey))
             is Show -> {
                 val start = title.episodes.firstOrNull { it.file.key == request.episodeKey } ?: title.episodes.first()
                 Rows.queueFrom(title, start).map { it.file }
@@ -162,7 +162,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
         queue.map { f ->
             when (title) {
                 is Show -> title.episodes.first { it.file.key == f.key }.let { "${title.displayTitle} · ${it.code}" + (it.name?.let { n -> " · $n" } ?: "") }
-                is Movie -> title.displayTitle
+                is Movie -> title.displayTitle + (f.edition?.let { " · $it" } ?: "")
             }
         }
     }

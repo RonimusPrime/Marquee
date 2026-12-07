@@ -147,9 +147,13 @@ class LibraryRepository(
 
     private fun applyRemaps(lib: Library): Library {
         if (remaps.isEmpty() && showRemaps.isEmpty() && deletedKeys.isEmpty()) return lib
-        val moved = remaps.values.map { it.movie }
+        // A film's versions share one remap entry per key: keep the newest copy of each film once.
+        val moved = remaps.values.sortedByDescending { it.atMs }.map { it.movie }.distinctBy { it.id }
         val movedIds = moved.map { it.id }.toSet()
-        val movies = lib.movies.filterNot { it.file.key in remaps.keys || it.id in movedIds || deletedKeys.containsKey(it.file.key) } + moved
+        val movies = lib.movies.filterNot { m -> m.allFiles.any { it.key in remaps.keys } || m.id in movedIds }.mapNotNull { m ->
+            if (m.allFiles.none { deletedKeys.containsKey(it.key) }) m
+            else m.allFiles.filterNot { deletedKeys.containsKey(it.key) }.takeIf { it.isNotEmpty() }?.let { left -> m.copy(file = left.first(), versions = left.drop(1)) }
+        } + moved
         val movedShows = showRemaps.values.map { it.show }
         val showIds = showRemaps.keys + movedShows.map { it.id }
         val shows = lib.shows.filterNot { it.id in showIds } + movedShows
@@ -244,11 +248,15 @@ class LibraryRepository(
             } else {
                 val id = FilenameParser.movieId(parsed.title, parsed.year)
                 val o = overrides[id]
-                // Two files for one film (e.g. 1080p and 4K): keep the larger.
+                // Several files for one film (an edition, or 1080p and 4K) become versions of one title.
+                // The main file is the standard cut if there is one, then the largest.
                 val existing = movies[id]
-                if (existing == null || f.size > existing.file.size) {
+                if (existing == null) {
                     val meta = prevMeta[id]?.takeUnless { o != null && it.tmdbId != o.tmdbId }
                     movies[id] = Movie(id, o?.title ?: parsed.title, o?.year ?: parsed.year, f, meta)
+                } else if (existing.allFiles.none { it.key == f.key }) {
+                    val all = (existing.allFiles + f).sortedWith(compareBy<VideoFile> { it.edition != null }.thenByDescending { it.size })
+                    movies[id] = existing.copy(file = all.first(), versions = all.drop(1))
                 }
             }
         }
@@ -462,7 +470,7 @@ class LibraryRepository(
      */
     suspend fun addSubtitle(fileKey: String, language: String, bytes: ByteArray): String = withContext(Dispatchers.IO) {
         val lib = _library.value
-        val file = lib.movies.firstOrNull { it.file.key == fileKey }?.file
+        val file = lib.movies.firstNotNullOfOrNull { m -> m.allFiles.firstOrNull { it.key == fileKey } }
             ?: lib.shows.flatMap { it.episodes }.firstOrNull { it.file.key == fileKey }?.file
             ?: throw IllegalStateException("Video no longer in the library")
         fs.requireNas(file.host, "Saving downloaded subtitles")
@@ -474,7 +482,13 @@ class LibraryRepository(
         pool.writeAtomically(file.host, file.share, path, bytes)
         val updatedFile = file.copy(subtitles = file.subtitles + path)
         publish(lib.copy(
-            movies = lib.movies.map { if (it.file.key == fileKey) it.copy(file = updatedFile) else it },
+            movies = lib.movies.map { m ->
+                when {
+                    m.file.key == fileKey -> m.copy(file = updatedFile)
+                    m.versions.any { it.key == fileKey } -> m.copy(versions = m.versions.map { if (it.key == fileKey) updatedFile else it })
+                    else -> m
+                }
+            },
             shows = lib.shows.map { s -> s.copy(episodes = s.episodes.map { e -> if (e.file.key == fileKey) e.copy(file = updatedFile) else e }) },
         ))
         path
@@ -486,9 +500,12 @@ class LibraryRepository(
         fs.requireNas(f.host, "Deleting files")
         val dir = f.path.substringBeforeLast('/', "")
         val stem = f.fileName.substringBeforeLast('.')
-        val companions = pool.list(f.host, f.share, dir).filter { !it.isDirectory }.map { it.name }.filter { name ->
-            name != f.fileName && name.startsWith(stem, ignoreCase = true) &&
-                (name.length == stem.length || name[stem.length] in ".-_") &&
+        val names = pool.list(f.host, f.share, dir).filter { !it.isDirectory }.map { it.name }
+        fun matches(name: String, st: String) = name.startsWith(st, ignoreCase = true) && (name.length == st.length || name[st.length] in ".-_")
+        // A longer video stem claims its own sidecars ("Heat.Directors.Cut.en.srt" belongs to that version).
+        val longer = names.filter { FilenameParser.isVideo(it) }.map { it.substringBeforeLast('.') }.filter { it.length > stem.length }
+        val companions = names.filter { name ->
+            name != f.fileName && matches(name, stem) && longer.none { matches(name, it) } &&
                 (FilenameParser.isSubtitle(name) || FilenameParser.extension(name) in setOf("jpg", "jpeg", "png", "webp", "nfo"))
         }
         listOf(f.path) + companions.map { if (dir.isEmpty()) it else "$dir/$it" }
@@ -514,7 +531,10 @@ class LibraryRepository(
             }
             deletedKeys[f.key] = System.currentTimeMillis()
             val lib = _library.value
-            publish(lib.copy(movies = lib.movies.filterNot { it.id == movie.id }))
+            // Deleting the main file of a film with other versions keeps the film, led by the next version.
+            publish(lib.copy(movies = lib.movies.mapNotNull { m ->
+                if (m.id != movie.id) m else m.versions.firstOrNull()?.let { next -> m.copy(file = next, versions = m.versions.drop(1)) }
+            }))
         }
         if (failed.isNotEmpty()) throw IllegalStateException("Couldn't delete: ${failed.joinToString()}. Does the NAS account have write access?")
     }
@@ -659,7 +679,7 @@ class LibraryRepository(
         val target = srcs.firstOrNull() ?: throw IllegalStateException("Add a NAS folder first")
         val lib = _library.value
         val titles = (lib.movies.map { m ->
-            LibraryAudit.TitleInfo(m.displayTitle + (m.displayYear?.let { " ($it)" } ?: ""), false, m.meta?.tmdbId ?: 0, confident(m), m.file.nfo != null, listOf(m.file.path)) to m.file
+            LibraryAudit.TitleInfo(m.displayTitle + (m.displayYear?.let { " ($it)" } ?: ""), false, m.meta?.tmdbId ?: 0, confident(m), m.file.nfo != null, m.allFiles.map { it.path }) to m.file
         } + lib.shows.filter { it.episodes.isNotEmpty() }.map { s ->
             LibraryAudit.TitleInfo(s.displayTitle + (s.displayYear?.let { " ($it)" } ?: ""), true, s.meta?.tmdbId ?: 0, confident(s), s.episodes.any { it.file.nfo != null }, s.episodes.map { it.file.path }) to s.episodes.first().file
         })
@@ -709,7 +729,7 @@ class LibraryRepository(
         overridesStore.write(overrides)
     }
 
-    data class RenameResult(val movie: Movie, val oldKey: String, val oldId: String)
+    data class RenameResult(val movie: Movie, val oldKey: String, val oldId: String, val versionKeys: Map<String, String> = emptyMap())
 
     /** Lists the video's folder and plans the rename, for the preview. */
     suspend fun planRename(movie: Movie, ownFolder: Boolean): RenamePlan = withContext(Dispatchers.IO) {
@@ -719,10 +739,18 @@ class LibraryRepository(
         val dir = f.path.substringBeforeLast('/', "")
         val names = pool.list(f.host, f.share, dir).filter { !it.isDirectory }.map { it.name }
         val prefix = "$dir/".lowercase()
-        fun under(v: VideoFile) = v.host == f.host && v.share == f.share && v.key != f.key && v.path.lowercase().startsWith(prefix)
+        val mine = movie.allFiles.map { it.key }.toSet()
+        fun under(v: VideoFile) = v.host == f.host && v.share == f.share && v.key !in mine && v.path.lowercase().startsWith(prefix)
         val lib = _library.value
-        val others = dir.isNotEmpty() && (lib.movies.any { under(it.file) } || lib.shows.any { s -> s.episodes.any { under(it.file) } })
-        RenamePlanner.plan(f.path, names, src.path, movie.displayTitle, movie.displayYear, ownFolder, folderHasOtherTitles = others)
+        val others = dir.isNotEmpty() && (lib.movies.any { m -> m.allFiles.any { under(it) } } || lib.shows.any { s -> s.episodes.any { under(it.file) } })
+        fun quality(v: VideoFile) = MediaTags.parse(v.fileName).firstOrNull { it in RESOLUTIONS }
+        // Versions on another share can't be moved with a rename; they stay where they are.
+        val versions = movie.versions.filter { it.host == f.host && it.share == f.share }.map { v ->
+            val vDir = v.path.substringBeforeLast('/', "")
+            VersionInput(v.path, v.edition, quality(v), if (vDir == dir) names else pool.list(f.host, f.share, vDir).filter { !it.isDirectory }.map { it.name })
+        }
+        RenamePlanner.plan(f.path, names, src.path, movie.displayTitle, movie.displayYear, ownFolder, folderHasOtherTitles = others,
+            edition = f.edition, quality = quality(f), versions = versions)
     }
 
     /**
@@ -768,15 +796,24 @@ class LibraryRepository(
             localPoster = mapArt(f.localPoster),
             localBackdrop = mapArt(f.localBackdrop),
         )
+        val versionKeys = mutableMapOf<String, String>()
+        val newVersions = movie.versions.map { v ->
+            val to = plan.newVersionPaths[v.path] ?: return@map v
+            val moved = v.copy(key = "${v.share}/$to".lowercase(), path = to, subtitles = plan.versionSubtitles[v.path] ?: v.subtitles,
+                localPoster = mapArt(v.localPoster), localBackdrop = mapArt(v.localBackdrop))
+            versionKeys[v.key] = moved.key
+            moved
+        }
         val newId = FilenameParser.movieId(movie.displayTitle, movie.displayYear)
         overrides[movie.id]?.let { saveOverride(newId, it) }
-        val updated = movie.copy(id = newId, title = movie.displayTitle, year = movie.displayYear, file = newFile)
+        val updated = movie.copy(id = newId, title = movie.displayTitle, year = movie.displayYear, file = newFile, versions = newVersions)
+        versionKeys.keys.forEach { remaps[it] = Remap(updated, System.currentTimeMillis()) }
         remaps[f.key] = Remap(updated, System.currentTimeMillis())
         if (newId != movie.id) idRedirects[movie.id] = newId
         val lib = _library.value
         publish(lib.copy(movies = (lib.movies.filterNot { it.id == movie.id || it.id == newId } + updated)))
         logRenames(f.host, f.share, movie.displayTitle, plan.moves)
-        RenameResult(updated, f.key, movie.id)
+        RenameResult(updated, f.key, movie.id, versionKeys)
     }
 
     data class ShowRenameResult(val show: Show, val keyMap: Map<String, String>, val oldId: String)
@@ -869,6 +906,7 @@ class LibraryRepository(
         private const val TAG = "LibraryRepository"
         private const val MAX_DEPTH = 6
         const val RENAME_LOG = ".marquee/rename-log.txt"
+        private val RESOLUTIONS = setOf("4K", "1080p", "720p", "480p")
         private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp")
     }
 }

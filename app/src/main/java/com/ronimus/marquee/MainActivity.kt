@@ -30,6 +30,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
@@ -126,6 +129,37 @@ class MainActivity : ComponentActivity() {
                 CompositionLocalProvider(LocalIsTv provides isTv) {
                     val stack by vm.backStack.collectAsState()
                     val prompt by vm.prompt.collectAsState()
+                    val versionPrompt by vm.versionPrompt.collectAsState()
+                    val userState by vm.userState.collectAsState()
+                    versionPrompt?.let { vp ->
+                        val first = remember { androidx.compose.ui.focus.FocusRequester() }
+                        AlertDialog(
+                            onDismissRequest = { vm.dismissVersionPrompt() },
+                            title = { Text("Which version?") },
+                            text = {
+                                androidx.compose.foundation.layout.Column {
+                                    vp.movie.allFiles.forEachIndexed { i, f ->
+                                        val tags = com.ronimus.marquee.data.MediaTags.parse(f.fileName).take(4).joinToString(" · ")
+                                        val gb = "%.1f GB".format(f.size / 1_073_741_824.0)
+                                        val p = userState.progress[f.key]
+                                        val note = when { p?.watched == true -> " · watched"; p?.inProgress == true -> " · ${(p.fraction * 100).toInt()}% watched"; else -> "" }
+                                        TextButton(
+                                            onClick = { vm.play(vp.movie, fromStart = vp.fromStart, option = vp.option, version = f) },
+                                            modifier = (if (i == 0) Modifier.focusRequester(first) else Modifier).fillMaxWidth(),
+                                        ) {
+                                            androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth()) {
+                                                Text(f.edition ?: "Standard")
+                                                Text(listOf(tags, gb).filter { it.isNotBlank() }.joinToString(" · ") + note, fontSize = 12.sp, color = Color.Gray)
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            confirmButton = {},
+                            dismissButton = { TextButton(onClick = { vm.dismissVersionPrompt() }) { Text("Cancel") } },
+                        )
+                        LaunchedEffect(vp) { runCatching { first.requestFocus() } }
+                    }
                     val message by vm.message.collectAsState()
 
                     // Back at the top level asks before leaving, so a stray press doesn't close Marquee.

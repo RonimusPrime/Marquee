@@ -49,6 +49,8 @@ data class VideoFile(
     /** A .nfo describing this movie (or, for TV, the show's tvshow.nfo), path within the share. */
     val nfo: String? = null,
 ) {
+    /** "Director's Cut", "Extended"… read from the file name; null for the standard cut. */
+    val edition: String? get() = com.ronimus.marquee.data.FilenameParser.edition(path.substringAfterLast('/'))
     val fileName: String get() = path.substringAfterLast('/')
 }
 
@@ -101,7 +103,11 @@ data class Movie(
     override val year: Int?,
     val file: VideoFile,
     override val meta: Meta? = null,
+    /** Other copies of the same film: editions (Director's Cut, Extended…) or other qualities. */
+    val versions: List<VideoFile> = emptyList(),
 ) : Title {
+    val allFiles: List<VideoFile> get() = listOf(file) + versions
+    fun fileFor(key: String?): VideoFile = key?.let { k -> allFiles.firstOrNull { it.key == k } } ?: file
     override val addedMs: Long get() = file.modifiedMs
     override val localPoster: String? get() = file.localPoster
     override val localBackdrop: String? get() = file.localBackdrop

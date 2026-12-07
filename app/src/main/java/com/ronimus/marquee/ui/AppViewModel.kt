@@ -328,7 +328,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setWatched(title: Title, watched: Boolean) {
         val keys = when (title) {
-            is Movie -> listOf(title.file.key)
+            is Movie -> title.allFiles.map { it.key }
             is Show -> title.episodes.map { it.file.key }
         }
         c.userState.setWatched(keys, watched)
@@ -556,7 +556,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Renames on the NAS, then carries progress and My List over to the new names. Returns the new title id. */
     suspend fun executeRename(movie: Movie, plan: RenamePlan): String {
         val r = c.library.executeRename(movie, plan)
-        c.userState.migrate(r.oldKey, r.movie.file.key, r.oldId, r.movie.id)
+        // One call for every version's key, so My List moves once (a second migrate would copy its tombstone).
+        c.userState.migrateMany(mapOf(r.oldKey to r.movie.file.key) + r.versionKeys, r.oldId, r.movie.id)
         if (r.oldId != r.movie.id) _backStack.update { stack -> stack.map { if (it is Screen.Details && it.titleId == r.oldId) Screen.Details(r.movie.id) else it } }
         return r.movie.id
     }
@@ -564,16 +565,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // --- playback
 
     /** Resolves what Play means for [title] and starts it with the user's default player (or [option]). */
-    fun play(title: Title, episode: Episode? = null, fromStart: Boolean = false, option: PlayerOption? = null) {
+    fun play(title: Title, episode: Episode? = null, fromStart: Boolean = false, option: PlayerOption? = null, version: VideoFile? = null) {
         val target = Rows.playTarget(title, userState.value)
+        // A film with several versions asks which one, unless we're resuming the one watched last.
+        if (title is Movie && title.versions.isNotEmpty() && version == null && (fromStart || target.startMs == 0L)) {
+            _versionPrompt.value = VersionPrompt(title, fromStart, option)
+            return
+        }
+        _versionPrompt.value = null
         val ep = episode ?: target.episode
         val start = when {
             fromStart -> 0L
             episode != null -> userState.value.progress[episode.file.key]?.takeIf { it.inProgress }?.positionMs ?: 0L
+            version != null -> userState.value.progress[version.key]?.takeIf { it.inProgress }?.positionMs ?: 0L
             else -> target.startMs
         }
-        start(PlayRequest(title.id, ep?.file?.key, start), option ?: settings.value.defaultPlayer(), reason = null)
+        // For films the request's key names the version (episodes use it for the episode).
+        val key = ep?.file?.key ?: (version ?: target.movieFile)?.key
+        start(PlayRequest(title.id, key, start), option ?: settings.value.defaultPlayer(), reason = null)
     }
+
+    data class VersionPrompt(val movie: Movie, val fromStart: Boolean, val option: PlayerOption?)
+    private val _versionPrompt = MutableStateFlow<VersionPrompt?>(null)
+    val versionPrompt: StateFlow<VersionPrompt?> = _versionPrompt.asStateFlow()
+    fun dismissVersionPrompt() { _versionPrompt.value = null }
 
     fun start(request: PlayRequest, option: PlayerOption, reason: String?, remember: Boolean = false) {
         _prompt.value = null
@@ -665,7 +680,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun fileFor(request: PlayRequest): VideoFile? = when (val t = library.value.find(request.titleId)) {
-        is Movie -> t.file
+        is Movie -> t.fileFor(request.episodeKey)
         is Show -> t.episodes.firstOrNull { it.file.key == request.episodeKey }?.file ?: t.episodes.firstOrNull()?.file
         null -> null
     }

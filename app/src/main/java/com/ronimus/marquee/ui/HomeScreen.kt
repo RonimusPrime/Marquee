@@ -370,7 +370,7 @@ private fun ShelfList(
 fun isWatched(t: Title, state: UserState): Boolean = Rows.watched(t, state)
 
 fun progressFor(t: Title, state: UserState): Float? = when (t) {
-    is Movie -> state.progress[t.file.key]?.takeIf { it.inProgress }?.fraction
+    is Movie -> Rows.latestMovieProgress(t, state)?.second?.takeIf { it.inProgress }?.fraction
     is Show -> Rows.nextUp(t, state).let { state.progress[it.file.key]?.takeIf { p -> p.inProgress }?.fraction }
 }
 

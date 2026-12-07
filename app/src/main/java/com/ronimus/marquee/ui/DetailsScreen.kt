@@ -289,8 +289,13 @@ private fun Badges(title: Title) {
         is Movie -> MediaTags.parse(title.file.fileName)
         is Show -> title.episodes.firstOrNull()?.let { MediaTags.parse(it.file.fileName) }.orEmpty()
     }
-    if (tags.isEmpty()) return
-    Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) { tags.forEach { Chip(it, outlined = false) } }
+    // Several versions: name them all, so it's clear Play will ask.
+    val versions = (title as? Movie)?.takeIf { it.versions.isNotEmpty() }?.allFiles?.map { it.edition ?: "Standard" }.orEmpty()
+    if (tags.isEmpty() && versions.isEmpty()) return
+    Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (versions.isNotEmpty()) Chip("${versions.size} versions: ${versions.joinToString(", ")}", outlined = true)
+        tags.forEach { Chip(it, outlined = false) }
+    }
 }
 
 @Composable

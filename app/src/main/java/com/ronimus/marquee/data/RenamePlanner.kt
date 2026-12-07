@@ -9,17 +9,25 @@ data class RenamePlan(
     val newSubtitles: List<String>,
     /** Old artwork path → new path, for patching stored smb:// URIs. */
     val artworkMap: Map<String, String>,
+    /** Other versions of the film: old video path → new video path. */
+    val newVersionPaths: Map<String, String> = emptyMap(),
+    /** Other versions: old video path → its subtitle paths after the move. */
+    val versionSubtitles: Map<String, List<String>> = emptyMap(),
 ) {
     val isNoOp: Boolean get() = moves.isEmpty()
 }
 
+/** Another copy of the same film (an edition or another quality) that moves along with it. */
+data class VersionInput(val path: String, val edition: String?, val quality: String?, val dirEntries: List<String>)
+
 /**
  * Plans renaming a movie's files to "Title (Year)" — video, sidecar subtitles and matching
- * artwork — optionally inside a "Title (Year)" folder. Pure, so it can be previewed and tested;
- * [MovieRenamer] executes it. Never plans an overwrite: callers check targets don't exist.
+ * artwork — optionally inside a "Title (Year)" folder. Other versions become
+ * "Title (Year) {edition-Director's Cut}.mkv" (the Plex convention, which Marquee reads back) in the
+ * same folder. Pure, so it can be previewed and tested. Never plans an overwrite: callers check targets.
  */
 object RenamePlanner {
-    private val ILLEGAL = Regex("""[<>:"/\\|?*\x00-\x1F]""")
+    private val ILLEGAL = Regex("""[<>:"/\\|?*\x00-\x1F{}]""")
     private val ARTWORK_EXT = setOf("jpg", "jpeg", "png", "webp")
     /** Same-stem files that travel with the video but aren't artwork (no URI patching needed). */
     private val OTHER_SIDECAR_EXT = setOf("nfo")
@@ -27,6 +35,40 @@ object RenamePlanner {
     fun baseName(title: String, year: Int?): String {
         val clean = title.replace(ILLEGAL, " ").replace(Regex("""\s+"""), " ").trim().trimEnd('.', ' ')
         return if (year != null) "$clean ($year)" else clean
+    }
+
+    /**
+     * Names that keep every version apart: its edition; if two share one (or both have none), the
+     * quality is added; failing that a number. The main file keeps the plain name when it has no edition.
+     */
+    fun versionLabels(items: List<Pair<String?, String?>>): List<String?> {
+        val taken = mutableSetOf<String?>()
+        return items.map { (edition, quality) ->
+            var label = edition?.replace(ILLEGAL, " ")?.replace(Regex("""\s+"""), " ")?.trim()?.ifEmpty { null }
+            if (label in taken) label = listOfNotNull(label, quality).joinToString(" ").ifEmpty { null }
+            val stem = label
+            var n = 2
+            while (label in taken) { label = if (stem == null) "Version $n" else "$stem $n"; n++ }
+            taken += label
+            label
+        }
+    }
+
+    private fun isSidecar(name: String) =
+        FilenameParser.isSubtitle(name) || FilenameParser.extension(name).lowercase().let { it in ARTWORK_EXT || it in OTHER_SIDECAR_EXT }
+
+    /**
+     * Sidecars of [fileName]: same stem followed by '.', '-', '_' or nothing ("Old.en.srt", "Old-poster.jpg"),
+     * unless a longer video stem in the folder claims them ("Heat.Directors.Cut.en.srt" isn't "Heat"'s).
+     */
+    private fun companionsOf(fileName: String, entries: List<String>): List<String> {
+        val stem = fileName.substringBeforeLast('.')
+        val stems = entries.filter { FilenameParser.isVideo(it) }.map { it.substringBeforeLast('.') }
+        fun matches(name: String, st: String) = name.startsWith(st, ignoreCase = true) && (name.length == st.length || name[st.length] in ".-_")
+        return entries.filter { name ->
+            name != fileName && isSidecar(name) && matches(name, stem) &&
+                stems.none { other -> other.length > stem.length && matches(name, other) }
+        }
     }
 
     /**
@@ -43,24 +85,23 @@ object RenamePlanner {
         ownFolder: Boolean,
         /** True when another title lives anywhere under this video's folder (e.g. a category folder): never rename it. */
         folderHasOtherTitles: Boolean = false,
+        edition: String? = null,
+        quality: String? = null,
+        versions: List<VersionInput> = emptyList(),
     ): RenamePlan {
         val base = baseName(title, year)
         require(base.isNotBlank()) { "Title is empty" }
         val dir = videoPath.substringBeforeLast('/', "")
         val fileName = videoPath.substringAfterLast('/')
-        val stem = fileName.substringBeforeLast('.')
         val ext = fileName.substringAfterLast('.', "")
         val root = sourceRoot.trim('/')
+        val labels = versionLabels(listOf(edition to quality) + versions.map { it.edition to it.quality })
+        fun fileBase(label: String?) = if (label == null) base else "$base {edition-$label}"
 
-        val videosHere = dirEntries.count { FilenameParser.isVideo(it) }
+        // Versions sitting in the same folder don't stop it counting as the film's own folder.
+        val siblingNames = versions.filter { it.path.substringBeforeLast('/', "") == dir }.map { it.path.substringAfterLast('/') }.toSet()
+        val videosHere = dirEntries.count { FilenameParser.isVideo(it) && it !in siblingNames }
         val aloneInFolder = videosHere == 1 && dir.isNotEmpty() && !dir.equals(root, ignoreCase = true) && !folderHasOtherTitles
-
-        // Files belonging to this movie: same stem followed by '.', '-', '_' or nothing (e.g. "Old.en.srt", "Old-poster.jpg").
-        val companions = dirEntries.filter { name ->
-            name != fileName && name.startsWith(stem, ignoreCase = true) &&
-                (name.length == stem.length || name[stem.length] in ".-_") &&
-                (FilenameParser.isSubtitle(name) || FilenameParser.extension(name).lowercase().let { it in ARTWORK_EXT || it in OTHER_SIDECAR_EXT })
-        }
 
         val moves = mutableListOf<FileMove>()
         // Where the files end up, and whether the whole folder moves with them.
@@ -74,33 +115,49 @@ object RenamePlanner {
             }
             else -> if (dir.isEmpty()) base else "$dir/$base"
         }
-        // After a folder rename, files are addressed by their new parent.
-        val currentDir = if (ownFolder && aloneInFolder) targetDir else dir
+        // After a folder rename, files in that folder are addressed by their new parent.
+        val folderMoved = ownFolder && aloneInFolder
         fun join(d: String, n: String) = if (d.isEmpty()) n else "$d/$n"
 
-        val newVideo = join(targetDir, "$base.$ext")
-        val oldVideoNow = join(currentDir, fileName)
-        if (oldVideoNow != newVideo) moves += FileMove(oldVideoNow, newVideo)
-
-        val subs = mutableListOf<String>()
         val art = mutableMapOf<String, String>()
-        for (c in companions) {
-            val suffix = c.substring(stem.length) // ".en.srt", "-poster.jpg"
-            val target = join(targetDir, base + suffix)
-            val now = join(currentDir, c)
-            if (now != target) moves += FileMove(now, target)
-            when {
-                FilenameParser.isSubtitle(c) -> subs += target
-                FilenameParser.extension(c).lowercase() in OTHER_SIDECAR_EXT -> {}
-                else -> art[join(dir, c)] = target
+        /** Moves one video and its sidecars; returns (new video path, new subtitle paths). */
+        fun moveVideo(path: String, entries: List<String>, newBase: String): Pair<String, List<String>> {
+            val vDir = path.substringBeforeLast('/', "")
+            val name = path.substringAfterLast('/')
+            val stem = name.substringBeforeLast('.')
+            val nowDir = if (folderMoved && vDir == dir) targetDir else vDir
+            val vExt = name.substringAfterLast('.', "")
+            val newVideo = join(targetDir, "$newBase.$vExt")
+            if (join(nowDir, name) != newVideo) moves += FileMove(join(nowDir, name), newVideo)
+            val subs = mutableListOf<String>()
+            for (c in companionsOf(name, entries)) {
+                val target = join(targetDir, newBase + c.substring(stem.length))
+                if (join(nowDir, c) != target) moves += FileMove(join(nowDir, c), target)
+                when {
+                    FilenameParser.isSubtitle(c) -> subs += target
+                    FilenameParser.extension(c).lowercase() in OTHER_SIDECAR_EXT -> {}
+                    else -> art[join(vDir, c)] = target
+                }
             }
+            return newVideo to subs
+        }
+
+        val (newVideo, subs) = moveVideo(videoPath, dirEntries, fileBase(labels[0]))
+        val newVersionPaths = mutableMapOf<String, String>()
+        val versionSubs = mutableMapOf<String, List<String>>()
+        versions.forEachIndexed { i, v ->
+            val (p, vs) = moveVideo(v.path, v.dirEntries, fileBase(labels[i + 1]))
+            newVersionPaths[v.path] = p
+            versionSubs[v.path] = vs
         }
         // Folder-level art (poster.jpg, fanart.jpg) follows a renamed folder automatically.
-        if (ownFolder && aloneInFolder) {
-            dirEntries.filter { it !in companions && it != fileName && FilenameParser.extension(it) in ARTWORK_EXT }
+        if (folderMoved) {
+            val claimed = (listOf(fileName) + siblingNames).flatMap { companionsOf(it, dirEntries) + it }.toSet()
+            dirEntries.filter { it !in claimed && FilenameParser.extension(it) in ARTWORK_EXT }
                 .forEach { art[join(dir, it)] = join(targetDir, it) }
         }
-        return RenamePlan(moves, newVideo, subs, art)
+        check(moves.map { it.to.lowercase() }.toSet().size == moves.size) { "Two files would get the same name" }
+        return RenamePlan(moves, newVideo, subs, art, newVersionPaths, versionSubs)
     }
 }
 

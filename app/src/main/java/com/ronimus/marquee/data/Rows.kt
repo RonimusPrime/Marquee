@@ -7,6 +7,7 @@ import com.ronimus.marquee.model.Progress
 import com.ronimus.marquee.model.Show
 import com.ronimus.marquee.model.Title
 import com.ronimus.marquee.model.UserState
+import com.ronimus.marquee.model.VideoFile
 
 enum class HomeTab { HOME, MOVIES, SHOWS, MY_LIST }
 
@@ -32,11 +33,15 @@ data class MovieCollection(val id: String, val name: String, val poster: String?
 }
 
 /** What "Play" means for a title right now: the file and where to start. */
-data class PlayTarget(val title: Title, val episode: Episode?, val startMs: Long) {
-    val file get() = episode?.file ?: (title as Movie).file
+data class PlayTarget(val title: Title, val episode: Episode?, val startMs: Long, val movieFile: VideoFile? = null) {
+    val file get() = episode?.file ?: movieFile ?: (title as Movie).file
 }
 
 object Rows {
+    /** The version of a film played most recently, with its progress. */
+    fun latestMovieProgress(m: Movie, state: UserState): Pair<VideoFile, Progress>? =
+        m.allFiles.mapNotNull { f -> state.progress[f.key]?.let { f to it } }.maxByOrNull { it.second.updatedMs }
+
     const val WATCHED_FRACTION = 0.92f
     private const val ROW_LIMIT = 40
     private val ALWAYS_SHOWN_GENRES = setOf("Documentary", "Animation")
@@ -111,7 +116,7 @@ object Rows {
             .sortedByDescending { it.value }.map { it.key }
 
     fun watched(t: Title, state: UserState): Boolean = when (t) {
-        is Movie -> state.progress[t.file.key]?.watched == true
+        is Movie -> t.allFiles.any { state.progress[it.key]?.watched == true }
         is Show -> t.episodes.all { state.progress[it.file.key]?.watched == true }
     }
 
@@ -170,7 +175,7 @@ object Rows {
         pool.mapNotNull { t ->
             val gone = state.dismissed[t.id]?.takeIf { it.on }?.updatedMs ?: 0L
             when (t) {
-                is Movie -> state.progress[t.file.key]?.takeIf { it.inProgress && it.updatedMs > gone }?.let { t to it.updatedMs }
+                is Movie -> latestMovieProgress(t, state)?.second?.takeIf { it.inProgress && it.updatedMs > gone }?.let { t to it.updatedMs }
                 is Show -> {
                     val last = lastActivity(t, state) ?: return@mapNotNull null
                     val (ep, p) = last
@@ -185,8 +190,9 @@ object Rows {
 
     fun playTarget(title: Title, state: UserState): PlayTarget = when (title) {
         is Movie -> {
-            val p = state.progress[title.file.key]
-            PlayTarget(title, null, if (p?.inProgress == true) p.positionMs else 0L)
+            // Resume whichever version was watched last.
+            val (f, p) = latestMovieProgress(title, state) ?: (title.file to null)
+            PlayTarget(title, null, if (p?.inProgress == true) p.positionMs else 0L, f)
         }
         is Show -> {
             val ep = nextUp(title, state)

@@ -34,6 +34,36 @@ object FilenameParser {
             """imax|internal|limited|multi|subbed|dubbed|complete)\b.*$""",
     )
 
+    // Spelled-out editions, most specific first. Only searched after the year, so a film titled
+    // "The Final Cut (2004)" isn't mistaken for an edition.
+    private val EDITIONS: List<Pair<Regex, String>> = listOf(
+        "director'?s[ ._-]?cut" to "Director's Cut",
+        "final[ ._-]?cut" to "Final Cut",
+        "extended[ ._-]?(?:cut|edition|version)?" to "Extended",
+        "ultimate[ ._-]?(?:cut|edition)" to "Ultimate Edition",
+        "special[ ._-]?edition" to "Special Edition",
+        "collector'?s[ ._-]?edition" to "Collector's Edition",
+        "(?:\\d+(?:th|st|nd|rd)[ ._-]?)?anniversary[ ._-]?edition" to "Anniversary Edition",
+        "criterion(?:[ ._-]?collection)?" to "Criterion",
+        "theatrical(?:[ ._-]?(?:cut|version|edition))?" to "Theatrical",
+        "unrated(?:[ ._-]?(?:cut|edition))?" to "Unrated",
+        "uncut" to "Uncut",
+        "redux" to "Redux",
+        "open[ ._-]?matte" to "Open Matte",
+        "imax(?:[ ._-]?edition)?" to "IMAX",
+        "remastered" to "Remastered",
+    ).map { (p, label) -> Regex("(?i)(?<![a-z])$p(?![a-z])") to label }
+    private val EDITION_TAG = Regex("""(?i)\{edition-([^}]+)\}""")
+
+    /** The edition named in a file name: a Plex-style {edition-…} tag, or a spelled-out one after the year. */
+    fun edition(fileName: String): String? {
+        EDITION_TAG.find(fileName)?.let { return it.groupValues[1].trim().ifEmpty { null } }
+        val stem = fileName.substringBeforeLast('.').replace(Regex("""[._]"""), " ")
+        val year = YEAR.findAll(stem).lastOrNull() ?: return null
+        val tail = stem.substring(year.range.last + 1)
+        return EDITIONS.firstOrNull { (r, _) -> r.containsMatchIn(tail) }?.second
+    }
+
     fun extension(name: String): String = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
     fun isVideo(name: String): Boolean = extension(name) in VIDEO_EXTENSIONS
     fun isSubtitle(name: String): Boolean = extension(name) in SUBTITLE_EXTENSIONS
@@ -44,6 +74,7 @@ object FilenameParser {
         val fileName = segments.lastOrNull() ?: return ParsedName("", null)
         val folders = segments.dropLast(1)
         val stem = fileName.substringBeforeLast('.')
+            .replace(Regex("""[._]"""), " ")
 
         episodeFrom(stem, folders, preferEpisode)?.let { return it }
 

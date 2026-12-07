@@ -6,6 +6,30 @@ import org.junit.Test
 
 class RenamePlannerTest {
 
+    @Test fun versionsShareTheFolderWithEditionNames() {
+        val entries = listOf("heat.1995.1080p.mkv", "heat.1995.1080p.en.srt", "heat.1995.directors.cut.2160p.mkv", "heat.1995.directors.cut.2160p.en.srt", "poster.jpg")
+        val plan = RenamePlanner.plan(
+            videoPath = "Movies/heat/heat.1995.1080p.mkv", dirEntries = entries, sourceRoot = "Movies",
+            title = "Heat", year = 1995, ownFolder = true, edition = null, quality = "1080p",
+            versions = listOf(VersionInput("Movies/heat/heat.1995.directors.cut.2160p.mkv", "Director's Cut", "4K", entries)),
+        )
+        assertEquals(listOf(
+            FileMove("Movies/heat", "Movies/Heat (1995)", isFolder = true),
+            FileMove("Movies/Heat (1995)/heat.1995.1080p.mkv", "Movies/Heat (1995)/Heat (1995).mkv"),
+            FileMove("Movies/Heat (1995)/heat.1995.1080p.en.srt", "Movies/Heat (1995)/Heat (1995).en.srt"),
+            FileMove("Movies/Heat (1995)/heat.1995.directors.cut.2160p.mkv", "Movies/Heat (1995)/Heat (1995) {edition-Director's Cut}.mkv"),
+            FileMove("Movies/Heat (1995)/heat.1995.directors.cut.2160p.en.srt", "Movies/Heat (1995)/Heat (1995) {edition-Director's Cut}.en.srt"),
+        ), plan.moves)
+        assertEquals("Movies/Heat (1995)/Heat (1995) {edition-Director's Cut}.mkv", plan.newVersionPaths["Movies/heat/heat.1995.directors.cut.2160p.mkv"])
+        assertEquals("Director's Cut", FilenameParser.edition("Heat (1995) {edition-Director's Cut}.mkv"))
+        assertEquals("Heat", FilenameParser.parse("Movies/Heat (1995)/Heat (1995) {edition-Director's Cut}.mkv", false).title)
+    }
+
+    @Test fun twoStandardCopiesAreToldApartByQuality() {
+        assertEquals(listOf(null, "4K", "Extended", "Extended 4K", "Version 2"),
+            RenamePlanner.versionLabels(listOf(null to "1080p", null to "4K", "Extended" to "1080p", "Extended" to "4K", null to null)))
+    }
+
     @Test fun categoryFolderIsNeverRenamed() {
         val plan = RenamePlanner.plan(
             videoPath = "Movies/Action/heat.mkv", dirEntries = listOf("heat.mkv"),
