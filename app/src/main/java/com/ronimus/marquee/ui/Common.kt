@@ -55,6 +55,43 @@ val Surface = Color(0xFF141414)
 val SurfaceRaised = Color(0xFF232323)
 val TextDim = Color(0xFFB3B3B3)
 
+/**
+ * One motion for all scrolling: a critically damped spring. Unlike a fixed-length tween it keeps its
+ * velocity when a new focus request arrives mid-scroll (holding the D-pad), so it glides instead of
+ * restarting on every step.
+ */
+val Glide: androidx.compose.animation.core.AnimationSpec<Float> =
+    androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 260f)
+
+/**
+ * Default scroll-to-focus for lists and grids on TV: don't move while the focused item sits comfortably
+ * inside the view; otherwise bring it in with a margin so it never hugs the screen edge.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+object SmoothBringIntoView : androidx.compose.foundation.gestures.BringIntoViewSpec {
+    override val scrollAnimationSpec: androidx.compose.animation.core.AnimationSpec<Float> get() = Glide
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+        val margin = containerSize * 0.12f
+        val trailing = offset + size
+        return when {
+            offset >= margin && trailing <= containerSize - margin -> 0f
+            size > containerSize - 2 * margin -> offset - (containerSize - size) / 2
+            offset < margin -> offset - margin
+            else -> trailing - (containerSize - margin)
+        }
+    }
+}
+
+/** Material "shuffle" glyph (Apache-2.0 icon path); the core icon set doesn't include it. */
+val ShuffleIcon: androidx.compose.ui.graphics.vector.ImageVector by lazy {
+    androidx.compose.ui.graphics.vector.ImageVector.Builder("Shuffle", 24.dp, 24.dp, 24f, 24f).addPath(
+        androidx.compose.ui.graphics.vector.PathParser().parsePathString(
+            "M10.59,9.17L5.41,4 4,5.41l5.17,5.17 1.42,-1.41zM14.5,4l2.04,2.04L4,18.59 5.41,20 17.96,7.46 20,9.5L20,4h-5.5zM14.83,13.41l-1.41,1.41 3.13,3.13L14.5,20L20,20v-5.5l-2.04,2.04 -3.13,-3.13z",
+        ).toNodes(),
+        fill = androidx.compose.ui.graphics.SolidColor(Color.White),
+    ).build()
+}
+
 /** True on Android TV / Google TV; drives D-pad layout versus touch layout. */
 val LocalIsTv = staticCompositionLocalOf { false }
 
@@ -92,7 +129,8 @@ fun Focusable(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    val scale by animateFloatAsState(if (focused) focusScale else 1f, label = "focusScale")
+    val scale by animateFloatAsState(if (focused) focusScale else 1f,
+        androidx.compose.animation.core.spring(dampingRatio = 0.85f, stiffness = 500f), label = "focusScale")
     Box(
         modifier
             .scale(scale)

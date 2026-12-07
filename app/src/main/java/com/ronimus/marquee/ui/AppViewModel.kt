@@ -631,6 +631,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Opens a random film you haven't watched (any film if you've seen them all). */
+    fun surpriseMe() {
+        val st = userState.value
+        val movies = c.library.library.value.movies
+        val unseen = movies.filter { m -> m.allFiles.none { st.progress[it.key]?.watched == true } && !st.isHidden(m.id) }
+        val pick = (unseen.ifEmpty { movies }).randomOrNull() ?: run { _message.value = "No films in the library yet"; return }
+        navigate(Screen.Details(pick.id))
+    }
+
     fun stopOrganize() { organizeStop = true }
     fun dismissOrganize() { if (organizeJob?.isActive != true) _organizeUi.value = OrganizeUi.Idle }
 

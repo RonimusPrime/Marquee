@@ -131,7 +131,7 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
                         }
                         Column(Modifier.padding(start = 20.dp).weight(1f)) {
                             Text(title.displayTitle, color = Color.White, fontSize = sized(24.sp, 30.sp, 36.sp), fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            FactsLine(title)
+                            FactsLine(title, target)
                             Badges(title)
                             title.meta?.tagline?.let { Text(it, color = Color(0xFFEEEEEE), fontStyle = FontStyle.Italic, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp)) }
                             title.meta?.overview?.takeIf { it.isNotBlank() }?.let {
@@ -139,7 +139,14 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
                             }
                         }
                     }
+                    // Next film in its collection by year, preferring one you haven't watched.
+                    val nextInSeries = remember(collection, title, state) {
+                        val y = title.displayYear ?: 0
+                        collection?.titles?.filter { it.id != title.id && (it.displayYear ?: 0) > y }?.sortedBy { it.displayYear ?: 0 }
+                            ?.let { later -> later.firstOrNull { !isWatched(it, state) } ?: later.firstOrNull() }
+                    }
                     ActionStrip(vm, title, target, settings.defaultPlayer(), settings.externalOption(), state, playFocus, context,
+                        nextInSeries = nextInSeries,
                         onCollect = { collecting = true },
                         onDelete = if (title is Movie) ({
                             scope.launch {
@@ -269,11 +276,18 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
 }
 
 @Composable
-private fun FactsLine(title: Title) {
+private fun FactsLine(title: Title, target: PlayTarget) {
     val meta = title.meta
+    val context = LocalContext.current
     Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         title.displayYear?.let { Text(it.toString(), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
         meta?.runtimeMin?.let { Text(if (it >= 60) "${it / 60}h ${it % 60}m" else "${it}m", color = Color.White, fontSize = 15.sp) }
+        // "Ends at 9:42 PM" if started now (or resumed from where you left off).
+        if (title is Movie) meta?.runtimeMin?.takeIf { it > 0 }?.let { min ->
+            val left = (min * 60_000L - target.startMs).coerceAtLeast(60_000L)
+            val endsAt = android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(System.currentTimeMillis() + left))
+            Text("Ends at $endsAt", color = TextDim, fontSize = 15.sp)
+        }
         if (title is Show) Text("${title.seasons.size} season(s) · ${title.episodes.size} episodes", color = Color.White, fontSize = 15.sp)
         meta?.rating?.let { Text("★ %.1f".format(it), color = Color.White, fontSize = 15.sp) }
         meta?.certification?.let { Chip(it, outlined = true) }
@@ -320,6 +334,7 @@ private fun ActionStrip(
     state: UserState,
     playFocus: FocusRequester,
     context: Context,
+    nextInSeries: Title? = null,
     onCollect: () -> Unit = {},
     onDelete: (() -> Unit)? = null,
     onFix: () -> Unit,
@@ -344,6 +359,10 @@ private fun ActionStrip(
                 vm.dismissFromContinue(title.id)
                 vm.showMessage("Removed from Continue Watching. Playing it again brings it back.")
             })
+        }
+        if (nextInSeries != null) item {
+            ActionButton("Next: ${nextInSeries.displayTitle}" + (nextInSeries.displayYear?.let { " ($it)" } ?: ""), null,
+                { vm.navigate(Screen.Details(nextInSeries.id)) })
         }
         if (trailer != null) item { ActionButton("Trailer", null, { openTrailer(context, trailer) }) }
         item { ActionButton("Select Player", null, { vm.play(title, option = PlayerOption(PlayerChoice.ASK)) }) }

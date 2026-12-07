@@ -41,6 +41,8 @@ object FilenameParser {
     private val EDITIONS: List<Pair<Regex, String>> = listOf(
         "director'?s[ ._-]?cut" to "Director's Cut",
         "final[ ._-]?cut" to "Final Cut",
+        "legacy[ ._-]?cut" to "Legacy Cut",
+        "assembly[ ._-]?cut" to "Assembly Cut",
         "extended[ ._-]?(?:cut|edition|version)?" to "Extended",
         "ultimate[ ._-]?(?:cut|edition)" to "Ultimate Edition",
         "special[ ._-]?edition" to "Special Edition",
@@ -149,7 +151,7 @@ object FilenameParser {
     // phrases: "The Final Cut" and "Uncut Gems" are films, so those words aren't stripped here.
     private val TRAILING_EDITION = Regex(
         """(?i)\s+(director'?s cut|extended(?: cut| edition| version)?|unrated(?: cut| edition)?|ultimate (?:cut|edition)|special edition|""" +
-            """theatrical (?:cut|version)|remastered|collector'?s edition|anniversary edition)\s*$""")
+            """theatrical (?:cut|version)|remastered|collector'?s edition|anniversary edition|legacy cut|assembly cut)\s*$""")
 
     private fun stripTrailingEdition(title: String): String {
         var t = title.trim()

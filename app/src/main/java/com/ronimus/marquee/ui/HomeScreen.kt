@@ -2,6 +2,9 @@
 
 package com.ronimus.marquee.ui
 
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.gestures.animateScrollBy
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -102,8 +105,17 @@ fun HomeScreen(vm: AppViewModel, tab: HomeTab) {
             Rows.build(Library(library.movies.filter { it.id in ids }, library.shows.filter { it.id in ids }), state, tab)
         }
     }
-    var hero by remember(tab) { mutableStateOf<Title?>(null) }
-    val heroTitle = hero ?: rows.firstOrNull()?.items?.firstOrNull()
+    // The hero follows focus only once it settles: updating it on every D-pad step redrew all of Home
+    // and started a backdrop load per step, which is what made scrolling feel stiff. Only the hero
+    // composables read heroState, so a change redraws just them.
+    val heroState = remember(tab) { mutableStateOf<Title?>(null) }
+    val pendingHero = remember(tab) { mutableStateOf<Title?>(null) }
+    LaunchedEffect(tab) {
+        androidx.compose.runtime.snapshotFlow { pendingHero.value }.collectLatest { t ->
+            if (t != null) { kotlinx.coroutines.delay(220); heroState.value = t }
+        }
+    }
+    val heroTitle = rows.firstOrNull()?.items?.firstOrNull()
     val open: (Title) -> Unit = { vm.navigate(Screen.Details(it.id)) }
     val collections = remember(library, state, tab, genre, watch) {
         if ((tab == HomeTab.HOME || tab == HomeTab.MOVIES) && genre == null && watch == WatchFilter.ALL) Rows.collections(library, state) else emptyList()
@@ -152,10 +164,10 @@ fun HomeScreen(vm: AppViewModel, tab: HomeTab) {
                     val heroH = if (tab == HomeTab.HOME) maxHeight * 0.45f else 0.dp
                     val cardH = ((maxHeight - heroH) * 0.62f).coerceIn(140.dp, 320.dp)
                     val tvCard = (cardH.value / 1.5f).toInt()
-                    if (tab == HomeTab.HOME) TvHeroBackdrop(heroTitle)
+                    if (tab == HomeTab.HOME) TvHeroBackdrop(heroState, heroTitle)
                     Column(Modifier.fillMaxSize()) {
-                        if (tab == HomeTab.HOME) TvHeroText(heroTitle, state, heroH)
-                        ShelfList(rows, state, cardWidth = tvCard, onOpen = open, onFocused = { hero = it },
+                        if (tab == HomeTab.HOME) TvHeroText(heroState, heroTitle, state, heroH)
+                        ShelfList(rows, state, cardWidth = tvCard, onOpen = open, onFocused = { pendingHero.value = it },
                             contentPadding = PaddingValues(bottom = TV_SAFE_V), requestInitialFocus = true,
                             collections = collections, onOpenCollection = openCollection)
                     }
@@ -309,6 +321,7 @@ private fun ShelfList(
     val pivotPx = with(density) { 44.dp.toPx() }
     val rowSpec = remember(pivotPx) {
         object : androidx.compose.foundation.gestures.BringIntoViewSpec {
+            override val scrollAnimationSpec: androidx.compose.animation.core.AnimationSpec<Float> get() = Glide
             override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = offset - pivotPx
         }
     }
@@ -322,7 +335,13 @@ private fun ShelfList(
     @Composable
     fun Snap(index: Int, content: @Composable () -> Unit) {
         if (!isTv) { content(); return }
-        Box(Modifier.onFocusChanged { if (it.hasFocus) scope.launch { listState.animateScrollToItem(index) } }) {
+        Box(Modifier.onFocusChanged {
+            if (it.hasFocus) scope.launch {
+                // Glide to the row when it's on screen; jump only when it isn't laid out yet.
+                val info = listState.layoutInfo.visibleItemsInfo.firstOrNull { v -> v.index == index }
+                if (info != null) listState.animateScrollBy(info.offset.toFloat(), Glide) else listState.animateScrollToItem(index)
+            }
+        }) {
             androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides rowSpec) { content() }
         }
     }
@@ -417,6 +436,7 @@ private fun TvNavRail(vm: AppViewModel, tab: HomeTab) {
         RailIcon(Icons.AutoMirrored.Filled.List, "Shows", tab == HomeTab.SHOWS) { vm.setTab(HomeTab.SHOWS) }
         RailIcon(Icons.Filled.Star, "My List", tab == HomeTab.MY_LIST) { vm.setTab(HomeTab.MY_LIST) }
         Spacer(Modifier.weight(1f))
+        RailIcon(ShuffleIcon, "Surprise me", false) { vm.surpriseMe() }
         RailIcon(Icons.Filled.Refresh, "Rescan", false) { vm.rescan() }
         RailIcon(Icons.Filled.Settings, "Settings", false) { vm.navigate(Screen.Settings) }
     }
@@ -440,6 +460,7 @@ private fun PhoneTopBar(vm: AppViewModel, tab: HomeTab) {
     Column(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("MARQUEE", color = Accent, fontSize = 22.sp, fontWeight = FontWeight.Black, modifier = Modifier.weight(1f))
+            Focusable(onClick = { vm.surpriseMe() }) { Icon(ShuffleIcon, "Surprise me", tint = Color.White, modifier = Modifier.padding(8.dp)) }
             Focusable(onClick = { vm.navigate(Screen.Search) }) { Icon(Icons.Filled.Search, "Search", tint = Color.White, modifier = Modifier.padding(8.dp)) }
             Focusable(onClick = { vm.navigate(Screen.Settings) }) { Icon(Icons.Filled.Settings, "Settings", tint = Color.White, modifier = Modifier.padding(8.dp)) }
         }
@@ -475,20 +496,29 @@ val TV_SAFE_H = 48.dp
 
 /** Full-bleed backdrop for the TV hero, anchored to the top so faces aren't cut off. */
 @Composable
-private fun BoxWithConstraintsScope.TvHeroBackdrop(title: Title?) {
-    val image = title?.backdropUrl ?: return
+private fun BoxWithConstraintsScope.TvHeroBackdrop(heroState: androidx.compose.runtime.State<Title?>, fallback: Title?) {
+    val image = (heroState.value ?: fallback)?.backdropUrl ?: return
     Box(Modifier.fillMaxWidth().height(maxHeight * 0.72f)) {
-        AsyncImage(
-            image, null, contentScale = ContentScale.Crop, alignment = Alignment.TopCenter,
-            modifier = Modifier.fillMaxSize(),
-        )
+        androidx.compose.animation.Crossfade(image, animationSpec = androidx.compose.animation.core.tween(450), label = "heroBackdrop") { img ->
+            AsyncImage(img, null, contentScale = ContentScale.Crop, alignment = Alignment.TopCenter, modifier = Modifier.fillMaxSize())
+        }
         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Surface, 0.45f to Surface.copy(alpha = 0.55f), 1f to Color.Transparent)))
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to Surface)))
     }
 }
 
 @Composable
-private fun TvHeroText(title: Title?, state: UserState, height: androidx.compose.ui.unit.Dp) {
+private fun TvHeroText(heroState: androidx.compose.runtime.State<Title?>, fallback: Title?, state: UserState, height: androidx.compose.ui.unit.Dp) {
+    val current = heroState.value ?: fallback
+    androidx.compose.animation.AnimatedContent(
+        current, label = "heroText",
+        transitionSpec = { androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(260)) togetherWith androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(160)) },
+        contentKey = { it?.id },
+    ) { title -> TvHeroTextContent(title, state, height) }
+}
+
+@Composable
+private fun TvHeroTextContent(title: Title?, state: UserState, height: androidx.compose.ui.unit.Dp) {
     Box(Modifier.fillMaxWidth().height(height).padding(start = 24.dp, end = TV_SAFE_H, top = TV_SAFE_V, bottom = 4.dp)) {
         if (title == null) return@Box
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth(0.55f)) {

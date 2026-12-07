@@ -24,6 +24,8 @@ class AuditCasesTest {
         assertEquals("Director's Cut", FilenameParser.edition("Alien.Directors.Cut.1979.1080p.BRrip.x264...mp4"))
         assertEquals("Unrated", FilenameParser.edition("Saw.II.UNRATED.2005.1080p.BRrip.x264.YIFY.mp4"))
         assertEquals(null, FilenameParser.edition("The Final Cut (2004).mkv"))
+        assertEquals("Legacy Cut", FilenameParser.edition("Alien 3 (1992) [THE LEGACY CUT] [2160p] [4K] [WEB] [5.1] [YTS.MX].mkv"))
+        assertEquals("Assembly Cut", FilenameParser.edition("Alien.3.1992.Assembly.Cut.1080p.mkv"))
     }
 
     @Test fun certainMatchesAllowNearYearsAndSubtitles() {

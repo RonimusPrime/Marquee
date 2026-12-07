@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package com.ronimus.marquee
 
 import android.app.PictureInPictureParams
@@ -126,7 +128,11 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             MarqueeTheme {
-                CompositionLocalProvider(LocalIsTv provides isTv) {
+                CompositionLocalProvider(
+                    LocalIsTv provides isTv,
+                    androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides
+                        (if (isTv) com.ronimus.marquee.ui.SmoothBringIntoView else androidx.compose.foundation.gestures.LocalBringIntoViewSpec.current),
+                ) {
                     val stack by vm.backStack.collectAsState()
                     val prompt by vm.prompt.collectAsState()
                     val versionPrompt by vm.versionPrompt.collectAsState()
