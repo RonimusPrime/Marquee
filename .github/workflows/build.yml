@@ -32,7 +32,7 @@ jobs:
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             echo "MARQUEE_VERSION_NAME=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
           else
-            echo "MARQUEE_VERSION_NAME=0.2.0-build.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+            echo "MARQUEE_VERSION_NAME=0.2.1-build.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
           fi
 
       - name: Unit tests
@@ -67,7 +67,7 @@ jobs:
         if: github.ref == 'refs/heads/main'
         with:
           tag_name: latest
-          name: Marquee (latest build)
+          name: Marquee ${{ env.MARQUEE_VERSION_NAME }}
           target_commitish: ${{ github.sha }}
           make_latest: true
           body: "Build ${{ env.MARQUEE_VERSION_NAME }} from ${{ github.sha }}. Download marquee.apk below."
