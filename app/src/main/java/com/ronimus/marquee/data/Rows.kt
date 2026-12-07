@@ -39,7 +39,7 @@ data class PlayTarget(val title: Title, val episode: Episode?, val startMs: Long
 object Rows {
     const val WATCHED_FRACTION = 0.92f
     private const val ROW_LIMIT = 40
-    private val ALWAYS_SHOWN_GENRES = setOf("Documentary")
+    private val ALWAYS_SHOWN_GENRES = setOf("Documentary", "Animation")
 
     fun isWatched(positionMs: Long, durationMs: Long): Boolean =
         durationMs > 0 && (positionMs >= durationMs * WATCHED_FRACTION ||
@@ -66,7 +66,7 @@ object Rows {
             ?.let { rows += Row("Top Rated", it) }
         val byGenre = pool.flatMap { t -> t.meta?.genres.orEmpty().map { it to t } }.groupBy({ it.first }, { it.second })
         val genreRows = byGenre.entries.filter { it.value.size >= 3 }.sortedByDescending { it.value.size }.take(12).map { it.key }.toMutableList()
-        // Documentaries are easy to lose among bigger genres; always give them a row when there are any.
+        // Documentaries and animation are easy to lose among bigger genres; always give them a row when there are any.
         byGenre.keys.filter { it in ALWAYS_SHOWN_GENRES && it !in genreRows }.forEach { genreRows += it }
         genreRows.forEach { genre -> rows += Row(if (genre == "Documentary") "Documentaries" else genre, byGenre.getValue(genre).sortedByDescending { it.addedMs }.take(ROW_LIMIT)) }
         rows += Row("A–Z", pool.sortedBy { sortKey(it.displayTitle) })
