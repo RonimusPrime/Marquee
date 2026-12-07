@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
@@ -616,12 +617,7 @@ private fun ListBlock(heading: String, lines: List<String>, limit: Int = 400) {
 private fun OrganizeDialogs(vm: AppViewModel, ui: AppViewModel.OrganizeUi) {
     when (ui) {
         AppViewModel.OrganizeUi.Idle -> {}
-        is AppViewModel.OrganizeUi.Planning -> AlertDialog(
-            onDismissRequest = {},
-            title = { Text("Planning…") },
-            text = { Text("Checking ${ui.done} of ${ui.total}. Nothing is moved yet.") },
-            confirmButton = {},
-        )
+        is AppViewModel.OrganizeUi.Planning -> ProgressDialog("Planning…", ui.done, ui.total, "Checking ${ui.done} of ${ui.total}", "Nothing is moved yet.")
         is AppViewModel.OrganizeUi.Preview -> AlertDialog(
             onDismissRequest = { vm.dismissOrganize() },
             title = { Text("Organize library") },
@@ -643,12 +639,8 @@ private fun OrganizeDialogs(vm: AppViewModel, ui: AppViewModel.OrganizeUi) {
             },
             dismissButton = { TextButton(onClick = { vm.dismissOrganize() }) { Text("Cancel") } },
         )
-        is AppViewModel.OrganizeUi.Running -> AlertDialog(
-            onDismissRequest = {},
-            title = { Text("Organizing…") },
-            text = { Text("${ui.done} of ${ui.total}: ${ui.current}\n\nStop finishes the current title, then halts.") },
-            confirmButton = { TextButton(onClick = { vm.stopOrganize() }) { Text("Stop") } },
-        )
+        is AppViewModel.OrganizeUi.Running -> ProgressDialog("Organizing…", ui.done, ui.total, "${ui.done} of ${ui.total}: ${ui.current}",
+            "Stop finishes the current title, then halts.", onStop = { vm.stopOrganize() })
         is AppViewModel.OrganizeUi.Done -> AlertDialog(
             onDismissRequest = { vm.dismissOrganize() },
             title = { Text(if (ui.stopped) "Stopped" else "Done") },
@@ -668,8 +660,7 @@ private fun OrganizeDialogs(vm: AppViewModel, ui: AppViewModel.OrganizeUi) {
 private fun CleanupDialogs(vm: AppViewModel, ui: AppViewModel.CleanupUi) {
     when (ui) {
         AppViewModel.CleanupUi.Idle -> {}
-        is AppViewModel.CleanupUi.Finding -> AlertDialog(onDismissRequest = {}, title = { Text("Looking…") },
-            text = { Text("Checked ${ui.seen} files. Nothing is deleted yet.") }, confirmButton = {})
+        is AppViewModel.CleanupUi.Finding -> ProgressDialog("Looking…", 0, 0, "Checked ${ui.seen} files", "Nothing is deleted yet.")
         is AppViewModel.CleanupUi.Confirm -> AlertDialog(
             onDismissRequest = { vm.dismissCleanup() },
             title = { Text(if (ui.items.isEmpty()) "Nothing to remove" else "Delete ${ui.items.size} Archos files?") },
@@ -683,8 +674,7 @@ private fun CleanupDialogs(vm: AppViewModel, ui: AppViewModel.CleanupUi) {
             confirmButton = { if (ui.items.isNotEmpty()) TextButton(onClick = { vm.deleteLeftovers(ui.items) }) { Text("Delete ${ui.items.size}") } },
             dismissButton = { TextButton(onClick = { vm.dismissCleanup() }) { Text("Cancel") } },
         )
-        is AppViewModel.CleanupUi.Deleting -> AlertDialog(onDismissRequest = {}, title = { Text("Deleting…") },
-            text = { Text("${ui.done} of ${ui.total}") }, confirmButton = {})
+        is AppViewModel.CleanupUi.Deleting -> ProgressDialog("Deleting…", ui.done, ui.total, "${ui.done} of ${ui.total}", null)
         is AppViewModel.CleanupUi.Done -> AlertDialog(
             onDismissRequest = { vm.dismissCleanup() },
             title = { Text("Done") },
@@ -697,4 +687,26 @@ private fun CleanupDialogs(vm: AppViewModel, ui: AppViewModel.CleanupUi) {
             confirmButton = { TextButton(onClick = { vm.dismissCleanup() }) { Text("OK") } },
         )
     }
+}
+
+/**
+ * Fixed-size progress window: the status line is one line, cut with "…", so long file names don't
+ * resize the dialog. total == 0 shows an indeterminate bar.
+ */
+@Composable
+private fun ProgressDialog(title: String, done: Int, total: Int, status: String, note: String?, onStop: (() -> Unit)? = null) {
+    AlertDialog(
+        onDismissRequest = {},
+        title = { Text(title) },
+        text = {
+            Column(Modifier.width(520.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (total > 0) androidx.compose.material3.LinearProgressIndicator(
+                    progress = { (done.toFloat() / total).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth(),
+                ) else androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                Text(status, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth())
+                Text(note ?: " ", color = TextDim, fontSize = 13.sp, maxLines = 2, minLines = 2)
+            }
+        },
+        confirmButton = { if (onStop != null) TextButton(onClick = onStop) { Text("Stop") } },
+    )
 }
