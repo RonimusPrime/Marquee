@@ -132,7 +132,15 @@ fun SettingsScreen(vm: AppViewModel) {
 
         item { Header("Subtitles") }
         item {
-            SettingRow("OpenSubtitles API key", if (vm.hasOpenSubtitles()) "Set" else "Needed for \"Download subtitles\" in the player. Free: opensubtitles.com → API consumers → New consumer") {
+            val builtIn = com.ronimus.marquee.BuildConfig.OPENSUBTITLES_API_KEY.isNotBlank()
+            SettingRow(
+                "OpenSubtitles API key",
+                when {
+                    builtIn -> "Built into this version of Marquee — just enter your username and password below"
+                    vm.hasOpenSubtitles() -> "Set"
+                    else -> "Needed for \"Download subtitles\" in the player. Free: opensubtitles.com → API consumers → New consumer"
+                },
+            ) {
                 dialog = SettingsDialog.OsKey
             }
         }

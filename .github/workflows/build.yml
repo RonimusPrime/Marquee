@@ -44,6 +44,7 @@ jobs:
           MARQUEE_KEYSTORE_PASSWORD: ${{ secrets.MARQUEE_KEYSTORE_PASSWORD }}
           MARQUEE_KEY_ALIAS: ${{ secrets.MARQUEE_KEY_ALIAS }}
           MARQUEE_KEY_PASSWORD: ${{ secrets.MARQUEE_KEY_PASSWORD }}
+          OPENSUBTITLES_API_KEY: ${{ secrets.OPENSUBTITLES_API_KEY }}
         run: |
           gradle :app:assembleRelease --stacktrace
           mkdir -p out

@@ -22,6 +22,9 @@ android {
         targetSdk = 35
         versionCode = (System.getenv("MARQUEE_VERSION_CODE") ?: "20").toInt()
         versionName = System.getenv("MARQUEE_VERSION_NAME") ?: "0.2.1"
+        // App-level OpenSubtitles key (identifies Marquee, like Nova's built-in key), from a CI secret.
+        val osKey = (System.getenv("OPENSUBTITLES_API_KEY") ?: "").replace("\"", "")
+        buildConfigField("String", "OPENSUBTITLES_API_KEY", "\"$osKey\"")
     }
 
     signingConfigs {

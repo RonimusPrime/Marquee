@@ -87,8 +87,9 @@ class SettingsStore(context: Context) {
         get() = secrets.get(BACKUP_PASSPHRASE).orEmpty()
         set(value) = secrets.put(BACKUP_PASSPHRASE, value)
 
+    /** The user's own key if they entered one, else the key built into this APK (may be empty). */
     var openSubtitlesKey: String
-        get() = secrets.get("os_api_key").orEmpty()
+        get() = secrets.get("os_api_key").orEmpty().ifBlank { com.ronimus.marquee.BuildConfig.OPENSUBTITLES_API_KEY }
         set(value) = secrets.put("os_api_key", value.trim())
 
     var openSubtitlesPassword: String
