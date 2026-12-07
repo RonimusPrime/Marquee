@@ -6,6 +6,15 @@ import org.junit.Test
 
 class RenamePlannerTest {
 
+    @Test fun categoryFolderIsNeverRenamed() {
+        val plan = RenamePlanner.plan(
+            videoPath = "Movies/Action/heat.mkv", dirEntries = listOf("heat.mkv"),
+            sourceRoot = "Movies", title = "Heat", year = 1995, ownFolder = true, folderHasOtherTitles = true,
+        )
+        assertTrue(plan.moves.none { it.isFolder })
+        assertEquals("Movies/Action/Heat (1995)/Heat (1995).mkv", plan.newVideoPath)
+    }
+
     @Test fun nfoTravelsWithTheVideoButIsNotArtwork() {
         val plan = RenamePlanner.plan(
             videoPath = "Movies/heat.mkv", dirEntries = listOf("heat.mkv", "heat.nfo", "heat.en.srt", "other.mkv"),

@@ -40,4 +40,21 @@ class ShowRenamePlannerTest {
         val plan = ShowRenamePlanner.plan(listOf(EpisodeInput(p, 1, 1, "Serenity")), emptyMap(), "TV", "Firefly", 2002)
         assertTrue(plan.isNoOp)
     }
+
+    @Test fun showInCategoryFolderIsRenamedInPlaceNotTheCategory() {
+        val plan = ShowRenamePlanner.plan(
+            listOf(EpisodeInput("TV/Drama/the wire/s01e01.mkv", 1, 1, null)), mapOf("TV/Drama/the wire" to listOf("s01e01.mkv")), "TV", "The Wire", 2002,
+        )
+        assertEquals(FileMove("TV/Drama/the wire", "TV/Drama/The Wire (2002)", isFolder = true), plan.folderMove)
+        assertEquals(listOf(FileMove("TV/Drama/The Wire (2002)/s01e01.mkv", "TV/Drama/The Wire (2002)/Season 01/The Wire (2002) - S01E01.mkv")), plan.moves)
+    }
+
+    @Test fun looseEpisodesInSharedFolderGetANewFolderThere() {
+        val plan = ShowRenamePlanner.plan(
+            listOf(EpisodeInput("TV/Drama/wire.s01e01.mkv", 1, 1, null)), mapOf("TV/Drama" to listOf("wire.s01e01.mkv")), "TV", "The Wire", 2002,
+            ownShowDir = null,
+        )
+        assertEquals(null, plan.folderMove)
+        assertEquals("TV/Drama/The Wire (2002)", plan.mkdirs.first())
+    }
 }

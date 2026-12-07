@@ -41,6 +41,8 @@ object RenamePlanner {
         title: String,
         year: Int?,
         ownFolder: Boolean,
+        /** True when another title lives anywhere under this video's folder (e.g. a category folder): never rename it. */
+        folderHasOtherTitles: Boolean = false,
     ): RenamePlan {
         val base = baseName(title, year)
         require(base.isNotBlank()) { "Title is empty" }
@@ -51,7 +53,7 @@ object RenamePlanner {
         val root = sourceRoot.trim('/')
 
         val videosHere = dirEntries.count { FilenameParser.isVideo(it) }
-        val aloneInFolder = videosHere == 1 && dir.isNotEmpty() && !dir.equals(root, ignoreCase = true)
+        val aloneInFolder = videosHere == 1 && dir.isNotEmpty() && !dir.equals(root, ignoreCase = true) && !folderHasOtherTitles
 
         // Files belonging to this movie: same stem followed by '.', '-', '_' or nothing (e.g. "Old.en.srt", "Old-poster.jpg").
         val companions = dirEntries.filter { name ->
@@ -135,20 +137,25 @@ object ShowRenamePlanner {
         sourceRoot: String,
         title: String,
         year: Int?,
+        /**
+         * The folder that belongs to this show alone (null when its episodes sit loose in a folder shared
+         * with other titles). The caller checks exclusivity against the library; the default only
+         * excludes the source root.
+         */
+        ownShowDir: String? = NfoWriter.showFolder(episodes.map { it.path })?.takeUnless { it.equals(sourceRoot.trim('/'), ignoreCase = true) },
     ): ShowRenamePlan {
         val base = RenamePlanner.baseName(title, year)
         require(base.isNotBlank()) { "Title is empty" }
         require(episodes.isNotEmpty()) { "No episodes" }
-        val root = sourceRoot.trim('/')
         fun join(d: String, n: String) = if (d.isEmpty()) n else "$d/$n"
-        fun rel(p: String) = if (root.isEmpty()) p else p.removePrefix(root).trimStart('/')
 
-        // Where does the show live now? A single shared top folder under the source root, or loose files.
-        val tops = episodes.map { rel(it.path).let { r -> if ('/' in r) r.substringBefore('/') else null } }.distinct()
-        val currentTop = tops.singleOrNull()
-        val targetShowDir = join(root, base)
-        val folderMove = if (currentTop != null && currentTop != base) FileMove(join(root, currentTop), targetShowDir, isFolder = true) else null
-        val oldShowDir = currentTop?.let { join(root, it) }
+        // Everything stays where it was found: the show's own folder is renamed in place (same parent);
+        // loose episodes get a new show folder inside the folder they're in.
+        val oldShowDir = ownShowDir?.trim('/')
+        val targetShowDir = if (oldShowDir != null) join(oldShowDir.substringBeforeLast('/', ""), base)
+            else join(NfoWriter.showFolder(episodes.map { it.path }) ?: "", base)
+        val folderMove = if (oldShowDir != null && oldShowDir != targetShowDir) FileMove(oldShowDir, targetShowDir, isFolder = true) else null
+        val currentTop = oldShowDir
         fun afterFolderMove(p: String): String =
             if (folderMove != null && oldShowDir != null && (p == oldShowDir || p.startsWith("$oldShowDir/"))) targetShowDir + p.removePrefix(oldShowDir) else p
 

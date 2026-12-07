@@ -650,7 +650,11 @@ class LibraryRepository(
         val src = settings.current.sources.firstOrNull { it.id == f.sourceId } ?: throw IllegalStateException("Its source folder was removed")
         val dir = f.path.substringBeforeLast('/', "")
         val names = pool.list(f.host, f.share, dir).filter { !it.isDirectory }.map { it.name }
-        RenamePlanner.plan(f.path, names, src.path, movie.displayTitle, movie.displayYear, ownFolder)
+        val prefix = "$dir/".lowercase()
+        fun under(v: VideoFile) = v.host == f.host && v.share == f.share && v.key != f.key && v.path.lowercase().startsWith(prefix)
+        val lib = _library.value
+        val others = dir.isNotEmpty() && (lib.movies.any { under(it.file) } || lib.shows.any { s -> s.episodes.any { under(it.file) } })
+        RenamePlanner.plan(f.path, names, src.path, movie.displayTitle, movie.displayYear, ownFolder, folderHasOtherTitles = others)
     }
 
     /**
@@ -717,7 +721,7 @@ class LibraryRepository(
         val entries = dirs.associateWith { d -> pool.list(first.host, first.share, d).filter { !it.isDirectory }.map { it.name } }
         ShowRenamePlanner.plan(
             show.episodes.map { EpisodeInput(it.file.path, it.season, it.episode, it.name) },
-            entries, src.path, show.displayTitle, show.displayYear,
+            entries, src.path, show.displayTitle, show.displayYear, ownShowDir = showOwnFolder(show),
         )
     }
 
