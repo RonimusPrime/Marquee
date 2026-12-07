@@ -291,14 +291,23 @@ class LibraryRepository(
                 coroutineContext.ensureActive()
                 _scan.value = ScanState.Scanning("Fetching artwork & info", ++done, total)
                 val o = overrides[s.id]
-                val meta = s.meta ?: runCatching {
+                var meta = s.meta ?: runCatching {
                     when {
-                        o == null -> tmdb.show(s.title, s.year)
+                        o == null -> null // chosen below by checking episodes
                         o.tmdbId > 0 -> tmdb.showById(o.tmdbId)
                         else -> Meta(tmdbId = 0, tmdbTitle = o.title, year = o.year)
                     }
-                }.getOrElse { if (it is TmdbAuthException) throw it else null } ?: Meta(tmdbId = 0)
-                shows[i] = s.copy(meta = meta.withUserArt(o), episodes = withEpisodeInfo(s.episodes, s.seasons, meta, tmdb))
+                }.getOrElse { if (it is TmdbAuthException) throw it else null }
+                var episodes = meta?.let { withEpisodeInfo(s.episodes, s.seasons, it, tmdb) } ?: s.episodes
+                // No user override and no episode matched TMDB's seasons (or no match yet): the title probably
+                // hit a different show with the same name, so try the next few candidates.
+                if (o == null && (meta == null || (meta.tmdbId > 0 && matchedEpisodes(episodes) == 0))) {
+                    val candidates = runCatching { tmdb.showCandidates(s.title, s.year) }.getOrElse { if (it is TmdbAuthException) throw it else emptyList() }
+                    val scored = candidates.map { m -> m to withEpisodeInfo(s.episodes, s.seasons, m, tmdb) }
+                    val best = scored.maxByOrNull { matchedEpisodes(it.second) } ?: (null to s.episodes)
+                    if (best.first != null) { meta = best.first; episodes = best.second }
+                }
+                shows[i] = s.copy(meta = (meta ?: Meta(tmdbId = 0)).withUserArt(o), episodes = episodes)
             }
             // Details pass: runtime, certificate, cast, trailer and collection for anything matched but not yet detailed.
             val needDetails = movies.indices.filter { movies[it].meta?.let { m -> m.tmdbId > 0 && !m.extrasLoaded } == true }
@@ -317,6 +326,9 @@ class LibraryRepository(
         if (total > 0) Log.i(TAG, "metadata pass touched $done of $total titles")
         return lib.copy(movies = movies, shows = shows)
     }
+
+    /** Episodes that got a name or summary from TMDB: a quick check that the show match is right. */
+    private fun matchedEpisodes(episodes: List<Episode>): Int = episodes.count { !it.overview.isNullOrBlank() || it.still != null }
 
     private fun withEpisodeInfo(episodes: List<Episode>, seasons: List<Int>, meta: Meta, tmdb: Tmdb): List<Episode> {
         if (meta.tmdbId == 0) return episodes

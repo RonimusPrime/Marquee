@@ -23,12 +23,14 @@ class Tmdb(private val http: OkHttpClient, private val key: String) {
         val overview: String = "", @SerialName("poster_path") val poster: String? = null,
         @SerialName("backdrop_path") val backdrop: String? = null, @SerialName("vote_average") val rating: Double? = null,
         @SerialName("vote_count") val votes: Int = 0, @SerialName("genre_ids") val genreIds: List<Int> = emptyList(),
+        @SerialName("original_language") val language: String? = null,
     )
     @Serializable private data class TvHit(
         val id: Int, val name: String = "", @SerialName("first_air_date") val firstAir: String? = null,
         val overview: String = "", @SerialName("poster_path") val poster: String? = null,
         @SerialName("backdrop_path") val backdrop: String? = null, @SerialName("vote_average") val rating: Double? = null,
         @SerialName("vote_count") val votes: Int = 0, @SerialName("genre_ids") val genreIds: List<Int> = emptyList(),
+        @SerialName("original_language") val language: String? = null,
     )
     @Serializable private data class Genre(val id: Int, val name: String)
     @Serializable private data class Genres(val genres: List<Genre> = emptyList())
@@ -42,7 +44,7 @@ class Tmdb(private val http: OkHttpClient, private val key: String) {
         val genres = movieGenres ?: fetchGenres("genre/movie/list").also { movieGenres = it }
         val hits = get<Page<MovieHit>>("search/movie", "query" to title, "year" to year?.toString()).results
             .ifEmpty { if (year != null) get<Page<MovieHit>>("search/movie", "query" to title).results else emptyList() }
-        val best = hits.maxByOrNull { scoreHit(it.title, it.releaseDate, it.votes, title, year) } ?: return null
+        val best = hits.maxByOrNull { scoreHit(it.title, it.releaseDate, it.votes, title, year, it.language) } ?: return null
         return Meta(
             tmdbId = best.id, overview = best.overview, poster = image(best.poster, "w500"),
             backdrop = image(best.backdrop, "w1280"), rating = best.rating?.takeIf { best.votes >= 20 },
@@ -51,17 +53,21 @@ class Tmdb(private val http: OkHttpClient, private val key: String) {
         )
     }
 
-    fun show(title: String, year: Int?): Meta? {
+    fun show(title: String, year: Int?): Meta? = showCandidates(title, year).firstOrNull()
+
+    /** Best guesses first. The caller checks episodes against TMDB's seasons to pick the right one. */
+    fun showCandidates(title: String, year: Int?, limit: Int = 4): List<Meta> {
         val genres = tvGenres ?: fetchGenres("genre/tv/list").also { tvGenres = it }
         val hits = get<Page<TvHit>>("search/tv", "query" to title, "first_air_date_year" to year?.toString()).results
             .ifEmpty { if (year != null) get<Page<TvHit>>("search/tv", "query" to title).results else emptyList() }
-        val best = hits.maxByOrNull { scoreHit(it.name, it.firstAir, it.votes, title, year) } ?: return null
-        return Meta(
-            tmdbId = best.id, overview = best.overview, poster = image(best.poster, "w500"),
-            backdrop = image(best.backdrop, "w1280"), rating = best.rating?.takeIf { best.votes >= 20 },
-            genres = best.genreIds.mapNotNull { genres[it] }, tmdbTitle = best.name.ifBlank { null },
-            year = best.firstAir?.take(4)?.toIntOrNull(),
-        )
+        return hits.sortedByDescending { scoreHit(it.name, it.firstAir, it.votes, title, year, it.language) }.take(limit).map { best ->
+            Meta(
+                tmdbId = best.id, overview = best.overview, poster = image(best.poster, "w500"),
+                backdrop = image(best.backdrop, "w1280"), rating = best.rating?.takeIf { best.votes >= 20 },
+                genres = best.genreIds.mapNotNull { genres[it] }, tmdbTitle = best.name.ifBlank { null },
+                year = best.firstAir?.take(4)?.toIntOrNull(),
+            )
+        }
     }
 
     @Serializable data class Candidate(val id: Int, val title: String, val year: Int?, val poster: String?, val overview: String)
@@ -77,12 +83,12 @@ class Tmdb(private val http: OkHttpClient, private val key: String) {
     /** Candidates for the Fix Match dialog, best first. */
     fun searchMovies(query: String, year: Int?): List<Candidate> =
         get<Page<MovieHit>>("search/movie", "query" to query, "year" to year?.toString()).results
-            .sortedByDescending { scoreHit(it.title, it.releaseDate, it.votes, query, year) }
+            .sortedByDescending { scoreHit(it.title, it.releaseDate, it.votes, query, year, it.language) }
             .map { Candidate(it.id, it.title, it.releaseDate?.take(4)?.toIntOrNull(), image(it.poster, "w185"), it.overview) }
 
     fun searchShows(query: String, year: Int?): List<Candidate> =
         get<Page<TvHit>>("search/tv", "query" to query, "first_air_date_year" to year?.toString()).results
-            .sortedByDescending { scoreHit(it.name, it.firstAir, it.votes, query, year) }
+            .sortedByDescending { scoreHit(it.name, it.firstAir, it.votes, query, year, it.language) }
             .map { Candidate(it.id, it.name, it.firstAir?.take(4)?.toIntOrNull(), image(it.poster, "w185"), it.overview) }
 
     fun movieById(id: Int): Meta = get<Details>("movie/$id").toMeta()
@@ -164,8 +170,10 @@ class Tmdb(private val http: OkHttpClient, private val key: String) {
         runCatching { get<Season>("tv/$tvId/season/$season").episodes }.getOrElse { if (it is TmdbAuthException) throw it else emptyList() }
 
     /** Prefer exact normalized title, then matching year, then popularity. */
-    private fun scoreHit(hitTitle: String, date: String?, votes: Int, want: String, year: Int?): Double {
+    private fun scoreHit(hitTitle: String, date: String?, votes: Int, want: String, year: Int?, language: String? = null): Double {
         var s = kotlin.math.ln(1.0 + votes)
+        // Same title in several countries ("Into the Dark"): prefer the device's language.
+        if (language != null && language == java.util.Locale.getDefault().language) s += 6
         if (FilenameParser.normalize(hitTitle) == FilenameParser.normalize(want)) s += 20
         val y = date?.take(4)?.toIntOrNull()
         if (year != null && y != null) s += if (y == year) 15.0 else if (kotlin.math.abs(y - year) == 1) 5.0 else 0.0

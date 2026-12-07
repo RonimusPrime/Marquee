@@ -387,7 +387,8 @@ private fun EpisodeRow(ep: Episode, progress: Progress?, isTv: Boolean, onPlay: 
                     }
                 }
                 Column(Modifier.padding(start = 16.dp).weight(1f)) {
-                    Text("${ep.episode}. ${ep.name ?: ep.file.fileName}", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${ep.episode}. ${ep.name ?: "Episode ${ep.episode}"}", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (ep.name == null) Text(ep.file.fileName, color = TextDim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     ep.overview?.takeIf { it.isNotBlank() }?.let {
                         Text(it, color = TextDim, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
                     }
