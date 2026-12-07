@@ -117,6 +117,19 @@ class UserStateStore(
         }
     }
 
+    /** A NAS share was renamed ("Movies" → "Media"): every file key under it moves to the new name. */
+    fun migrateShare(oldShare: String, newShare: String) {
+        val from = oldShare.lowercase() + "/"
+        val to = newShare.lowercase() + "/"
+        if (from == to) return
+        mutate { s ->
+            val now = System.currentTimeMillis()
+            s.copy(progress = s.progress.entries.associate { (k, v) ->
+                if (k.startsWith(from)) (to + k.removePrefix(from)) to v.copy(updatedMs = maxOf(v.updatedMs, now)) else k to v
+            })
+        }
+    }
+
     /** Show rename: many episode keys change at once; the show id may change too. */
     fun migrateMany(keyMap: Map<String, String>, oldId: String, newId: String) {
         if (keyMap.isEmpty() && oldId == newId) return

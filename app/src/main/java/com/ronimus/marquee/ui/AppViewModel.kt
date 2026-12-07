@@ -697,6 +697,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun saveSource(source: Source, password: String?) {
         if (password != null && source.username.isNotBlank()) c.settings.setPassword(source.host, source.username, password)
+        // Same NAS, renamed share: carry watch progress over. Only when no other folder still uses the old name.
+        val before = settings.value.sources.firstOrNull { it.id == source.id }
+        if (before != null && before.type == SourceType.SMB && before.host.equals(source.host, true) && !before.share.equals(source.share, true) &&
+            settings.value.sources.none { it.id != source.id && it.share.equals(before.share, true) }) {
+            c.userState.migrateShare(before.share, source.share)
+        }
         c.settings.update { s ->
             val others = s.sources.filterNot { it.id == source.id }
             val idx = s.sources.indexOfFirst { it.id == source.id }
