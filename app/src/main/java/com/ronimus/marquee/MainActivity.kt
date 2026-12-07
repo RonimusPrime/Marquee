@@ -126,7 +126,17 @@ class MainActivity : ComponentActivity() {
                     val prompt by vm.prompt.collectAsState()
                     val message by vm.message.collectAsState()
 
-                    BackHandler(enabled = stack.size > 1 || (stack.last() as? Screen.Home)?.tab?.let { it != com.ronimus.marquee.data.HomeTab.HOME } == true) { vm.back() }
+                    // Back at the top level asks before leaving, so a stray press doesn't close Marquee.
+                    var confirmExit by remember { mutableStateOf(false) }
+                    BackHandler { if (!vm.back()) confirmExit = true }
+                    if (confirmExit) {
+                        AlertDialog(
+                            onDismissRequest = { confirmExit = false },
+                            title = { Text("Exit Marquee?") },
+                            confirmButton = { TextButton(onClick = { confirmExit = false; finish() }) { Text("Exit") } },
+                            dismissButton = { TextButton(onClick = { confirmExit = false }) { Text("Stay") } },
+                        )
+                    }
 
                     Box(Modifier.fillMaxSize()) {
                         when (val screen = stack.last()) {
