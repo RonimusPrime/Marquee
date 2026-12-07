@@ -19,4 +19,10 @@ class MediaTagsTest {
     @Test fun yearIsNotAChannelLayout() {
         assertEquals(listOf("720p"), MediaTags.parse("Movie 2005.1 720p.mkv"))
     }
+
+    @Test fun posterBadgesKeepOnlyTheHeadlineTags() {
+        assertEquals(listOf("4K", "DV", "ATMOS"), MediaTags.posterBadges("Dune.2021.2160p.DV.HEVC.TrueHD.Atmos.7.1-GRP.mkv"))
+        assertEquals(listOf("HDR"), MediaTags.posterBadges("Heat.1995.1080p.HDR10.x265.mkv"))
+        assertEquals(emptyList<String>(), MediaTags.posterBadges("Heat (1995).mkv"))
+    }
 }

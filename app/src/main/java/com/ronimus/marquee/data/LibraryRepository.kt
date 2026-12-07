@@ -107,6 +107,10 @@ class LibraryRepository(
             lib = enrich(lib, Tmdb(http, key), warnings)
             publish(lib)
         }
+        if (settings.current.writeNfo && key.isNotEmpty()) {
+            val r = writeNfos(lib = _library.value) { done, total -> _scan.value = ScanState.Scanning("Saving matches to .nfo", done, total) }
+            if (r.failed.isNotEmpty()) warnings += "Couldn't write ${r.failed.size} .nfo file(s): ${r.failed.first()}"
+        }
         // This scan listed the folders after any earlier rename, so those remaps are now in the data.
         remaps.entries.removeIf { it.value.atMs < scanStartedMs }
         showRemaps.entries.removeIf { it.value.atMs < scanStartedMs }
@@ -513,6 +517,95 @@ class LibraryRepository(
             publish(lib.copy(movies = lib.movies.filterNot { it.id == movie.id }))
         }
         if (failed.isNotEmpty()) throw IllegalStateException("Couldn't delete: ${failed.joinToString()}. Does the NAS account have write access?")
+    }
+
+    // --- .nfo files: the match saved next to the video, so every device and other apps agree.
+
+    sealed interface NfoOutcome {
+        data class Written(val path: String) : NfoOutcome
+        data object Unchanged : NfoOutcome
+        data class Skipped(val reason: String) : NfoOutcome
+    }
+
+    data class NfoReport(val written: Int, val unchanged: Int, val skipped: List<String>, val failed: List<String>)
+
+    /** After Fix Info: the user confirmed this match, so write or update its .nfo whatever the confidence rule says. */
+    suspend fun writeNfo(titleId: String): NfoOutcome = withContext(Dispatchers.IO) {
+        val t = _library.value.find(titleId) ?: return@withContext NfoOutcome.Skipped("title no longer in the library")
+        writeNfoFor(t)
+    }
+
+    /**
+     * Writes .nfo files for titles that have none, but only where the match is certain: chosen with
+     * Fix Info, named by a {tmdb-…} tag, or a search hit whose title and year equal the file name's
+     * (shows: same name and most episodes found on TMDB). Everything else is listed as skipped.
+     */
+    suspend fun writeNfos(lib: Library = _library.value, onProgress: (Int, Int) -> Unit = { _, _ -> }): NfoReport = withContext(Dispatchers.IO) {
+        val titles: List<Title> = (lib.movies.filter { it.file.nfo == null } + lib.shows.filter { s -> s.episodes.isNotEmpty() && s.episodes.none { it.file.nfo != null } })
+            .filter { it.file().host != com.ronimus.marquee.smb.LocalFs.HOST && (it.meta?.tmdbId ?: 0) > 0 }
+        var written = 0; var unchanged = 0
+        val skipped = mutableListOf<String>(); val failed = mutableListOf<String>()
+        titles.forEachIndexed { i, t ->
+            coroutineContext.ensureActive()
+            onProgress(i + 1, titles.size)
+            if (!confident(t)) { skipped += t.displayTitle; return@forEachIndexed }
+            try {
+                when (val r = writeNfoFor(t)) {
+                    is NfoOutcome.Written -> written++
+                    NfoOutcome.Unchanged -> unchanged++
+                    is NfoOutcome.Skipped -> skipped += "${t.displayTitle} (${r.reason})"
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "nfo write failed for ${t.id}", e)
+                failed += "${t.displayTitle}: ${e.message ?: e.javaClass.simpleName}"
+                // A read-only share fails every file the same way; stop rather than hammer it 800 times.
+                if (failed.size >= 5 && written == 0) return@withContext NfoReport(written, unchanged, skipped, failed)
+            }
+        }
+        NfoReport(written, unchanged, skipped, failed)
+    }
+
+    private fun Title.file(): VideoFile = when (this) { is Movie -> file; is Show -> episodes.first().file }
+
+    private fun confident(t: Title): Boolean {
+        val m = t.meta ?: return false
+        if ((overrides[t.id]?.tmdbId ?: 0) > 0) return true
+        return when (t) {
+            is Movie -> NfoParser.tmdbIdFromPath(t.file.path) == m.tmdbId || NfoWriter.sameTitle(t.title, t.year, m.tmdbTitle, m.year)
+            is Show -> t.episodes.any { NfoParser.tmdbIdFromPath(it.file.path) == m.tmdbId } || run {
+                val matched = matchedEpisodes(t.episodes)
+                matched > 0 && matched * 5 >= t.episodes.size * 4 && NfoWriter.sameName(t.title, m.tmdbTitle)
+            }
+        }
+    }
+
+    private fun writeNfoFor(t: Title): NfoOutcome {
+        val m = t.meta
+        if (m == null || m.tmdbId <= 0) return NfoOutcome.Skipped("no TMDB match to save")
+        val f = t.file()
+        if (f.host == com.ronimus.marquee.smb.LocalFs.HOST) return NfoOutcome.Skipped(".nfo files are saved on NAS folders only")
+        val title = m.tmdbTitle ?: t.title
+        val year = m.year ?: t.year
+        val (path, isShow) = when (t) {
+            is Movie -> (f.nfo ?: (f.path.substringBeforeLast('.') + ".nfo")) to false
+            is Show -> (t.episodes.firstNotNullOfOrNull { e -> e.file.nfo?.takeIf { it.substringAfterLast('/').equals("tvshow.nfo", true) } }
+                ?: NfoWriter.showFolder(t.episodes.map { it.file.path })?.let { "$it/tvshow.nfo" }
+                ?: return NfoOutcome.Skipped("episodes aren't in a folder of their own")) to true
+        }
+        val existing = if (pool.exists(f.host, f.share, path)) pool.readAll(f.host, f.share, path).decodeToString() else null
+        val text = if (existing == null) NfoWriter.build(isShow, title, year, m.tmdbId) else when (val r = NfoWriter.merge(existing, isShow, title, year, m.tmdbId)) {
+            is NfoWriter.Result.Write -> r.text
+            NfoWriter.Result.Unchanged -> return NfoOutcome.Unchanged
+            is NfoWriter.Result.Skip -> return NfoOutcome.Skipped("existing ${path.substringAfterLast('/')} ${r.reason}; left alone")
+        }
+        pool.writeAtomically(f.host, f.share, path, text.encodeToByteArray())
+        synchronized(nfoCache) { nfoCache.remove("${f.host}/${f.share}/$path") }
+        val lib = _library.value
+        publish(when (t) {
+            is Movie -> lib.copy(movies = lib.movies.map { if (it.id == t.id) it.copy(file = it.file.copy(nfo = path)) else it })
+            is Show -> lib.copy(shows = lib.shows.map { s -> if (s.id == t.id) s.copy(episodes = s.episodes.map { e -> e.copy(file = e.file.copy(nfo = path)) }) else s })
+        })
+        return NfoOutcome.Written(path)
     }
 
     fun exportOverrides(): Map<String, MatchOverride> = overrides

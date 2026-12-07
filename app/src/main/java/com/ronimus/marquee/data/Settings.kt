@@ -50,6 +50,8 @@ data class AppSettings(
     /** Switch the TV's refresh rate to match the video (24p etc.). */
     val matchFrameRate: Boolean = true,
     val nightMode: Boolean = false,
+    /** Save confident matches as .nfo files next to the videos after each scan (NAS folders only). */
+    val writeNfo: Boolean = false,
     val traktSyncWatched: Boolean = true,
     val traktImportWatchlist: Boolean = true,
 )

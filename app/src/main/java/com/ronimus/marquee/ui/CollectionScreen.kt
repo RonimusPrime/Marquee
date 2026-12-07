@@ -50,7 +50,7 @@ fun CollectionScreen(vm: AppViewModel, id: String) {
             confirmButton = { androidx.compose.material3.TextButton(onClick = { if (name.isNotBlank()) vm.renameCollection(collection.id, name); renaming = false }) { Text("Save") } },
         )
     }
-    val cardWidth = if (isTv) 140 else 110
+    val cardWidth = sized(110, 130, 140)
     val next = collection.titles.firstOrNull { !Rows.watched(it, state) } ?: collection.titles.firstOrNull()
 
     Box(Modifier.fillMaxSize().background(Surface)) {
@@ -58,13 +58,14 @@ fun CollectionScreen(vm: AppViewModel, id: String) {
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Surface))))
         LazyVerticalGrid(
             GridCells.Adaptive(cardWidth.dp), Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 32.dp, end = 32.dp, top = 12.dp, bottom = 48.dp),
+            contentPadding = if (isTv) PaddingValues(start = TV_SAFE_H, end = TV_SAFE_H, top = TV_SAFE_V, bottom = 48.dp)
+                else PaddingValues(start = sized(16.dp, 32.dp, 32.dp), end = sized(16.dp, 32.dp, 32.dp), top = 12.dp, bottom = 48.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column(Modifier.statusBarsPadding()) {
                     TopNav(vm)
-                    Text(collection.name, color = Color.White, fontSize = if (isTv) 34.sp else 26.sp, fontWeight = FontWeight.Black, modifier = Modifier.padding(top = 12.dp))
+                    Text(collection.name, color = Color.White, fontSize = sized(24.sp, 30.sp, 34.sp), fontWeight = FontWeight.Black, modifier = Modifier.padding(top = 12.dp))
                     Text("${collection.countLabel} in your library", color = TextDim, fontSize = 14.sp)
                     androidx.compose.foundation.layout.Row(Modifier.padding(top = 14.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (next != null) ActionButton("Play ${next.displayTitle}", Icons.Filled.PlayArrow, { vm.play(next) }, primary = true)

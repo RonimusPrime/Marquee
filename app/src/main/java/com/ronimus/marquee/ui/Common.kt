@@ -8,6 +8,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -56,6 +57,14 @@ val TextDim = Color(0xFFB3B3B3)
 
 /** True on Android TV / Google TV; drives D-pad layout versus touch layout. */
 val LocalIsTv = staticCompositionLocalOf { false }
+
+/** Picks a size by device class. Tablet = smallest width ≥ 600dp (stable across rotation). */
+@Composable
+fun <T> sized(phone: T, tablet: T, tv: T): T = when {
+    LocalIsTv.current -> tv
+    androidx.compose.ui.platform.LocalConfiguration.current.smallestScreenWidthDp >= 600 -> tablet
+    else -> phone
+}
 
 @Composable
 fun MarqueeTheme(content: @Composable () -> Unit) {
@@ -118,6 +127,20 @@ fun PosterCard(
                     AsyncImage(model = poster, contentDescription = title.displayTitle, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 }
                 if (progress != null && progress > 0f) ProgressBar(progress, Modifier.align(Alignment.BottomStart))
+                // Movies only: a show's episodes rarely share one release format.
+                val badges = remember(title.id, (title as? com.ronimus.marquee.model.Movie)?.file?.path) {
+                    (title as? com.ronimus.marquee.model.Movie)?.let { com.ronimus.marquee.data.MediaTags.posterBadges(it.file.fileName) }.orEmpty()
+                }
+                if (badges.isNotEmpty() && width >= 90.dp) {
+                    Row(Modifier.align(Alignment.TopStart).padding(5.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                        badges.forEach { b ->
+                            Text(
+                                b, color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Black, maxLines = 1,
+                                modifier = Modifier.background(Color(0xB3000000), RoundedCornerShape(3.dp)).padding(horizontal = 4.dp, vertical = 1.dp),
+                            )
+                        }
+                    }
+                }
                 if (watched) {
                     Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(22.dp).background(Accent, RoundedCornerShape(11.dp)), contentAlignment = Alignment.Center) {
                         Text("✓", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)

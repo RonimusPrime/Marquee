@@ -31,6 +31,8 @@ import com.ronimus.marquee.stream.HttpRange
 import com.ronimus.marquee.stream.StreamService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.Job
+import com.ronimus.marquee.data.LibraryRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -382,8 +384,48 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (title is Show) tmdb.searchShows(query, year) else tmdb.searchMovies(query, year)
     }
 
-    suspend fun applyMatch(titleId: String, tmdbId: Int, name: String, year: Int?): Title =
-        c.library.applyMatch(titleId, tmdbId, name, year)
+    /** Saves the match, then writes it into the title's .nfo on the NAS (before any rename, so the rename carries it). */
+    suspend fun applyMatch(titleId: String, tmdbId: Int, name: String, year: Int?): Title {
+        val t = c.library.applyMatch(titleId, tmdbId, name, year)
+        if (tmdbId > 0) {
+            _message.value = try {
+                when (val r = c.library.writeNfo(titleId)) {
+                    is LibraryRepository.NfoOutcome.Written -> "Match saved to ${r.path.substringAfterLast('/')} on the NAS"
+                    LibraryRepository.NfoOutcome.Unchanged -> null
+                    is LibraryRepository.NfoOutcome.Skipped -> if (r.reason.contains("NAS folders only")) null else "Match saved; .nfo not written: ${r.reason}"
+                }
+            } catch (e: Exception) {
+                "Match saved, but the .nfo couldn't be written: ${e.message ?: e.javaClass.simpleName}"
+            }
+        }
+        return t
+    }
+
+    sealed interface NfoUi {
+        data object Idle : NfoUi
+        data class Working(val done: Int, val total: Int) : NfoUi
+        data class Done(val report: LibraryRepository.NfoReport) : NfoUi
+    }
+    private val _nfoUi = MutableStateFlow<NfoUi>(NfoUi.Idle)
+    val nfoUi: StateFlow<NfoUi> = _nfoUi.asStateFlow()
+    private var nfoJob: Job? = null
+
+    fun writeAllNfos() {
+        if (nfoJob?.isActive == true) return
+        nfoJob = viewModelScope.launch {
+            _nfoUi.value = NfoUi.Working(0, 0)
+            val r = try {
+                c.library.writeNfos { d, t -> _nfoUi.value = NfoUi.Working(d, t) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                LibraryRepository.NfoReport(0, 0, emptyList(), listOf(e.message ?: e.javaClass.simpleName))
+            }
+            _nfoUi.value = NfoUi.Done(r)
+        }
+    }
+
+    fun dismissNfoReport() { _nfoUi.value = NfoUi.Idle }
 
     suspend fun planRename(movie: Movie, ownFolder: Boolean): RenamePlan = c.library.planRename(movie, ownFolder)
 

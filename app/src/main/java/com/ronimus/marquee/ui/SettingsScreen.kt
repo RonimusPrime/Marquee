@@ -72,6 +72,7 @@ private sealed interface SettingsDialog {
 fun SettingsScreen(vm: AppViewModel) {
     val settings by vm.settings.collectAsState()
     val scan by vm.scan.collectAsState()
+    val nfoUi by vm.nfoUi.collectAsState()
     val syncError by vm.syncError.collectAsState()
     var dialog by remember { mutableStateOf<SettingsDialog?>(null) }
     var traktIdDraft by remember { mutableStateOf("") }
@@ -116,6 +117,20 @@ fun SettingsScreen(vm: AppViewModel) {
                 ScanState.Idle -> "Scans automatically every 6 hours"
             }
             SettingRow("Rescan library", status) { vm.rescan() }
+        }
+        item {
+            SettingRow(
+                "Save matches to .nfo files",
+                if (settings.writeNfo) "On — after each scan, confident matches are written next to the videos (Kodi/Jellyfin format)"
+                else "Off — Fix Info still saves its match to an .nfo",
+            ) { vm.updateSettings { it.copy(writeNfo = !it.writeNfo) } }
+        }
+        item {
+            val status = when (val u = nfoUi) {
+                is AppViewModel.NfoUi.Working -> if (u.total == 0) "Starting…" else "Writing ${u.done} of ${u.total}…"
+                else -> "One pass over titles without an .nfo; doubtful matches are skipped and listed"
+            }
+            SettingRow("Write .nfo files now", status) { vm.writeAllNfos() }
         }
 
         item { Header("Playback") }
@@ -275,6 +290,28 @@ fun SettingsScreen(vm: AppViewModel) {
                 }
             },
             confirmButton = { TextButton(onClick = { vm.trakt.cancelSignIn() }) { Text("Cancel") } },
+        )
+    }
+
+    (nfoUi as? AppViewModel.NfoUi.Done)?.let { d ->
+        val r = d.report
+        AlertDialog(
+            onDismissRequest = { vm.dismissNfoReport() },
+            title = { Text(".nfo files") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()).widthIn(max = 560.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Written: ${r.written}   Already up to date: ${r.unchanged}   Skipped: ${r.skipped.size}   Failed: ${r.failed.size}")
+                    if (r.failed.isNotEmpty()) {
+                        Text("Failed (does the NAS account have write access?)", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+                        r.failed.take(20).forEach { Text(it, color = TextDim, fontSize = 13.sp) }
+                    }
+                    if (r.skipped.isNotEmpty()) {
+                        Text("Skipped — open these and use Fix Info to confirm the match:", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+                        r.skipped.sorted().forEach { Text(it, color = TextDim, fontSize = 13.sp) }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { vm.dismissNfoReport() }) { Text("OK") } },
         )
     }
 

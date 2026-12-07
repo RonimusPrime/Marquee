@@ -44,6 +44,17 @@ object MediaTags {
         r("WEB", """\b(web[ .-]?dl|webrip|web)\b"""),
     )
 
+    /** The few tags worth a corner of a poster: 4K, the HDR flavour (shortened), Atmos. */
+    fun posterBadges(fileName: String): List<String> = parse(fileName).mapNotNull {
+        when (it) {
+            "4K" -> "4K"
+            "Dolby Vision" -> "DV"
+            "HDR10+", "HDR" -> "HDR"
+            "Atmos" -> "ATMOS"
+            else -> null
+        }
+    }
+
     fun parse(fileName: String): List<String> {
         val name = fileName.substringBeforeLast('.').replace('_', ' ')
         fun first(rules: List<Rule>) = rules.firstOrNull { it.pattern.containsMatchIn(name) }?.label

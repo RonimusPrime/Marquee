@@ -119,18 +119,18 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(tintAnimated.copy(alpha = 0.75f), Surface.copy(alpha = 0.92f), Surface))))
 
         LazyColumn(Modifier.fillMaxSize(), contentPadding = if (isTv) PaddingValues(start = TV_SAFE_H, end = TV_SAFE_H, top = TV_SAFE_V, bottom = 48.dp)
-        else PaddingValues(start = 32.dp, end = 32.dp, top = 12.dp, bottom = 48.dp)) {
+        else sized(PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 48.dp), PaddingValues(start = 32.dp, end = 32.dp, top = 12.dp, bottom = 48.dp), PaddingValues())) {
             item { TopNav(vm, modifier = Modifier.statusBarsPadding().padding(bottom = 12.dp)) }
 
             // Header panel: poster, facts, badges, synopsis, actions.
             item {
                 Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(lerp(tintAnimated, Color.Black, 0.25f).copy(alpha = 0.85f))) {
                     Row(Modifier.padding(20.dp)) {
-                        Box(Modifier.width(if (isTv) 190.dp else 110.dp).height(if (isTv) 285.dp else 165.dp).clip(RoundedCornerShape(8.dp)).background(SurfaceRaised)) {
+                        Box(Modifier.width(sized(110.dp, 160.dp, 190.dp)).height(sized(165.dp, 240.dp, 285.dp)).clip(RoundedCornerShape(8.dp)).background(SurfaceRaised)) {
                             AsyncImage(title.posterUrl, title.displayTitle, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                         }
                         Column(Modifier.padding(start = 20.dp).weight(1f)) {
-                            Text(title.displayTitle, color = Color.White, fontSize = if (isTv) 36.sp else 24.sp, fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(title.displayTitle, color = Color.White, fontSize = sized(24.sp, 30.sp, 36.sp), fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             FactsLine(title)
                             Badges(title)
                             title.meta?.tagline?.let { Text(it, color = Color(0xFFEEEEEE), fontStyle = FontStyle.Italic, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp)) }
@@ -226,7 +226,7 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
                         Text("More like this in your library", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.padding(bottom = 8.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             items(similar, key = { it.id }) { t ->
-                                PosterCard(t, if (isTv) 120.dp else 100.dp, progressFor(t, state), onClick = { vm.replaceTop(Screen.Details(t.id)) }, watched = isWatched(t, state))
+                                PosterCard(t, sized(100.dp, 120.dp, 120.dp), progressFor(t, state), onClick = { vm.replaceTop(Screen.Details(t.id)) }, watched = isWatched(t, state))
                             }
                         }
                     }
@@ -385,7 +385,7 @@ private fun EpisodeRow(ep: Episode, progress: Progress?, isTv: Boolean, onPlay: 
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Focusable(onClick = onPlay, focusScale = 1.02f, modifier = Modifier.weight(1f)) { focused ->
             Row(Modifier.fillMaxWidth().background(if (focused) Color(0x33FFFFFF) else Color.Transparent).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.width(if (isTv) 200.dp else 140.dp).height(if (isTv) 112.dp else 79.dp).background(SurfaceRaised)) {
+                Box(Modifier.width(sized(120.dp, 180.dp, 200.dp)).height(sized(68.dp, 101.dp, 112.dp)).background(SurfaceRaised)) {
                     ep.still?.let { AsyncImage(it, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
                     when {
                         progress?.watched == true -> Text("✓ Watched", color = Color.White, fontSize = 11.sp, modifier = Modifier.align(Alignment.TopEnd).background(Color(0xAA000000)).padding(4.dp))
