@@ -32,6 +32,7 @@ import com.ronimus.marquee.stream.StreamService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.Job
+import com.ronimus.marquee.data.NfoWriter
 import com.ronimus.marquee.data.LibraryRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -426,6 +427,111 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun dismissNfoReport() { _nfoUi.value = NfoUi.Idle }
+
+    // --- Organize library: every confidently matched title into its own folder, with its .nfo.
+
+    data class OrganizeItem(val titleId: String, val label: String, val isShow: Boolean, val from: String, val to: String)
+
+    sealed interface OrganizeUi {
+        data object Idle : OrganizeUi
+        data class Planning(val done: Int, val total: Int) : OrganizeUi
+        data class Preview(val items: List<OrganizeItem>, val alreadyOrganized: List<String>, val skipped: List<String>, val errors: List<String>) : OrganizeUi
+        data class Running(val done: Int, val total: Int, val current: String) : OrganizeUi
+        data class Done(val moved: Int, val nfoWritten: Int, val failed: List<String>, val skipped: List<String>, val stopped: Boolean) : OrganizeUi
+    }
+    private val _organizeUi = MutableStateFlow<OrganizeUi>(OrganizeUi.Idle)
+    val organizeUi: StateFlow<OrganizeUi> = _organizeUi.asStateFlow()
+    private var organizeJob: Job? = null
+    @Volatile private var organizeStop = false
+
+    /** Plans every title without touching anything, for the preview. */
+    fun planOrganize() {
+        if (organizeJob?.isActive == true) return
+        organizeJob = viewModelScope.launch(Dispatchers.IO) {
+            val lib = c.library.library.value
+            val titles: List<Title> = (lib.movies + lib.shows.filter { it.episodes.isNotEmpty() }).filter { t ->
+                val f = if (t is Movie) t.file else (t as Show).episodes.first().file
+                f.host != com.ronimus.marquee.smb.LocalFs.HOST
+            }.sortedBy { it.displayTitle.lowercase() }
+            val items = mutableListOf<OrganizeItem>()
+            val already = mutableListOf<String>()
+            val skipped = mutableListOf<String>()
+            val errors = mutableListOf<String>()
+            titles.forEachIndexed { i, t ->
+                _organizeUi.value = OrganizeUi.Planning(i + 1, titles.size)
+                if ((t.meta?.tmdbId ?: 0) <= 0 || !c.library.isConfidentMatch(t)) { skipped += t.displayTitle; return@forEachIndexed }
+                try {
+                    when (t) {
+                        is Movie -> {
+                            val plan = c.library.planRename(t, ownFolder = true)
+                            if (plan.isNoOp) already += t.id else items += OrganizeItem(t.id, t.displayTitle, false, t.file.path, plan.newVideoPath)
+                        }
+                        is Show -> {
+                            val plan = c.library.planShowRename(t)
+                            if (plan.isNoOp) already += t.id
+                            else items += OrganizeItem(t.id, t.displayTitle, true,
+                                NfoWriter.showFolder(t.episodes.map { it.file.path }) ?: "(loose episodes)",
+                                plan.showDirChange?.second ?: "${plan.moves.size} file(s) into season folders")
+                        }
+                    }
+                } catch (e: Exception) {
+                    errors += "${t.displayTitle}: ${e.message ?: e.javaClass.simpleName}"
+                }
+            }
+            _organizeUi.value = OrganizeUi.Preview(items, already, skipped, errors)
+        }
+    }
+
+    /**
+     * Moves one title at a time, each re-planned against a fresh folder listing first. A failure undoes
+     * that title's own moves (executeRename/executeShowRename roll back) and the run carries on.
+     */
+    fun runOrganize(preview: OrganizeUi.Preview) {
+        if (organizeJob?.isActive == true) return
+        organizeStop = false
+        organizeJob = viewModelScope.launch(Dispatchers.IO) {
+            var moved = 0; var nfos = 0
+            val failed = mutableListOf<String>()
+            val nfoTargets = preview.alreadyOrganized.toMutableList()
+            fun countNfo(id: String) {
+                try {
+                    if (c.library.writeNfoBlocking(id) is LibraryRepository.NfoOutcome.Written) nfos++
+                } catch (e: Exception) {
+                    failed += ".nfo for ${c.library.library.value.find(id)?.displayTitle ?: id}: ${e.message}"
+                }
+            }
+            for ((i, item) in preview.items.withIndex()) {
+                if (organizeStop) break
+                _organizeUi.value = OrganizeUi.Running(i + 1, preview.items.size + nfoTargets.size, item.label)
+                val t = c.library.library.value.find(c.library.redirect(item.titleId) ?: item.titleId)
+                if (t == null) { failed += "${item.label}: no longer in the library"; continue }
+                try {
+                    val newId = when (t) {
+                        is Movie -> { val plan = c.library.planRename(t, ownFolder = true); if (plan.isNoOp) t.id else executeRename(t, plan) }
+                        is Show -> { val plan = c.library.planShowRename(t); if (plan.isNoOp) t.id else executeShowRename(t, plan) }
+                    }
+                    moved++
+                    countNfo(newId)
+                } catch (e: Exception) {
+                    failed += "${item.label}: ${e.message ?: e.javaClass.simpleName}"
+                    // A read-only share fails every title the same way.
+                    if (moved == 0 && failed.size >= 3) break
+                }
+            }
+            if (!organizeStop && (moved > 0 || preview.items.isEmpty())) {
+                for ((n, id) in nfoTargets.withIndex()) {
+                    if (organizeStop) break
+                    _organizeUi.value = OrganizeUi.Running(preview.items.size + n + 1, preview.items.size + nfoTargets.size, "Checking .nfo files")
+                    countNfo(id)
+                }
+            }
+            _organizeUi.value = OrganizeUi.Done(moved, nfos, failed, preview.skipped, organizeStop)
+            rescan()
+        }
+    }
+
+    fun stopOrganize() { organizeStop = true }
+    fun dismissOrganize() { if (organizeJob?.isActive != true) _organizeUi.value = OrganizeUi.Idle }
 
     suspend fun planRename(movie: Movie, ownFolder: Boolean): RenamePlan = c.library.planRename(movie, ownFolder)
 

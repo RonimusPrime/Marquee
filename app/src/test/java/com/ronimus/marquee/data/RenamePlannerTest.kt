@@ -6,6 +6,15 @@ import org.junit.Test
 
 class RenamePlannerTest {
 
+    @Test fun nfoTravelsWithTheVideoButIsNotArtwork() {
+        val plan = RenamePlanner.plan(
+            videoPath = "Movies/heat.mkv", dirEntries = listOf("heat.mkv", "heat.nfo", "heat.en.srt", "other.mkv"),
+            sourceRoot = "Movies", title = "Heat", year = 1995, ownFolder = true,
+        )
+        assertTrue(plan.moves.contains(FileMove("Movies/heat.nfo", "Movies/Heat (1995)/Heat (1995).nfo")))
+        assertTrue(plan.artworkMap.isEmpty())
+    }
+
     @Test fun looseFileGetsItsOwnFolderWithCompanions() {
         val plan = RenamePlanner.plan(
             videoPath = "Movies/the.matrix.1080p.mkv",

@@ -21,6 +21,8 @@ data class RenamePlan(
 object RenamePlanner {
     private val ILLEGAL = Regex("""[<>:"/\\|?*\x00-\x1F]""")
     private val ARTWORK_EXT = setOf("jpg", "jpeg", "png", "webp")
+    /** Same-stem files that travel with the video but aren't artwork (no URI patching needed). */
+    private val OTHER_SIDECAR_EXT = setOf("nfo")
 
     fun baseName(title: String, year: Int?): String {
         val clean = title.replace(ILLEGAL, " ").replace(Regex("""\s+"""), " ").trim().trimEnd('.', ' ')
@@ -55,7 +57,7 @@ object RenamePlanner {
         val companions = dirEntries.filter { name ->
             name != fileName && name.startsWith(stem, ignoreCase = true) &&
                 (name.length == stem.length || name[stem.length] in ".-_") &&
-                (FilenameParser.isSubtitle(name) || FilenameParser.extension(name) in ARTWORK_EXT)
+                (FilenameParser.isSubtitle(name) || FilenameParser.extension(name).lowercase().let { it in ARTWORK_EXT || it in OTHER_SIDECAR_EXT })
         }
 
         val moves = mutableListOf<FileMove>()
@@ -85,7 +87,11 @@ object RenamePlanner {
             val target = join(targetDir, base + suffix)
             val now = join(currentDir, c)
             if (now != target) moves += FileMove(now, target)
-            if (FilenameParser.isSubtitle(c)) subs += target else art[join(dir, c)] = target
+            when {
+                FilenameParser.isSubtitle(c) -> subs += target
+                FilenameParser.extension(c).lowercase() in OTHER_SIDECAR_EXT -> {}
+                else -> art[join(dir, c)] = target
+            }
         }
         // Folder-level art (poster.jpg, fanart.jpg) follows a renamed folder automatically.
         if (ownFolder && aloneInFolder) {
@@ -174,7 +180,7 @@ object ShowRenamePlanner {
             dirEntries[oldDir].orEmpty().filter { name ->
                 name != fileName && name.startsWith(stem, ignoreCase = true) &&
                     (name.length == stem.length || name[stem.length] in ".-_") &&
-                    (FilenameParser.isSubtitle(name) || FilenameParser.extension(name) in setOf("jpg", "jpeg", "png", "webp"))
+                    (FilenameParser.isSubtitle(name) || FilenameParser.extension(name).lowercase() in setOf("jpg", "jpeg", "png", "webp", "nfo"))
             }.forEach { c ->
                 val target = join(seasonDir, newStem + c.substring(stem.length))
                 val now = join(nowDir, c)

@@ -535,6 +535,12 @@ class LibraryRepository(
         writeNfoFor(t)
     }
 
+    /** For callers already on an IO thread. */
+    fun writeNfoBlocking(titleId: String): NfoOutcome {
+        val t = _library.value.find(titleId) ?: return NfoOutcome.Skipped("title no longer in the library")
+        return writeNfoFor(t)
+    }
+
     /**
      * Writes .nfo files for titles that have none, but only where the match is certain: chosen with
      * Fix Info, named by a {tmdb-…} tag, or a search hit whose title and year equal the file name's
@@ -567,6 +573,8 @@ class LibraryRepository(
 
     private fun Title.file(): VideoFile = when (this) { is Movie -> file; is Show -> episodes.first().file }
 
+    fun isConfidentMatch(t: Title): Boolean = confident(t)
+
     private fun confident(t: Title): Boolean {
         val m = t.meta ?: return false
         if ((overrides[t.id]?.tmdbId ?: 0) > 0) return true
@@ -579,6 +587,18 @@ class LibraryRepository(
         }
     }
 
+    /** The show's folder, unless it is the source folder itself or also holds another show (a shared "TV" folder). */
+    private fun showOwnFolder(show: Show): String? {
+        val dir = NfoWriter.showFolder(show.episodes.map { it.file.path }) ?: return null
+        val f = show.episodes.first().file
+        val root = settings.current.sources.firstOrNull { it.id == f.sourceId }?.path?.trim('/') ?: return null
+        if (dir.equals(root, ignoreCase = true)) return null
+        val prefix = "$dir/".lowercase()
+        val shared = _library.value.shows.any { o -> o.id != show.id && o.episodes.any { it.file.host == f.host && it.file.share == f.share && it.file.path.lowercase().startsWith(prefix) } } ||
+            _library.value.movies.any { it.file.host == f.host && it.file.share == f.share && it.file.path.lowercase().startsWith(prefix) }
+        return if (shared) null else dir
+    }
+
     private fun writeNfoFor(t: Title): NfoOutcome {
         val m = t.meta
         if (m == null || m.tmdbId <= 0) return NfoOutcome.Skipped("no TMDB match to save")
@@ -589,7 +609,7 @@ class LibraryRepository(
         val (path, isShow) = when (t) {
             is Movie -> (f.nfo ?: (f.path.substringBeforeLast('.') + ".nfo")) to false
             is Show -> (t.episodes.firstNotNullOfOrNull { e -> e.file.nfo?.takeIf { it.substringAfterLast('/').equals("tvshow.nfo", true) } }
-                ?: NfoWriter.showFolder(t.episodes.map { it.file.path })?.let { "$it/tvshow.nfo" }
+                ?: showOwnFolder(t)?.let { "$it/tvshow.nfo" }
                 ?: return NfoOutcome.Skipped("episodes aren't in a folder of their own")) to true
         }
         val existing = if (pool.exists(f.host, f.share, path)) pool.readAll(f.host, f.share, path).decodeToString() else null

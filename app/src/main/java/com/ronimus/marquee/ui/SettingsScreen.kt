@@ -73,6 +73,7 @@ fun SettingsScreen(vm: AppViewModel) {
     val settings by vm.settings.collectAsState()
     val scan by vm.scan.collectAsState()
     val nfoUi by vm.nfoUi.collectAsState()
+    val organizeUi by vm.organizeUi.collectAsState()
     val syncError by vm.syncError.collectAsState()
     var dialog by remember { mutableStateOf<SettingsDialog?>(null) }
     var traktIdDraft by remember { mutableStateOf("") }
@@ -131,6 +132,12 @@ fun SettingsScreen(vm: AppViewModel) {
                 else -> "One pass over titles without an .nfo; doubtful matches are skipped and listed"
             }
             SettingRow("Write .nfo files now", status) { vm.writeAllNfos() }
+        }
+        item {
+            SettingRow(
+                "Organize library into folders",
+                "Puts each title in its own folder (Title (Year), Show/Season 01), moves subtitles and artwork with it, and writes .nfo files. Shows a preview first.",
+            ) { vm.planOrganize() }
         }
 
         item { Header("Playback") }
@@ -314,6 +321,8 @@ fun SettingsScreen(vm: AppViewModel) {
             confirmButton = { TextButton(onClick = { vm.dismissNfoReport() }) { Text("OK") } },
         )
     }
+
+    OrganizeDialogs(vm, organizeUi)
 
     val backupUi by vm.backupUi.collectAsState()
     when (val b = backupUi) {
@@ -560,6 +569,66 @@ private fun SourceDialog(vm: AppViewModel, existing: Source?, onClose: () -> Uni
             startPath = path,
             onPick = { s, p -> share = s; path = p; browsing = false },
             onDismiss = { browsing = false },
+        )
+    }
+}
+
+@Composable
+private fun ListBlock(heading: String, lines: List<String>, limit: Int = 400) {
+    if (lines.isEmpty()) return
+    Text(heading, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp))
+    lines.take(limit).forEach { Text(it, color = TextDim, fontSize = 13.sp) }
+    if (lines.size > limit) Text("…and ${lines.size - limit} more", color = TextDim, fontSize = 13.sp)
+}
+
+@Composable
+private fun OrganizeDialogs(vm: AppViewModel, ui: AppViewModel.OrganizeUi) {
+    when (ui) {
+        AppViewModel.OrganizeUi.Idle -> {}
+        is AppViewModel.OrganizeUi.Planning -> AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Planning…") },
+            text = { Text("Checking ${ui.done} of ${ui.total}. Nothing is moved yet.") },
+            confirmButton = {},
+        )
+        is AppViewModel.OrganizeUi.Preview -> AlertDialog(
+            onDismissRequest = { vm.dismissOrganize() },
+            title = { Text("Organize library") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()).widthIn(max = 640.dp)) {
+                    Text("To move: ${ui.items.size}   Already organized: ${ui.alreadyOrganized.size}   Skipped: ${ui.skipped.size}" +
+                        if (ui.errors.isNotEmpty()) "   Problems: ${ui.errors.size}" else "")
+                    Text("Nothing is overwritten. If a title fails, its own moves are undone and the rest carry on. .nfo files are written for every title moved or already organized.",
+                        color = TextDim, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+                    ListBlock("Will move", ui.items.map { "${it.label}\n   ${it.from}  →  ${it.to}" })
+                    ListBlock("Skipped — match not certain (confirm with Fix Info, then run again)", ui.skipped.sorted())
+                    ListBlock("Can't plan", ui.errors)
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = ui.items.isNotEmpty() || ui.alreadyOrganized.isNotEmpty(), onClick = { vm.runOrganize(ui) }) {
+                    Text(if (ui.items.isEmpty()) "Write .nfo files" else "Organize ${ui.items.size}")
+                }
+            },
+            dismissButton = { TextButton(onClick = { vm.dismissOrganize() }) { Text("Cancel") } },
+        )
+        is AppViewModel.OrganizeUi.Running -> AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Organizing…") },
+            text = { Text("${ui.done} of ${ui.total}: ${ui.current}\n\nStop finishes the current title, then halts.") },
+            confirmButton = { TextButton(onClick = { vm.stopOrganize() }) { Text("Stop") } },
+        )
+        is AppViewModel.OrganizeUi.Done -> AlertDialog(
+            onDismissRequest = { vm.dismissOrganize() },
+            title = { Text(if (ui.stopped) "Stopped" else "Done") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()).widthIn(max = 640.dp)) {
+                    Text("Moved: ${ui.moved}   .nfo files written: ${ui.nfoWritten}   Failed: ${ui.failed.size}   Skipped: ${ui.skipped.size}")
+                    ListBlock("Failed (files left as they were)", ui.failed)
+                    ListBlock("Skipped", ui.skipped.sorted())
+                }
+            },
+            confirmButton = { TextButton(onClick = { vm.dismissOrganize() }) { Text("OK") } },
         )
     }
 }
