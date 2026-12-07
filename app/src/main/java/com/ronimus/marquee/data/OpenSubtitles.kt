@@ -86,27 +86,45 @@ class OpenSubtitles(private val http: OkHttpClient, private val apiKey: String, 
     @Serializable private data class UserInfoResponse(val data: UserInfo? = null)
 
     /**
-     * Connection check for Settings: a real search (Inception, TMDB 27205) proves the API key works;
-     * with a username it also logs in and reports the day's download allowance.
+     * Connection check for Settings, step by step so it's clear which part fails:
+     * 1) API key (a real search), 2) account login, 3) the day's download allowance.
      */
     fun test(languages: String): String {
-        val found = search(27205, null, null, null, null, languages.ifBlank { "en" }).size
-        val sb = StringBuilder("API key OK — test search found $found subtitle(s).")
-        if (username.isNotBlank()) {
-            login()
-            if (token == null) return "$sb Login failed: check the username and password."
-            sb.append(" Logged in as $username.")
-            runCatching {
-                val info = json.decodeFromString(UserInfoResponse.serializer(), call(Request.Builder().url("$BASE/infos/user").get().header("Authorization", "Bearer $token"))).data
-                if (info?.remaining != null) sb.append(" Downloads left today: ${info.remaining}" + (info.allowed?.let { " of $it" } ?: "") + ".")
-            }
-        } else {
-            sb.append(" Not logged in (anonymous download limit applies).")
+        val lines = mutableListOf<String>()
+        try {
+            val found = search(27205, null, null, null, null, languages.ifBlank { "en" }).size
+            lines += "✓ API key works (test search: $found results)"
+        } catch (e: Exception) {
+            return "✗ API key: ${e.message}"
         }
-        return sb.toString()
+        when {
+            username.isBlank() -> lines += "– Login skipped: no username saved"
+            password.isBlank() -> lines += "✗ Login: username \"$username\" is saved but no password"
+            else -> {
+                token = null
+                try {
+                    login()
+                    if (token == null) lines += "✗ Login as $username: no token returned"
+                    else {
+                        lines += "✓ Logged in as $username"
+                        runCatching {
+                            val info = json.decodeFromString(
+                                UserInfoResponse.serializer(),
+                                call(Request.Builder().url("$BASE/infos/user").get().header("Authorization", "Bearer $token")),
+                            ).data
+                            if (info?.remaining != null) lines += "✓ Downloads left today: ${info.remaining}" + (info.allowed?.let { " of $it" } ?: "") + (info.level?.let { " ($it)" } ?: "")
+                        }
+                    }
+                } catch (e: Exception) {
+                    lines += "✗ Login as $username: ${e.message}"
+                }
+            }
+        }
+        return lines.joinToString("\n")
     }
 
     private fun login() {
+        if (password.isBlank()) throw IOException("no password saved")
         val body = call(
             Request.Builder().url("$BASE/login")
                 .post(json.encodeToString(Login.serializer(), Login(username, password)).toRequestBody(JSON)),

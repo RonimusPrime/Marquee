@@ -157,6 +157,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun hasOpenSubtitles() = c.settings.openSubtitlesKey.isNotBlank()
     fun setOpenSubtitlesKey(v: String) { c.settings.openSubtitlesKey = v }
     fun setOpenSubtitlesPassword(v: String) { c.settings.openSubtitlesPassword = v }
+    fun hasOpenSubtitlesPassword() = c.settings.openSubtitlesPassword.isNotBlank()
 
     private fun openSubtitles() = com.ronimus.marquee.data.OpenSubtitles(
         c.http, c.settings.openSubtitlesKey, settings.value.openSubtitlesUser, c.settings.openSubtitlesPassword,

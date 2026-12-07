@@ -136,8 +136,8 @@ fun SettingsScreen(vm: AppViewModel) {
                 dialog = SettingsDialog.OsKey
             }
         }
-        item { SettingRow("OpenSubtitles account (optional)", settings.openSubtitlesUser.ifBlank { "Not set — a free account raises the daily download limit" }) { dialog = SettingsDialog.OsUser } }
-        if (settings.openSubtitlesUser.isNotBlank()) item { SettingRow("OpenSubtitles password", "Stored encrypted") { dialog = SettingsDialog.OsPassword } }
+        item { SettingRow("OpenSubtitles username", settings.openSubtitlesUser.ifBlank { "Not set — a free account raises the daily download limit" }) { dialog = SettingsDialog.OsUser } }
+        item { SettingRow("OpenSubtitles password", if (vm.hasOpenSubtitlesPassword()) "Saved (encrypted)" else "Not set") { dialog = SettingsDialog.OsPassword } }
         item {
             val result by vm.subtitleTest.collectAsState()
             SettingRow("Test OpenSubtitles connection", result ?: "Runs a test search (and login, if an account is set)") { vm.testOpenSubtitles() }
@@ -270,7 +270,7 @@ fun SettingsScreen(vm: AppViewModel) {
             if (v != null) vm.updateSettings { it.copy(openSubtitlesUser = v.trim()) }; dialog = null
         }
         SettingsDialog.OsPassword -> TextDialog("OpenSubtitles password", "Stored encrypted on this device and included in encrypted backups.", "") { v ->
-            if (v != null) vm.setOpenSubtitlesPassword(v); dialog = null
+            if (!v.isNullOrEmpty()) vm.setOpenSubtitlesPassword(v); dialog = null
         }
         SettingsDialog.SubLangs -> TextDialog("Subtitle languages", "Two-letter codes, comma-separated, in order of preference (en, es, fr, de…).", settings.subtitleLanguages) { v ->
             if (v != null) vm.updateSettings { it.copy(subtitleLanguages = v.lowercase().replace(" ", "").ifBlank { "en" }) }; dialog = null
