@@ -263,7 +263,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             while (true) {
                 kotlinx.coroutines.delay(30 * 60_000L)
                 val old = System.currentTimeMillis() - library.value.scannedAtMs > 6 * 3_600_000L
-                if (settings.value.sources.isNotEmpty() && old && scan.value !is ScanState.Scanning) rescan()
+                if (settings.value.sources.isNotEmpty() && old && scan.value !is com.ronimus.marquee.data.ScanState.Scanning) rescan()
             }
         }
     }
