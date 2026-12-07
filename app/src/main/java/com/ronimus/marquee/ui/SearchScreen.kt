@@ -63,6 +63,7 @@ fun SearchScreen(vm: AppViewModel) {
           Row(Modifier.fillMaxSize()) {
             Column(Modifier.width(360.dp)) {
                 Text(query.ifEmpty { "Search titles, years, genres, episodes" }, color = if (query.isEmpty()) TextDim else Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
+                ActionButton("Speak", MicIcon, { vm.startVoiceSearch() }, primary = true, modifier = Modifier.padding(top = 12.dp))
                 TvKeyboard(
                     onKey = { vm.searchQuery.value = query + it },
                     onBackspace = { vm.searchQuery.value = query.dropLast(1) },
@@ -79,6 +80,11 @@ fun SearchScreen(vm: AppViewModel) {
             OutlinedTextField(
                 value = query, onValueChange = { vm.searchQuery.value = it }, singleLine = true,
                 placeholder = { Text("Titles, years, genres, episodes") },
+                trailingIcon = {
+                    androidx.compose.material3.IconButton(onClick = { vm.startVoiceSearch() }) {
+                        androidx.compose.material3.Icon(MicIcon, contentDescription = "Voice search", tint = Color.White)
+                    }
+                },
                 modifier = Modifier.fillMaxWidth().padding(16.dp).focusRequester(focus),
             )
             grid(Modifier.fillMaxSize())

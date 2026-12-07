@@ -72,6 +72,10 @@ class MainActivity : ComponentActivity() {
         (getSystemService(UI_MODE_SERVICE) as UiModeManager).currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
     }
 
+    private val voiceSearch = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        vm.onVoiceResult(result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull())
+    }
+
     private val folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> vm.onFolderPicked(uri) }
 
     private val externalPlayer = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -83,6 +87,19 @@ class MainActivity : ComponentActivity() {
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    vm.voiceRequests.collect {
+                        val intent = android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                            .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                            .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Say a title, actor's movie, genre or year")
+                            .putExtra(android.speech.RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                        try {
+                            voiceSearch.launch(intent)
+                        } catch (_: ActivityNotFoundException) {
+                            vm.showMessage("Voice input isn't available on this device")
+                        }
+                    }
+                }
                 launch {
                     vm.folderPickRequests.collect {
                         try {

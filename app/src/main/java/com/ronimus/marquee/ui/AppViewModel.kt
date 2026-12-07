@@ -71,6 +71,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     val searchQuery = MutableStateFlow("")
 
+    private val _voiceRequests = Channel<Unit>(Channel.CONFLATED)
+    val voiceRequests = _voiceRequests.receiveAsFlow()
+
+    /** Opens Android's speech recogniser; the result lands in [searchQuery]. */
+    fun startVoiceSearch() { _voiceRequests.trySend(Unit) }
+
+    fun onVoiceResult(text: String?) {
+        if (!text.isNullOrBlank()) searchQuery.value = text.trim()
+    }
+
     /** Intents for MainActivity to launch for a result. */
     private val _launches = Channel<Intent>(Channel.BUFFERED)
     val launches = _launches.receiveAsFlow()
