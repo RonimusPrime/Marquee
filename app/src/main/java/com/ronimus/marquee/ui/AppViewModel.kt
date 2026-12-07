@@ -607,6 +607,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** A title whose match isn't certain (or is missing), for the Review matches screen. */
+    data class ReviewItem(val title: Title, val file: String, val parsed: String, val matched: String?, val poster: String?)
+
+    fun reviewItems(lib: com.ronimus.marquee.model.Library): List<ReviewItem> =
+        (lib.movies + lib.shows.filter { it.episodes.isNotEmpty() })
+            .filter { (it.meta?.tmdbId ?: 0) <= 0 || !c.library.isConfidentMatch(it) }
+            .map { t ->
+                val f = if (t is Movie) t.file else (t as Show).episodes.first().file
+                val m = t.meta?.takeIf { it.tmdbId > 0 }
+                ReviewItem(t, f.path, t.title + (t.year?.let { " ($it)" } ?: ""),
+                    m?.let { (it.tmdbTitle ?: t.title) + (it.year?.let { y -> " ($y)" } ?: "") }, t.posterUrl)
+            }
+            .sortedWith(compareBy<ReviewItem> { it.matched != null }.thenBy { it.parsed.lowercase() })
+
+    /** "This match is right": saved like a Fix Info choice, so it's certain from now on and gets its .nfo. */
+    fun confirmMatch(t: Title) {
+        val m = t.meta?.takeIf { it.tmdbId > 0 } ?: return
+        viewModelScope.launch {
+            try { applyMatch(t.id, m.tmdbId, m.tmdbTitle ?: t.title, m.year) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { _message.value = "Couldn't save: ${e.message ?: e.javaClass.simpleName}" }
+        }
+    }
+
     fun stopOrganize() { organizeStop = true }
     fun dismissOrganize() { if (organizeJob?.isActive != true) _organizeUi.value = OrganizeUi.Idle }
 

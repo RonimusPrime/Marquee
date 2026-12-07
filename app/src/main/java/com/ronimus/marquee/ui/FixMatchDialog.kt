@@ -60,14 +60,14 @@ private sealed interface FixStep {
  * files on the NAS to "Title (Year)" and move them into their own folder.
  */
 @Composable
-fun FixMatchDialog(vm: AppViewModel, title: Title, onClose: () -> Unit) {
+fun FixMatchDialog(vm: AppViewModel, title: Title, onClose: () -> Unit, initialQuery: String? = null, initialYear: Int? = null) {
     val scope = rememberCoroutineScope()
     var step by remember { mutableStateOf<FixStep>(FixStep.Search) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    var query by remember { mutableStateOf(title.displayTitle) }
-    var yearText by remember { mutableStateOf(title.displayYear?.toString() ?: "") }
+    var query by remember { mutableStateOf(initialQuery ?: title.displayTitle) }
+    var yearText by remember { mutableStateOf((if (initialQuery != null) initialYear else title.displayYear)?.toString() ?: "") }
     var results by remember { mutableStateOf<List<Tmdb.Candidate>?>(null) }
     var ownFolder by remember { mutableStateOf(true) }
 

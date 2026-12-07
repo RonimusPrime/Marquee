@@ -76,6 +76,7 @@ fun SettingsScreen(vm: AppViewModel) {
     val nfoUi by vm.nfoUi.collectAsState()
     val organizeUi by vm.organizeUi.collectAsState()
     val cleanupUi by vm.cleanupUi.collectAsState()
+    var reviewing by remember { mutableStateOf(false) }
     var organizeChooser by remember { mutableStateOf<List<Pair<String, Int>>?>(null) }
     val syncError by vm.syncError.collectAsState()
     var dialog by remember { mutableStateOf<SettingsDialog?>(null) }
@@ -143,6 +144,9 @@ fun SettingsScreen(vm: AppViewModel) {
                 "Organize library into folders",
                 "Puts each title in its own folder (Title (Year), Show/Season 01), moves subtitles and artwork with it, and writes .nfo files. Shows a preview first.",
             ) { organizeChooser = vm.organizeFolders() }
+        }
+        item {
+            SettingRow("Review matches", "Titles whose match isn't certain: confirm the right ones in one click, fix the wrong ones. Organize skips them until then.") { reviewing = true }
         }
         item {
             SettingRow("Remove leftover files", "Archos player files, .nfo files Marquee left where a video used to be, and empty folders. Shows what it found before deleting.") { vm.findLeftovers() }
@@ -335,6 +339,7 @@ fun SettingsScreen(vm: AppViewModel) {
     }
 
     OrganizeDialogs(vm, organizeUi)
+    if (reviewing) ReviewMatchesDialog(vm) { reviewing = false }
     CleanupDialogs(vm, cleanupUi)
     organizeChooser?.let { folders ->
         AlertDialog(
