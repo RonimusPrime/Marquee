@@ -2,6 +2,8 @@
 
 package com.ronimus.marquee.ui
 
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.gestures.animateScrollBy
 import kotlinx.coroutines.flow.collectLatest
@@ -85,8 +87,9 @@ import com.ronimus.marquee.model.UserState
 fun HomeScreen(vm: AppViewModel, tab: HomeTab) {
     val library by vm.library.collectAsState()
     val state by vm.userState.collectAsState()
-    val scan by vm.scan.collectAsState()
     val settings by vm.settings.collectAsState()
+    // Only whether a scan is running: reading the progress itself redrew all of Home on every tick.
+    val scanning by remember { vm.scan.map { it is ScanState.Scanning }.distinctUntilChanged() }.collectAsState(false)
     val isTv = LocalIsTv.current
     var genre by remember(tab) { mutableStateOf<String?>(null) }
     var picker by remember { mutableStateOf<String?>(null) }
@@ -94,17 +97,17 @@ fun HomeScreen(vm: AppViewModel, tab: HomeTab) {
     // Home is always rows; the library tabs follow the chosen view, genre and sort.
     val mode = if (tab == HomeTab.HOME) ViewMode.ROWS else settings.viewMode
     val sort = if (tab == HomeTab.HOME) SortOrder.ADDED else settings.sortOrder
-    val pool = remember(library, state, tab) { Rows.pool(library, state, tab) }
-    val genres = remember(pool) { Rows.genres(pool) }
+    val pool = remember(library, state, tab) { vm.homeCached("pool", library, state, tab) { Rows.pool(library, state, tab) } }
+    val genres = remember(pool) { vm.homeCached("genres", library, state, tab) { Rows.genres(pool) } }
     val watch = if (tab == HomeTab.HOME) WatchFilter.ALL else settings.watchFilter
-    val titles = remember(pool, genre, sort, watch, state) { Rows.filterSort(pool, genre, sort, watch, state) }
-    val rows = remember(library, state, tab, titles, genre, watch) {
+    val titles = remember(pool, genre, sort, watch, state) { vm.homeCached("titles", library, state, tab, genre, sort, watch) { Rows.filterSort(pool, genre, sort, watch, state) } }
+    val rows = remember(library, state, tab, titles, genre, watch) { vm.homeCached("rows", library, state, tab, genre, sort, watch) {
         if (genre == null && watch == WatchFilter.ALL) Rows.build(library, state, tab)
         else {
             val ids = titles.map { it.id }.toSet()
             Rows.build(Library(library.movies.filter { it.id in ids }, library.shows.filter { it.id in ids }), state, tab)
         }
-    }
+    } }
     // The hero follows focus only once it settles: updating it on every D-pad step redrew all of Home
     // and started a backdrop load per step, which is what made scrolling feel stiff. Only the hero
     // composables read heroState, so a change redraws just them.
@@ -118,7 +121,8 @@ fun HomeScreen(vm: AppViewModel, tab: HomeTab) {
     val heroTitle = rows.firstOrNull()?.items?.firstOrNull()
     val open: (Title) -> Unit = { vm.navigate(Screen.Details(it.id)) }
     val collections = remember(library, state, tab, genre, watch) {
-        if ((tab == HomeTab.HOME || tab == HomeTab.MOVIES) && genre == null && watch == WatchFilter.ALL) Rows.collections(library, state) else emptyList()
+        if ((tab == HomeTab.HOME || tab == HomeTab.MOVIES) && genre == null && watch == WatchFilter.ALL)
+            vm.homeCached("collections", library, state) { Rows.collections(library, state) } else emptyList()
     }
     val openCollection: (MovieCollection) -> Unit = { vm.navigate(Screen.Collection(it.id)) }
     val cardWidth = if (isTv) 130 else 110
@@ -189,7 +193,7 @@ fun HomeScreen(vm: AppViewModel, tab: HomeTab) {
                 "Marquee plays straight from your SMB shares. Add a Movies folder and a TV folder in Settings.",
                 "Open Settings",
             ) { vm.navigate(Screen.Settings) }
-            pool.isEmpty() && scan is ScanState.Scanning -> EmptyState("Scanning your library…", "Titles appear here as they're found.", null) {}
+            pool.isEmpty() && scanning -> EmptyState("Scanning your library…", "Titles appear here as they're found.", null) {}
             pool.isEmpty() && tab != HomeTab.MY_LIST -> EmptyState(
                 "Nothing here yet",
                 "No videos were found in your sources. Check the folders in Settings, then rescan.",

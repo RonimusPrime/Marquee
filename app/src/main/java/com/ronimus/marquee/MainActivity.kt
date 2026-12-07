@@ -81,6 +81,67 @@ class MainActivity : ComponentActivity() {
         vm.onVoiceResult(result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull())
     }
 
+    private val micPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) listenInApp() else launchSystemVoice()
+    }
+
+    private var recognizer: android.speech.SpeechRecognizer? = null
+
+    private fun recognizerIntent() = android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+        .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Say a title, actor's movie, genre or year")
+        .putExtra(android.speech.RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+
+    /** Fallback: the system's voice screen (used if in-app listening isn't possible). */
+    private fun launchSystemVoice() {
+        try { voiceSearch.launch(recognizerIntent()) } catch (_: ActivityNotFoundException) { vm.showMessage("Voice input isn't available on this device") }
+    }
+
+    /**
+     * Listens inside Marquee: words appear in the search as they're recognised and the search runs on
+     * them, with no second mic screen. On Android TV the system voice screen often never handed its
+     * text back, which is why "Speak" seemed to do nothing.
+     */
+    private fun listenInApp() {
+        if (recognizer != null) { recognizer?.stopListening(); return } // pressing Speak again stops
+        val r = try { android.speech.SpeechRecognizer.createSpeechRecognizer(this) } catch (_: Exception) { null }
+            ?: return launchSystemVoice()
+        recognizer = r
+        fun finish() { r.destroy(); if (recognizer === r) recognizer = null; vm.setVoiceListening(false) }
+        r.setRecognitionListener(object : android.speech.RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) { vm.setVoiceListening(true) }
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+            override fun onPartialResults(partial: Bundle?) {
+                partial?.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let { vm.onVoiceResult(it) }
+            }
+            override fun onResults(results: Bundle?) {
+                results?.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let { vm.onVoiceResult(it) }
+                finish()
+            }
+            override fun onError(error: Int) {
+                finish()
+                when (error) {
+                    android.speech.SpeechRecognizer.ERROR_NO_MATCH, android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
+                        vm.showMessage("Didn't catch that — press Speak and try again")
+                    android.speech.SpeechRecognizer.ERROR_CLIENT -> {} // stopped by the user
+                    else -> launchSystemVoice()
+                }
+            }
+        })
+        try {
+            r.startListening(recognizerIntent().putExtra(android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS, true))
+        } catch (_: Exception) { finish(); launchSystemVoice() }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        recognizer?.destroy(); recognizer = null; vm.setVoiceListening(false)
+    }
+
     private val folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> vm.onFolderPicked(uri) }
 
     private val externalPlayer = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -94,14 +155,11 @@ class MainActivity : ComponentActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
                     vm.voiceRequests.collect {
-                        val intent = android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                            .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                            .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Say a title, actor's movie, genre or year")
-                            .putExtra(android.speech.RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                        try {
-                            voiceSearch.launch(intent)
-                        } catch (_: ActivityNotFoundException) {
-                            vm.showMessage("Voice input isn't available on this device")
+                        when {
+                            !android.speech.SpeechRecognizer.isRecognitionAvailable(this@MainActivity) -> launchSystemVoice()
+                            androidx.core.content.ContextCompat.checkSelfPermission(this@MainActivity, android.Manifest.permission.RECORD_AUDIO) ==
+                                android.content.pm.PackageManager.PERMISSION_GRANTED -> listenInApp()
+                            else -> micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
                         }
                     }
                 }

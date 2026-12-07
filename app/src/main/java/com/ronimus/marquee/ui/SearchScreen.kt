@@ -63,7 +63,8 @@ fun SearchScreen(vm: AppViewModel) {
           Row(Modifier.fillMaxSize()) {
             Column(Modifier.width(360.dp)) {
                 Text(query.ifEmpty { "Search titles, years, genres, episodes" }, color = if (query.isEmpty()) TextDim else Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
-                ActionButton("Speak", MicIcon, { vm.startVoiceSearch() }, primary = true, modifier = Modifier.padding(top = 12.dp))
+                val listening by vm.voiceListening.collectAsState()
+                ActionButton(if (listening) "Listening… (OK to stop)" else "Speak", MicIcon, { vm.startVoiceSearch() }, primary = true, modifier = Modifier.padding(top = 12.dp))
                 TvKeyboard(
                     onKey = { vm.searchQuery.value = query + it },
                     onBackspace = { vm.searchQuery.value = query.dropLast(1) },

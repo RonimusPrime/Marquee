@@ -81,6 +81,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Opens Android's speech recogniser; the result lands in [searchQuery]. */
     fun startVoiceSearch() { _voiceRequests.trySend(Unit) }
 
+    private val _voiceListening = MutableStateFlow(false)
+    val voiceListening: StateFlow<Boolean> = _voiceListening.asStateFlow()
+    fun setVoiceListening(on: Boolean) { _voiceListening.value = on }
+
     fun onVoiceResult(text: String?) {
         if (!text.isNullOrBlank()) searchQuery.value = text.trim()
     }
@@ -638,6 +642,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val unseen = movies.filter { m -> m.allFiles.none { st.progress[it.key]?.watched == true } && !st.isHidden(m.id) }
         val pick = (unseen.ifEmpty { movies }).randomOrNull() ?: run { _message.value = "No films in the library yet"; return }
         navigate(Screen.Details(pick.id))
+    }
+
+    // Home's rows, genres and collections, kept between visits: rebuilding them for the whole library
+    // every time Home came back into view is what made backing out feel slow. Keyed by the exact
+    // library/state objects (identity, not deep equality) plus the screen's filters.
+    private class Same(val v: Any?) {
+        override fun equals(other: Any?) = other is Same && other.v === v
+        override fun hashCode() = System.identityHashCode(v)
+    }
+    private val homeMemo = object : LinkedHashMap<List<Any?>, Any?>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<List<Any?>, Any?>?) = size > 40
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    fun <T> homeCached(name: String, library: Any?, state: Any?, vararg keys: Any?, compute: () -> T): T {
+        val key = listOf(name, Same(library), Same(state)) + keys.toList()
+        synchronized(homeMemo) { if (homeMemo.containsKey(key)) return homeMemo[key] as T }
+        val v = compute()
+        synchronized(homeMemo) { homeMemo[key] = v }
+        return v
     }
 
     fun stopOrganize() { organizeStop = true }
