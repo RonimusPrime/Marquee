@@ -18,6 +18,7 @@ import com.ronimus.marquee.model.VideoFile
 import com.ronimus.marquee.player.ExternalPlayers
 import com.ronimus.marquee.player.ExternalResult
 import com.ronimus.marquee.player.PlayerChoice
+import com.ronimus.marquee.smb.SmbCredentials
 import com.ronimus.marquee.stream.HttpRange
 import com.ronimus.marquee.stream.StreamService
 import kotlinx.coroutines.Dispatchers
@@ -82,12 +83,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** @return false when already at the root, so the activity can finish. */
     fun back(): Boolean {
-        if (_backStack.value.size <= 1) return false
+        val stack = _backStack.value
+        if (stack.size <= 1) {
+            // Back from Movies/Shows/My List goes to Home before leaving the app.
+            val top = stack.firstOrNull() as? Screen.Home
+            if (top != null && top.tab != HomeTab.HOME) { goHome(); return true }
+            return false
+        }
         _backStack.update { it.dropLast(1) }
         return true
     }
 
     fun setTab(tab: HomeTab) = _backStack.update { listOf(Screen.Home(tab)) }
+
+    fun goHome() = _backStack.update { listOf(Screen.Home(HomeTab.HOME)) }
+
+    /** Opens Search/Settings without stacking duplicates when hopping between them. */
+    fun openTop(screen: Screen) = _backStack.update { stack ->
+        val trimmed = stack.dropLastWhile { it == Screen.Search || it == Screen.Settings }
+        if (trimmed.lastOrNull() == screen) trimmed else trimmed + screen
+    }
 
     fun showMessage(text: String?) { _message.value = text }
 
@@ -237,4 +252,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun hasPassword(source: Source) = c.settings.hasPassword(source.host, source.username)
+
+    /** Credentials for the folder picker: what's typed, else the saved password for that host/user. */
+    fun browserCredentials(host: String, user: String, typedPassword: String, domain: String): SmbCredentials =
+        if (user.isBlank()) SmbCredentials.GUEST
+        else SmbCredentials(user, typedPassword.ifEmpty { c.settings.password(host, user).orEmpty() }, domain)
 }

@@ -89,7 +89,7 @@ class MainActivity : ComponentActivity() {
                     val prompt by vm.prompt.collectAsState()
                     val message by vm.message.collectAsState()
 
-                    BackHandler(enabled = stack.size > 1) { vm.back() }
+                    BackHandler(enabled = stack.size > 1 || (stack.last() as? Screen.Home)?.tab?.let { it != com.ronimus.marquee.data.HomeTab.HOME } == true) { vm.back() }
 
                     when (val screen = stack.last()) {
                         is Screen.Home -> HomeScreen(vm, screen.tab)

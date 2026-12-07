@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -67,7 +68,8 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
         Box(Modifier.fillMaxWidth().height(if (isTv) 420.dp else 280.dp).background(heroSideGradient))
         Box(Modifier.fillMaxWidth().height(if (isTv) 420.dp else 280.dp).background(heroGradient))
 
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 32.dp, end = 32.dp, top = if (isTv) 140.dp else 180.dp, bottom = 48.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 32.dp, end = 32.dp, top = 16.dp, bottom = 48.dp)) {
+            item { TopNav(vm, modifier = Modifier.statusBarsPadding().padding(bottom = if (isTv) 60.dp else 100.dp)) }
             item {
                 Column(Modifier.fillMaxWidth(if (isTv) 0.6f else 1f)) {
                     Text(title.displayTitle, color = Color.White, fontSize = if (isTv) 40.sp else 28.sp, fontWeight = FontWeight.Black)

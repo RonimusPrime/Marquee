@@ -60,6 +60,8 @@ class SettingsStore(context: Context) {
     fun setPassword(host: String, username: String, password: String) =
         secrets.put(secretKey(host, username), password)
 
+    fun password(host: String, username: String): String? = secrets.get(secretKey(host, username))
+
     fun hasPassword(host: String, username: String): Boolean = secrets.get(secretKey(host, username)) != null
 
     /** Credentials for a host come from the first source on that host that has a username. */

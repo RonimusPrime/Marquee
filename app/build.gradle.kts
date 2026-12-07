@@ -104,6 +104,8 @@ dependencies {
 
     implementation("com.hierynomus:smbj:0.14.0")
     implementation("org.bouncycastle:bcprov-jdk18on:1.79")
+    // SRVSVC share enumeration for the folder picker (smbj itself can't list shares).
+    implementation("com.rapid7.client:dcerpc:0.12.13")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")

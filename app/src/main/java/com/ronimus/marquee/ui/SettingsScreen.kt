@@ -72,7 +72,7 @@ fun SettingsScreen(vm: AppViewModel) {
         contentPadding = PaddingValues(horizontal = 32.dp, vertical = 24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        item { Text("Settings", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Black) }
+        item { TopNav(vm, "Settings") }
 
         item { Header("Media folders") }
         settings.sources.forEachIndexed { i, src ->
@@ -217,6 +217,7 @@ private fun SourceDialog(vm: AppViewModel, existing: Source?, onClose: () -> Uni
     var password by remember { mutableStateOf("") }
     var domain by remember { mutableStateOf(existing?.domain ?: "") }
     var discovering by remember { mutableStateOf(false) }
+    var browsing by remember { mutableStateOf(false) }
     val hadPassword = remember { existing?.let { vm.hasPassword(it) } ?: false }
 
     // "\\nas\share\Movies" pasted from Windows fills all three fields.
@@ -246,13 +247,20 @@ private fun SourceDialog(vm: AppViewModel, existing: Source?, onClose: () -> Uni
                     if (found.isEmpty()) Text("Searching… (NAS units that advertise SMB over Bonjour/mDNS appear here)", color = TextDim, fontSize = 13.sp)
                     found.forEach { nas -> ActionButton("${nas.name} — ${nas.host}", null, { host = nas.host; discovering = false }) }
                 }
-                OutlinedTextField(share, { share = it.trim() }, label = { Text("Share name (e.g. video)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(path, { path = it.trim().replace('\\', '/').trim('/') }, label = { Text("Folder inside the share (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(user, { user = it.trim() }, label = { Text("Username (blank for guest)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(password, { password = it }, label = { Text(if (hadPassword) "Password (leave blank to keep)" else "Password") },
                     singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
                 OutlinedTextField(domain, { domain = it.trim() }, label = { Text("Domain/workgroup (usually blank)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                ActionButton(
+                    if (share.isEmpty()) "Browse the NAS for the folder…" else "Browse… (${share}${if (path.isEmpty()) "" else "/$path"})",
+                    null,
+                    { if (host.isNotBlank()) browsing = true },
+                    primary = host.isNotBlank(),
+                )
+                if (host.isBlank()) Text("Enter or find the NAS address first.", color = TextDim, fontSize = 12.sp)
+                OutlinedTextField(share, { share = it.trim() }, label = { Text("Share name (e.g. video)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(path, { path = it.trim().replace('\\', '/').trim('/') }, label = { Text("Folder inside the share (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 if (existing != null) ActionButton("Remove this folder", null, { vm.deleteSource(existing.id); onClose() })
             }
         },
@@ -265,4 +273,15 @@ private fun SourceDialog(vm: AppViewModel, existing: Source?, onClose: () -> Uni
         },
         dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } },
     )
+
+    if (browsing) {
+        FolderBrowserDialog(
+            host = host,
+            credentials = vm.browserCredentials(host, user, password, domain),
+            startShare = share,
+            startPath = path,
+            onPick = { s, p -> share = s; path = p; browsing = false },
+            onDismiss = { browsing = false },
+        )
+    }
 }

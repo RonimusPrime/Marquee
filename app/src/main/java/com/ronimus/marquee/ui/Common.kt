@@ -18,6 +18,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -150,3 +155,29 @@ fun Title.subtitleLine(): String = buildList {
     meta?.rating?.let { add("★ %.1f".format(it)) }
     meta?.genres?.take(3)?.joinToString(" · ")?.takeIf { it.isNotEmpty() }?.let { add(it) }
 }.joinToString("   ")
+
+/**
+ * Back / Home / Search / Settings strip shown on every screen except Home and the player.
+ * On TV it's reached by pressing Up from the top of the page.
+ */
+@Composable
+fun TopNav(vm: AppViewModel, title: String? = null, modifier: Modifier = Modifier) {
+    Row(modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        NavIcon(Icons.AutoMirrored.Filled.ArrowBack, "Back") { vm.back() }
+        NavIcon(Icons.Filled.Home, "Home") { vm.goHome() }
+        NavIcon(Icons.Filled.Search, "Search") { vm.openTop(Screen.Search) }
+        NavIcon(Icons.Filled.Settings, "Settings") { vm.openTop(Screen.Settings) }
+        if (title != null) {
+            Text(title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 12.dp))
+        }
+    }
+}
+
+@Composable
+private fun NavIcon(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Focusable(onClick = onClick, shape = RoundedCornerShape(24.dp), focusScale = 1.1f, modifier = Modifier.padding(end = 6.dp)) { focused ->
+        Box(Modifier.size(44.dp).background(if (focused) Color.White else Color(0x66000000)), contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = label, tint = if (focused) Color.Black else Color.White)
+        }
+    }
+}

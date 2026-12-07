@@ -58,7 +58,9 @@ fun SearchScreen(vm: AppViewModel) {
     }
 
     if (isTv) {
-        Row(Modifier.fillMaxSize().background(Surface).padding(24.dp)) {
+        Column(Modifier.fillMaxSize().background(Surface).padding(horizontal = 24.dp, vertical = 12.dp)) {
+          TopNav(vm, "Search")
+          Row(Modifier.fillMaxSize()) {
             Column(Modifier.width(360.dp)) {
                 Text(query.ifEmpty { "Search titles, years, genres, episodes" }, color = if (query.isEmpty()) TextDim else Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
                 TvKeyboard(
@@ -68,10 +70,12 @@ fun SearchScreen(vm: AppViewModel) {
                 )
             }
             grid(Modifier.weight(1f).fillMaxSize())
+          }
         }
     } else {
         val focus = remember { FocusRequester() }
         Column(Modifier.fillMaxSize().background(Surface).statusBarsPadding()) {
+            TopNav(vm, modifier = Modifier.padding(horizontal = 12.dp))
             OutlinedTextField(
                 value = query, onValueChange = { vm.searchQuery.value = it }, singleLine = true,
                 placeholder = { Text("Titles, years, genres, episodes") },
