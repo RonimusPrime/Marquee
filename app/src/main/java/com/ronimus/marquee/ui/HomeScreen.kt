@@ -2,6 +2,7 @@
 
 package com.ronimus.marquee.ui
 
+import androidx.compose.foundation.verticalScroll
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import androidx.compose.animation.togetherWith
@@ -427,29 +428,37 @@ private fun Hero(title: Title?, state: UserState, height: Int, onPlay: ((Title) 
 
 @Composable
 private fun TvNavRail(vm: AppViewModel, tab: HomeTab) {
-    Column(
-        Modifier.fillMaxHeight().width(84.dp).background(Color(0xFF0B0B0B)).padding(top = TV_SAFE_V, bottom = TV_SAFE_V, start = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Text("M", color = Accent, fontSize = 28.sp, fontWeight = FontWeight.Black)
-        Spacer(Modifier.height(12.dp))
-        RailIcon(Icons.Filled.Search, "Search", false) { vm.navigate(Screen.Search) }
-        RailIcon(Icons.Filled.Home, "Home", tab == HomeTab.HOME) { vm.setTab(HomeTab.HOME) }
-        RailIcon(Icons.Filled.PlayArrow, "Movies", tab == HomeTab.MOVIES) { vm.setTab(HomeTab.MOVIES) }
-        RailIcon(Icons.AutoMirrored.Filled.List, "Shows", tab == HomeTab.SHOWS) { vm.setTab(HomeTab.SHOWS) }
-        RailIcon(Icons.Filled.Star, "My List", tab == HomeTab.MY_LIST) { vm.setTab(HomeTab.MY_LIST) }
-        Spacer(Modifier.weight(1f))
-        RailIcon(ShuffleIcon, "Surprise me", false) { vm.surpriseMe() }
-        RailIcon(Icons.Filled.Refresh, "Rescan", false) { vm.rescan() }
-        RailIcon(Icons.Filled.Settings, "Settings", false) { vm.navigate(Screen.Settings) }
+    // Size the icons from the real height so all of them fit on any TV (adding Surprise me pushed
+    // Settings off the bottom of a 1080p screen); scrolling is only a backstop.
+    BoxWithConstraints(Modifier.fillMaxHeight().width(84.dp).background(Color(0xFF0B0B0B))) {
+        val icons = 8
+        val fixed = TV_SAFE_V * 2 + 44.dp // safe margins + the "M"
+        val gap = 8.dp
+        val size = ((maxHeight - fixed - gap * (icons + 1)) / icons).coerceIn(36.dp, 48.dp)
+        Column(
+            Modifier.fillMaxHeight().verticalScroll(androidx.compose.foundation.rememberScrollState())
+                .padding(top = TV_SAFE_V, bottom = TV_SAFE_V, start = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(gap),
+        ) {
+            Text("M", color = Accent, fontSize = 28.sp, fontWeight = FontWeight.Black)
+            RailIcon(Icons.Filled.Search, "Search", false, size) { vm.navigate(Screen.Search) }
+            RailIcon(Icons.Filled.Home, "Home", tab == HomeTab.HOME, size) { vm.setTab(HomeTab.HOME) }
+            RailIcon(Icons.Filled.PlayArrow, "Movies", tab == HomeTab.MOVIES, size) { vm.setTab(HomeTab.MOVIES) }
+            RailIcon(Icons.AutoMirrored.Filled.List, "Shows", tab == HomeTab.SHOWS, size) { vm.setTab(HomeTab.SHOWS) }
+            RailIcon(Icons.Filled.Star, "My List", tab == HomeTab.MY_LIST, size) { vm.setTab(HomeTab.MY_LIST) }
+            Spacer(Modifier.height(gap))
+            RailIcon(ShuffleIcon, "Surprise me", false, size) { vm.surpriseMe() }
+            RailIcon(Icons.Filled.Refresh, "Rescan", false, size) { vm.rescan() }
+            RailIcon(Icons.Filled.Settings, "Settings", false, size) { vm.navigate(Screen.Settings) }
+        }
     }
 }
 
 @Composable
-private fun RailIcon(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit) {
+private fun RailIcon(icon: ImageVector, label: String, selected: Boolean, size: androidx.compose.ui.unit.Dp = 48.dp, onClick: () -> Unit) {
     Focusable(onClick = onClick, shape = RoundedCornerShape(10.dp), focusScale = 1.1f) { focused ->
-        Box(Modifier.size(48.dp).background(if (focused) Color.White else Color.Transparent), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(size).background(if (focused) Color.White else Color.Transparent), contentAlignment = Alignment.Center) {
             Icon(icon, contentDescription = label, tint = when {
                 focused -> Color.Black
                 selected -> Accent
