@@ -270,7 +270,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val trakt = c.trakt
 
     init {
-        watchMissingShares()
         // Whatever changes the active profile (switching, or restoring a backup), progress follows it.
         viewModelScope.launch {
             settings.map { it.activeProfile }.distinctUntilChanged().collect { id -> c.userState.switchTo(id) }
@@ -1199,6 +1198,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _shareFix.value = ShareFix(src, choices)
         }
     }
+
+    // Started here, after the fields it uses: Kotlin runs init blocks and field initializers in file
+    // order, and the collector runs at once (Main.immediate), so starting it in the first init block
+    // read _shareFix before it existed and crashed the app on launch (build 79).
+    init { watchMissingShares() }
 
     /** Points every folder on the old share at [newShare], keeps progress, and rescans. */
     fun fixShare(fix: ShareFix, newShare: String) {
