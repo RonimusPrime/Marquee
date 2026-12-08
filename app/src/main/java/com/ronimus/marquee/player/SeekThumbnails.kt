@@ -13,6 +13,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.Presentation
 import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.transformer.ExperimentalFrameExtractor
 import com.google.common.util.concurrent.ListenableFuture
 import com.ronimus.marquee.model.VideoFile
@@ -67,34 +68,67 @@ class SeekThumbnails(
     /** Why previews aren't showing, if they can't be made for this file. */
     val problem: StateFlow<String?> = _problem.asStateFlow()
 
+    private var useHardware = true
+    private var lastUserBucket: Long? = null
+    private var step = 0L
+
     init {
         scope.launch {
-            for (bucket in requests) {
+            var prefetch: Long? = null
+            var prefetched = 0
+            while (true) {
+                // A new user request always wins over a look-ahead frame.
+                val asked = requests.tryReceive().getOrNull()
+                    ?: if (prefetch == null) requests.receiveCatching().getOrNull() ?: break else null
+                val bucket = asked ?: prefetch!!
+                val isPrefetch = asked == null
+                prefetch = null
                 if (broken) continue
-                val cached = cache.get(bucket)
-                if (cached != null) { _latest.value = bucket to cached; continue }
-                val bmp = try {
-                    withTimeoutOrNull(FRAME_TIMEOUT_MS) { frameAt(bucket) }
-                        ?: throw IllegalStateException("timed out decoding a preview frame")
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    val cause = (e as? ExecutionException)?.cause ?: e
-                    Log.w(TAG, "thumbnail failed at $bucket for ${file.path}", cause)
-                    // One slow or bad frame can be a fluke; several in a row means this file won't work.
-                    if (++failures >= 3) {
-                        broken = true
-                        _problem.value = "No preview: ${cause.message ?: cause.javaClass.simpleName}"
-                    }
-                    resetExtractor()
-                    null
+                if (!isPrefetch) {
+                    lastUserBucket?.let { prev -> if (bucket != prev) step = bucket - prev }
+                    lastUserBucket = bucket
+                    prefetched = 0
                 }
-                if (bmp == null) continue
-                failures = 0
-                cache.put(bucket, bmp)
-                _latest.value = bucket to bmp
+                val cached = cache.get(bucket)
+                if (cached != null) {
+                    if (!isPrefetch) _latest.value = bucket to cached
+                } else {
+                    val bmp = decode(bucket, isPrefetch) ?: continue
+                    cache.put(bucket, bmp)
+                    if (!isPrefetch) _latest.value = bucket to bmp
+                }
+                // Look ahead in the direction of scrubbing, a few frames at most.
+                if (step != 0L && prefetched < PREFETCH) {
+                    val ahead = bucket + step
+                    if (ahead >= 0) { prefetch = ahead; prefetched++ }
+                }
             }
         }
+    }
+
+    private suspend fun decode(bucket: Long, isPrefetch: Boolean): Bitmap? = try {
+        withTimeoutOrNull(FRAME_TIMEOUT_MS) { frameAt(bucket) }
+            ?: throw IllegalStateException("timed out decoding a preview frame")
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        val cause = (e as? ExecutionException)?.cause ?: e
+        Log.w(TAG, "thumbnail failed at $bucket (hw=$useHardware, prefetch=$isPrefetch) for ${file.path}", cause)
+        if (useHardware) {
+            // Some hardware decoders refuse a second session or a flush; software always works, just slower.
+            useHardware = false
+            resetExtractor()
+        } else if (!isPrefetch && ++failures >= 3) {
+            broken = true
+            _problem.value = "No preview: ${cause.message ?: cause.javaClass.simpleName}"
+            resetExtractor()
+        }
+        null
+    }.also { if (it != null && !isPrefetch) failures = 0 }
+
+    /** Opens the file and decodes one frame ahead of [positionMs], so the first scrub press is quick. */
+    fun warmUp(positionMs: Long) {
+        requests.trySend(bucketOf(positionMs + STEP_MS))
     }
 
     /** The frame for [positionMs] if it's ready; otherwise it's requested and arrives via [latest]. */
@@ -112,6 +146,7 @@ class SeekThumbnails(
             appContext,
             ExperimentalFrameExtractor.Configuration.Builder()
                 .setSeekParameters(SeekParameters.CLOSEST_SYNC) // keyframes only: fast
+                .setMediaCodecSelector(if (useHardware) MediaCodecSelector.DEFAULT else MediaCodecSelector.PREFER_SOFTWARE)
                 .build(),
         ).also {
             it.setMediaItem(MediaItem.fromUri(urlFor()), listOf(Presentation.createForHeight(HEIGHT)))
@@ -141,6 +176,7 @@ class SeekThumbnails(
         const val STEP_MS = 10_000L
         private const val HEIGHT = 180
         private const val FRAME_TIMEOUT_MS = 8_000L
+        private const val PREFETCH = 3
     }
 }
 

@@ -57,6 +57,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.size
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -286,6 +288,13 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
         subOffsetMs = 0L
         val saved = vm.subtitleOffset(f.key)
         if (saved != 0L) { kotlinx.coroutines.delay(400); applySubOffset(saved, announce = false) }
+    }
+
+    // Open the preview engine a few seconds into each file, once playback has settled, so the first
+    // scrub press doesn't wait for the file to be opened and indexed.
+    LaunchedEffect(playingIndex) {
+        kotlinx.coroutines.delay(6_000)
+        thumbsForCurrent()?.warmUp(player.currentPosition)
     }
 
     fun currentRequest(): PlayRequest {
@@ -1144,12 +1153,23 @@ private fun ScrubOverlay(target: Long, duration: Long, thumbs: SeekThumbnails?, 
         val x = ((maxWidth - boxW) * frac).coerceAtLeast(0.dp)
         Column(Modifier.fillMaxWidth()) {
             Column(Modifier.offset(x = x).width(boxW), horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(Modifier.width(boxW).height(boxW * 9 / 16).clip(RoundedCornerShape(6.dp)).background(Color(0xCC000000))) {
+                Box(
+                    Modifier.width(boxW).height(boxW * 9 / 16).clip(RoundedCornerShape(6.dp)).background(Color.Black)
+                        .border(2.dp, Color(0xE6FFFFFF), RoundedCornerShape(6.dp)),
+                ) {
                     if (shown != null) androidx.compose.foundation.Image(
                         shown.asImageBitmap(), null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(), alpha = if (isExact) 1f else 0.45f,
+                        modifier = Modifier.fillMaxSize(),
                     )
-                    else problem?.let { Text(it, color = Color(0xFFDDDDDD), fontSize = 12.sp, modifier = Modifier.align(Alignment.Center).padding(10.dp)) }
+                    if (problem != null && shown == null) {
+                        Text(problem!!, color = Color(0xFFDDDDDD), fontSize = 12.sp, modifier = Modifier.align(Alignment.Center).padding(10.dp))
+                    } else if (!isExact) {
+                        // Still making this picture: keep the last one fully visible and show a small spinner.
+                        androidx.compose.material3.CircularProgressIndicator(
+                            color = Color.White, strokeWidth = 2.dp,
+                            modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(18.dp),
+                        )
+                    }
                 }
                 Text(fmt(target) + (if (duration > 0) "  /  ${fmt(duration)}" else ""), color = Color.White, fontSize = 16.sp,
                     modifier = Modifier.padding(top = 6.dp).background(Color(0x99000000), RoundedCornerShape(4.dp)).padding(horizontal = 8.dp, vertical = 2.dp))
