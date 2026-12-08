@@ -73,7 +73,7 @@ fun HomeRowsDialog(vm: AppViewModel, onClose: () -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Home rows", fontSize = 26.sp, fontWeight = FontWeight.Black, color = Color.White)
-                    Text("Hide rows you don't use and move the ones you do. Smart rows start hidden: switch on the ones you want. "New row" makes your own row from rules (genres, decades, rating, 4K, unwatched). Changes apply as you make them.", color = TextDim, fontSize = 13.sp)
+                    Text("Hide rows you don't use and move the ones you do. Smart rows start hidden: switch on the ones you want. New row makes your own row from rules (genres, decades, rating, 4K, unwatched). Changes apply as you make them.", color = TextDim, fontSize = 13.sp)
                 }
                 TextButton(onClick = { creating = true }) { Text("New row") }
                 TextButton(onClick = { save(natural, natural.filter { HomeLayout.isOptIn(it) }.toSet()) }) { Text("Reset") }
