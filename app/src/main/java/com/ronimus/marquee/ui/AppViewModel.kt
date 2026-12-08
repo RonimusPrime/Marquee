@@ -907,7 +907,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             is Movie -> title.displayTitle + (file.edition?.let { " · $it" } ?: "")
             is Show -> title.episodes.firstOrNull { it.file.key == file.key }?.let { "${title.displayTitle} · ${it.code}" } ?: title.displayTitle
         }
-        c.offline.enqueue(file, title.id, label)
+        c.offline.enqueue(file, title.id, label)?.let { showMessage("$label: $it") }
     }
 
     fun removeDownload(key: String) = c.offline.remove(key)

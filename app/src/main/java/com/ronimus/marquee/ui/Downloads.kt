@@ -67,14 +67,42 @@ private fun downloadLabel(vm: AppViewModel, file: VideoFile): Pair<String, Boole
     }
 }
 
-/** Details button: download, show progress, or offer to remove the copy. */
+/** Details button: download, show progress, explain a failure, or offer to remove the copy. */
 @Composable
 fun DownloadButton(vm: AppViewModel, title: Title, file: VideoFile) {
     val (label, present) = downloadLabel(vm, file)
+    val status by vm.offlineStatus.collectAsState()
+    val error = status[file.key]?.error
     var confirmRemove by remember { mutableStateOf(false) }
+    var showError by remember { mutableStateOf(false) }
     val download = rememberDownloader(vm)
-    ActionButton(label, null, { if (present) confirmRemove = true else download(title, listOf(file)) })
+    ActionButton(
+        if (error != null) "Download failed" else label, null,
+        {
+            when {
+                error != null -> showError = true
+                present -> confirmRemove = true
+                else -> download(title, listOf(file))
+            }
+        },
+    )
     if (confirmRemove) RemoveDialog(label.startsWith("Downloading"), formatSize(file.size), onRemove = { vm.removeDownload(file.key) }) { confirmRemove = false }
+    if (showError && error != null) FailedDialog(error, formatSize(file.size),
+        onRetry = { download(title, listOf(file)) }, onRemove = { vm.removeDownload(file.key) }) { showError = false }
+}
+
+@Composable
+private fun FailedDialog(error: String, size: String, onRetry: () -> Unit, onRemove: () -> Unit, onClose: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Download failed") },
+        text = {
+            Text(error + "\n\nThis copy is $size." +
+                if (error.startsWith("Not enough space")) " Free up space, or download a smaller version (pick it with Play → version) if the film has one." else "")
+        },
+        confirmButton = { TextButton(onClick = { onClose(); onRetry() }) { Text("Retry") } },
+        dismissButton = { TextButton(onClick = { onClose(); onRemove() }) { Text("Remove") } },
+    )
 }
 
 /** Small per-episode version. */

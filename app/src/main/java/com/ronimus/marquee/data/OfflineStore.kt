@@ -100,11 +100,22 @@ class OfflineStore(private val context: Context, private val fs: MediaFs, privat
     val usedBytes: Long get() = _items.value.values.sumOf { i -> File(i.video).let { if (it.exists()) it.length() else File(i.video + ".part").length() } }
     val freeBytes: Long get() = runCatching { StatFs(root.path).availableBytes }.getOrDefault(0L)
 
-    fun enqueue(f: VideoFile, titleId: String, label: String) {
+    /** Why [f] can't be downloaded right now (not enough space), or null if it can. */
+    fun spaceProblem(f: VideoFile): String? {
+        val have = _items.value[f.key]?.let { File(it.video + ".part").length() } ?: 0L
+        val needed = f.size - have + RESERVE
+        val free = freeBytes
+        return if (free >= needed) null else
+            "Not enough space: needs %.1f GB free, this device has %.1f GB".format(needed / 1e9, free / 1e9)
+    }
+
+    /** Queues [f]; returns why it couldn't be queued (space), or null when it was. */
+    fun enqueue(f: VideoFile, titleId: String, label: String): String? {
+        spaceProblem(f)?.let { return it }
         // Already here, or already queued: nothing to do. A failed one is queued again (it resumes).
         val existing = _items.value[f.key]
         val queued = _status.value[f.key]?.let { it.error == null } == true
-        if (existing != null && (existing.done || queued)) return
+        if (existing != null && (existing.done || queued)) return null
         val dir = File(root, hash(f.key)).apply { mkdirs() }
         val item = _items.value[f.key] ?: Item(
             key = f.key, titleId = titleId, label = label, size = f.size,
@@ -117,6 +128,7 @@ class OfflineStore(private val context: Context, private val fs: MediaFs, privat
         persist()
         queue.trySend(f.key)
         DownloadService.start(context)
+        return null
     }
 
     /** Deletes the local copy (and stops it if it's downloading). */
@@ -143,7 +155,7 @@ class OfflineStore(private val context: Context, private val fs: MediaFs, privat
             try {
                 val have = part.length()
                 val needed = item.size - have + RESERVE
-                if (freeBytes < needed) throw IllegalStateException("Not enough space: needs %.1f GB free".format(needed / 1e9))
+                if (freeBytes < needed) throw IllegalStateException("Not enough space: needs %.1f GB free, this device has %.1f GB".format(needed / 1e9, freeBytes / 1e9))
                 copyVideo(item, part, have)
                 break
             } catch (e: kotlinx.coroutines.CancellationException) {
