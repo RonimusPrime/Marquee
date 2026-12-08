@@ -73,7 +73,8 @@ class Trakt(
 
     /** One poll. Throws [TraktAuthPending] until the user approves. */
     fun pollDeviceToken(code: DeviceCode) {
-        val body = buildJsonObject { put("code", code.deviceCode); put("client_id", clientId); put("client_secret", clientSecret) }
+        // Apps without a secret (Trakt's PKCE apps) leave it out rather than sending an empty one.
+        val body = buildJsonObject { put("code", code.deviceCode); put("client_id", clientId); if (clientSecret.isNotBlank()) put("client_secret", clientSecret) }
         val req = request("/oauth/device/token", auth = false).post(body.toString().toRequestBody(JSON)).build()
         http.newCall(req).execute().use { resp ->
             when (resp.code) {
@@ -197,7 +198,7 @@ class Trakt(
     private fun refresh() {
         val t = loadTokens() ?: return
         val body = buildJsonObject {
-            put("refresh_token", t.refresh); put("client_id", clientId); put("client_secret", clientSecret)
+            put("refresh_token", t.refresh); put("client_id", clientId); if (clientSecret.isNotBlank()) put("client_secret", clientSecret)
             put("redirect_uri", "urn:ietf:wg:oauth:2.0:oob"); put("grant_type", "refresh_token")
         }
         val req = request("/oauth/token", auth = false).post(body.toString().toRequestBody(JSON)).build()

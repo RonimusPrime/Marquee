@@ -44,20 +44,21 @@ class TraktSync(
 
     private val clientId get() = BuildConfig.TRAKT_CLIENT_ID.ifBlank { settings.secret("trakt_client_id") }
     private val clientSecret get() = BuildConfig.TRAKT_CLIENT_SECRET.ifBlank { settings.secret("trakt_client_secret") }
-    val hasBuiltInClient: Boolean get() = BuildConfig.TRAKT_CLIENT_ID.isNotBlank() && BuildConfig.TRAKT_CLIENT_SECRET.isNotBlank()
+    // Trakt's newer apps are public (PKCE) clients with no secret: only the Client ID is required.
+    val hasBuiltInClient: Boolean get() = BuildConfig.TRAKT_CLIENT_ID.isNotBlank()
 
     private fun tokens(): TraktTokens? = settings.secret("trakt_tokens").takeIf { it.isNotBlank() }
         ?.let { runCatching { json.decodeFromString(TraktTokens.serializer(), it) }.getOrNull() }
 
     private fun client(): Trakt? {
-        if (clientId.isBlank() || clientSecret.isBlank()) return null
+        if (clientId.isBlank()) return null
         return Trakt(http, clientId, clientSecret, ::tokens) { t ->
             settings.setSecret("trakt_tokens", t?.let { json.encodeToString(TraktTokens.serializer(), it) } ?: "")
         }
     }
 
     private fun initialState(): TraktState = when {
-        clientId.isBlank() || clientSecret.isBlank() -> TraktState.NotConfigured
+        clientId.isBlank() -> TraktState.NotConfigured
         tokens() == null -> TraktState.SignedOut
         else -> TraktState.SignedIn(settings.secret("trakt_username"))
     }

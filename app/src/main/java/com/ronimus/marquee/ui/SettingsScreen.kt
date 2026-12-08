@@ -224,7 +224,7 @@ fun SettingsScreen(vm: AppViewModel) {
             when (val t = ts) {
                 com.ronimus.marquee.data.TraktState.NotConfigured -> SettingRow(
                     "Trakt app credentials",
-                    "Add TRAKT_CLIENT_ID and TRAKT_CLIENT_SECRET as GitHub secrets (built in, like the subtitle key), or enter them here",
+                    "Add TRAKT_CLIENT_ID as a GitHub secret (TRAKT_CLIENT_SECRET too if your Trakt app has one), or enter them here",
                 ) { dialog = SettingsDialog.TraktId }
                 com.ronimus.marquee.data.TraktState.SignedOut -> SettingRow("Sign in to Trakt", "Scrobble what you watch, sync watched history and import your watchlist") { vm.traktSignIn() }
                 is com.ronimus.marquee.data.TraktState.Activating -> SettingRow("Waiting for approval…", "Go to ${t.code.verificationUrl} and enter ${t.code.userCode}") { vm.trakt.cancelSignIn() }
@@ -449,8 +449,8 @@ fun SettingsScreen(vm: AppViewModel) {
         SettingsDialog.TraktId -> TextDialog("Trakt Client ID", "trakt.tv → Settings → Your API Apps → New Application (redirect URI: urn:ietf:wg:oauth:2.0:oob). Paste its Client ID.", "") { v ->
             if (!v.isNullOrBlank()) { traktIdDraft = v.trim(); dialog = SettingsDialog.TraktSecret } else dialog = null
         }
-        SettingsDialog.TraktSecret -> TextDialog("Trakt Client Secret", "Now paste the same app's Client Secret.", "") { v ->
-            if (!v.isNullOrBlank()) vm.trakt.setClient(traktIdDraft, v.trim())
+        SettingsDialog.TraktSecret -> TextDialog("Trakt Client Secret", "Paste the app's Client Secret. If Trakt says none was issued (PKCE apps), leave this empty and press OK.", "") { v ->
+            if (v != null) vm.trakt.setClient(traktIdDraft, v.trim()) // null = cancelled; "" = no secret
             dialog = null
         }
         SettingsDialog.GithubToken -> TextDialog(
