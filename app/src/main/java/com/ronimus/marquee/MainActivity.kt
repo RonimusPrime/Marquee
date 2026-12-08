@@ -229,7 +229,7 @@ class MainActivity : ComponentActivity() {
                                             modifier = (if (i == 0) Modifier.focusRequester(first) else Modifier).fillMaxWidth(),
                                         ) {
                                             androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth()) {
-                                                Text(f.edition ?: "Standard")
+                                                Text(vm.cachedVersionLabel(f))
                                                 Text(listOf(tags, gb).filter { it.isNotBlank() }.joinToString(" · ") + note, fontSize = 12.sp, color = Color.Gray)
                                             }
                                         }

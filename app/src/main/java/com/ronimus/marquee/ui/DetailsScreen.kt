@@ -137,7 +137,7 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
                         Column(Modifier.padding(start = 20.dp).weight(1f)) {
                             Text(title.displayTitle, color = Color.White, fontSize = sized(24.sp, 30.sp, 36.sp), fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             FactsLine(title, target)
-                            Badges(title)
+                            Badges(vm, title)
                             title.meta?.tagline?.let { Text(it, color = Color(0xFFEEEEEE), fontStyle = FontStyle.Italic, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp)) }
                             title.meta?.overview?.takeIf { it.isNotBlank() }?.let {
                                 Text(it, color = Color.White, fontSize = 15.sp, lineHeight = 21.sp, maxLines = if (isTv) 6 else 10, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
@@ -324,13 +324,16 @@ private fun FactsLine(title: Title, target: PlayTarget) {
 }
 
 @Composable
-private fun Badges(title: Title) {
+private fun Badges(vm: AppViewModel, title: Title) {
     val tags = when (title) {
         is Movie -> MediaTags.parse(title.file.fileName)
         is Show -> title.episodes.firstOrNull()?.let { MediaTags.parse(it.file.fileName) }.orEmpty()
     }
     // Several versions: name them all, so it's clear Play will ask.
-    val versions = (title as? Movie)?.takeIf { it.versions.isNotEmpty() }?.allFiles?.map { it.edition ?: "Standard" }.orEmpty()
+    val movie = (title as? Movie)?.takeIf { it.versions.isNotEmpty() }
+    var probed by remember(title.id) { mutableStateOf<List<String>?>(null) }
+    if (movie != null) LaunchedEffect(title.id) { probed = runCatching { vm.versionLabels(movie) }.getOrNull() }
+    val versions = probed ?: movie?.allFiles?.map { vm.cachedVersionLabel(it) }.orEmpty()
     if (tags.isEmpty() && versions.isEmpty()) return
     Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         if (versions.isNotEmpty()) Chip("${versions.size} versions: ${versions.joinToString(", ")}", outlined = true)

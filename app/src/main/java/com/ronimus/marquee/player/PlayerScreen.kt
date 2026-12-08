@@ -1127,6 +1127,7 @@ private fun nightModeEffect(session: Int): android.media.audiofx.DynamicsProcess
 @Composable
 private fun ScrubOverlay(target: Long, duration: Long, thumbs: SeekThumbnails?, modifier: Modifier) {
     val latest by (thumbs?.latest ?: kotlinx.coroutines.flow.MutableStateFlow(null)).collectAsState()
+    val problem by (thumbs?.problem ?: kotlinx.coroutines.flow.MutableStateFlow(null)).collectAsState()
     val exact = thumbs?.frameFor(target)
     // Show the exact frame when ready, else the last one made (dimmed) so the box doesn't flash empty.
     val shown = exact ?: latest?.second
@@ -1142,6 +1143,7 @@ private fun ScrubOverlay(target: Long, duration: Long, thumbs: SeekThumbnails?, 
                         shown.asImageBitmap(), null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(), alpha = if (isExact) 1f else 0.45f,
                     )
+                    else problem?.let { Text(it, color = Color(0xFFDDDDDD), fontSize = 12.sp, modifier = Modifier.align(Alignment.Center).padding(10.dp)) }
                 }
                 Text(fmt(target) + (if (duration > 0) "  /  ${fmt(duration)}" else ""), color = Color.White, fontSize = 16.sp,
                     modifier = Modifier.padding(top = 6.dp).background(Color(0x99000000), RoundedCornerShape(4.dp)).padding(horizontal = 8.dp, vertical = 2.dp))

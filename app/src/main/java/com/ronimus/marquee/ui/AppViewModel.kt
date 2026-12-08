@@ -730,6 +730,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         trackPrefs.edit().apply { if (ms == 0L) remove("sub:$fileKey") else putLong("sub:$fileKey", ms) }.apply()
     }
 
+    // --- Version labels: edition and real resolution. The resolution comes from the file's header
+    // (organized names like "Alien Romulus (2024).mkv" no longer say 4K) and is cached per file.
+    private fun resolutionLabel(h: Int) = when { h >= 1600 -> "4K"; h >= 1000 -> "1080p"; h >= 700 -> "720p"; else -> "SD" }
+
+    fun cachedVersionLabel(f: VideoFile): String {
+        val quality = trackPrefs.getInt("h:${f.key}", 0).takeIf { it > 0 }?.let(::resolutionLabel)
+            ?: com.ronimus.marquee.data.MediaTags.parse(f.fileName).firstOrNull { it in setOf("4K", "1080p", "720p", "480p") }
+        val ed = f.edition?.takeUnless { it == quality }
+        return listOfNotNull(ed, quality).joinToString(" · ").ifEmpty { "Standard" }
+    }
+
+    /** Reads each version's resolution (header only) if not known yet, then labels them. */
+    suspend fun versionLabels(m: Movie): List<String> = withContext(Dispatchers.IO) {
+        m.allFiles.forEach { f ->
+            if (trackPrefs.getInt("h:${f.key}", 0) == 0) {
+                runCatching { com.ronimus.marquee.player.probeVideoHeight(c.fs, f) }.getOrNull()?.takeIf { it > 0 }
+                    ?.let { trackPrefs.edit().putInt("h:${f.key}", it).apply() }
+            }
+        }
+        m.allFiles.map { cachedVersionLabel(it) }
+    }
+
     fun stopOrganize() { organizeStop = true }
     fun dismissOrganize() { if (organizeJob?.isActive != true) _organizeUi.value = OrganizeUi.Idle }
 
