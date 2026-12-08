@@ -194,6 +194,23 @@ data class Watch(val fileKey: String, val finishedMs: Long, val durationMs: Long
 @Serializable
 data class Favorite(val on: Boolean, val updatedMs: Long)
 
+/** A film or show on the Wanted list. [on] = false means removed or arrived (kept so sync doesn't bring it back). */
+@Serializable
+data class Wanted(
+    val tmdbId: Int,
+    val isShow: Boolean = false,
+    val title: String,
+    val year: Int? = null,
+    val poster: String? = null,
+    /** "2027-05-21", or "" when unknown. */
+    val releaseDate: String = "",
+    val on: Boolean = true,
+    val addedMs: Long = 0,
+    val updatedMs: Long = 0,
+    /** Set when it was taken off because it turned up in the library. */
+    val arrivedMs: Long = 0,
+)
+
 @Serializable
 data class UserState(
     val progress: Map<String, Progress> = emptyMap(),
@@ -208,6 +225,8 @@ data class UserState(
     val dismissed: Map<String, Favorite> = emptyMap(),
     /** Every time a file was watched to the end, by entry id; removals are tombstones (synced like the rest). */
     val history: Map<String, Watch> = emptyMap(),
+    /** Films and shows the user wants but doesn't have, by WantedList.key; removals are kept as on = false. */
+    val wanted: Map<String, Wanted> = emptyMap(),
 ) {
     fun isFavorite(titleId: String): Boolean = favorites[titleId]?.on == true
     fun isHidden(titleId: String): Boolean = hidden[titleId]?.on == true

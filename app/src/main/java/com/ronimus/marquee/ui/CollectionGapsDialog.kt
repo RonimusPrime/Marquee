@@ -31,6 +31,7 @@ import androidx.compose.ui.window.DialogProperties
 fun CollectionGapsDialog(vm: AppViewModel, onClose: () -> Unit) {
     val gaps by vm.gaps.collectAsState()
     val check by vm.gapCheck.collectAsState()
+    val state by vm.userState.collectAsState()
     LaunchedEffect(Unit) { if (gaps.isEmpty()) vm.checkCollections() }
     val incomplete = gaps.filter { it.missing.isNotEmpty() || it.upcoming.isNotEmpty() }.sortedWith(compareBy({ it.missing.isEmpty() }, { it.name.lowercase() }))
 
@@ -55,11 +56,20 @@ fun CollectionGapsDialog(vm: AppViewModel, onClose: () -> Unit) {
             LazyColumn(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (incomplete.isEmpty() && check == null) item { Text("Every collection you own part of is complete.", color = TextDim) }
                 items(incomplete, key = { it.collectionId }) { g ->
-                    Focusable(onClick = {}, focusScale = 1.0f, shape = RoundedCornerShape(6.dp), modifier = Modifier.fillMaxWidth()) { focused ->
-                        Column(Modifier.fillMaxWidth().background(if (focused) Color(0x33FFFFFF) else Color(0xFF1E1E1E)).padding(10.dp)) {
-                            Text("${g.name}  ·  have ${g.owned} of ${g.owned + g.missing.size + g.upcoming.size}", color = Color.White, fontWeight = FontWeight.SemiBold)
-                            if (g.missing.isNotEmpty()) Text("Missing: " + g.missing.joinToString(", ") { "${it.title} (${it.year ?: "?"})" }, color = TextDim, fontSize = 13.sp)
-                            if (g.upcoming.isNotEmpty()) Text("Coming: " + g.upcoming.joinToString(", ") { "${it.title} (${it.releaseDate.ifEmpty { "TBA" }})" }, color = Color(0xFF90CAF9), fontSize = 13.sp)
+                    Column(Modifier.fillMaxWidth().background(Color(0xFF1E1E1E), RoundedCornerShape(6.dp)).padding(10.dp)) {
+                        Text("${g.name}  ·  have ${g.owned} of ${g.owned + g.missing.size + g.upcoming.size}", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        // Each missing film can go on the Wanted list; it comes off by itself once it's on the NAS.
+                        (g.missing.map { it to false } + g.upcoming.map { it to true }).forEach { (p, coming) ->
+                            val wanted = com.ronimus.marquee.data.WantedList.has(state, p.tmdbId, false)
+                            Focusable(onClick = { vm.toggleWanted(vm.wantedFrom(p)) }, focusScale = 1.0f, shape = RoundedCornerShape(4.dp), modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) { focused ->
+                                Row(Modifier.fillMaxWidth().background(if (focused) Color(0x33FFFFFF) else Color.Transparent).padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        (if (coming) "Coming: " else "Missing: ") + p.title + " (" + (if (coming) p.releaseDate.ifEmpty { "TBA" } else (p.year?.toString() ?: "?")) + ")",
+                                        color = if (coming) Color(0xFF90CAF9) else TextDim, fontSize = 13.sp, modifier = Modifier.weight(1f),
+                                    )
+                                    Text(if (wanted) "✓ Wanted" else "+ Want", color = if (wanted) Color(0xFF81C784) else if (focused) Color.White else TextDim, fontSize = 13.sp)
+                                }
+                            }
                         }
                     }
                 }

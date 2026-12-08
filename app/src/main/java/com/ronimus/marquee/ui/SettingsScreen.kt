@@ -240,6 +240,11 @@ fun SettingsScreen(vm: AppViewModel) {
             SettingRow("New episodes out", "Episodes aired in the last 4 months that aren't on the NAS yet, for every show you have") { newEpsOpen = true }
         }
         item {
+            val st by vm.userState.collectAsState()
+            val wantedCount = remember(st) { st.wanted.values.count { it.on } }
+            SettingRow("Wanted list", if (wantedCount == 0) "Films and shows you want: add them from Search or Missing from collections" else "$wantedCount on the list") { vm.navigate(Screen.Wanted) }
+        }
+        item {
             SettingRow("Missing from collections", "Films in TMDB collections you own part of (e.g. the Alien films) that aren't in your library yet, and ones still to come") { gapsOpen = true }
         }
         item {

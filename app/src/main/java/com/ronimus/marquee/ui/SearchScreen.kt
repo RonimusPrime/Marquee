@@ -22,7 +22,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -40,9 +42,18 @@ fun SearchScreen(vm: AppViewModel) {
     val query by vm.searchQuery.collectAsState()
     val results = remember(library, query, state) { LibrarySearch.search(library.titles.filterNot { state.isHidden(it.id) }, query) }
     val isTv = LocalIsTv.current
+    // TMDB titles that aren't on the NAS, so they can go on the Wanted list. Asked once typing pauses.
+    var outside by remember { mutableStateOf<List<Pair<com.ronimus.marquee.data.Tmdb.Candidate, Boolean>>>(emptyList()) }
+    LaunchedEffect(query) {
+        outside = emptyList()
+        if (query.trim().length < 3) return@LaunchedEffect
+        kotlinx.coroutines.delay(800)
+        outside = vm.searchOutside(query.trim())
+    }
+    val card = if (isTv) 130.dp else 105.dp
 
     val grid: @Composable (Modifier) -> Unit = { mod ->
-        if (query.isNotBlank() && results.isEmpty()) {
+        if (query.isNotBlank() && results.isEmpty() && outside.isEmpty()) {
             Box(mod, contentAlignment = Alignment.Center) { Text("No matches for \"$query\"", color = TextDim) }
         } else {
             LazyVerticalGrid(
@@ -51,7 +62,32 @@ fun SearchScreen(vm: AppViewModel) {
                 horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 items(results, key = { it.id }) { t ->
-                    PosterCard(t, if (isTv) 130.dp else 105.dp, progressFor(t, state), onClick = { vm.navigate(Screen.Details(t.id)) })
+                    PosterCard(t, card, progressFor(t, state), onClick = { vm.navigate(Screen.Details(t.id)) })
+                }
+                if (outside.isNotEmpty()) {
+                    item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                        Column(Modifier.padding(top = 8.dp)) {
+                            Text("Not in your library", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            Text("Select one to add it to your Wanted list (Settings → Wanted list).", color = TextDim, fontSize = 12.sp)
+                        }
+                    }
+                    items(outside, key = { (c, show) -> (if (show) "otv:" else "omv:") + c.id }) { (c, show) ->
+                        val wanted = com.ronimus.marquee.data.WantedList.has(state, c.id, show)
+                        Column {
+                            Focusable(onClick = { vm.toggleWanted(vm.wantedFrom(c, show)) }, shape = RoundedCornerShape(6.dp)) { focused ->
+                                Box(Modifier.size(card, card * 1.5f).background(SurfaceRaised)) {
+                                    if (c.poster != null) coil.compose.AsyncImage(c.poster, c.title, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize(), alpha = if (focused) 1f else 0.6f)
+                                    else Text(c.title, color = TextDim, fontSize = 12.sp, modifier = Modifier.padding(6.dp))
+                                    Text(
+                                        if (wanted) "✓ Wanted" else "+ Want",
+                                        color = if (wanted) Color(0xFF81C784) else Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0xCC000000)).padding(4.dp),
+                                    )
+                                }
+                            }
+                            Text(c.title + (c.year?.let { " ($it)" } ?: "") + if (show) " · TV" else "", color = TextDim, fontSize = 11.sp, maxLines = 2, modifier = Modifier.padding(top = 4.dp).width(card))
+                        }
+                    }
                 }
             }
         }

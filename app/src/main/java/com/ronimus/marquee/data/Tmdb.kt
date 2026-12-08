@@ -72,7 +72,7 @@ class Tmdb(private val http: OkHttpClient, private val key: String) {
         }
     }
 
-    @Serializable data class Candidate(val id: Int, val title: String, val year: Int?, val poster: String?, val overview: String)
+    @Serializable data class Candidate(val id: Int, val title: String, val year: Int?, val poster: String?, val overview: String, val releaseDate: String = "")
 
     @Serializable private data class Details(
         val id: Int, val title: String? = null, val name: String? = null,
@@ -86,12 +86,12 @@ class Tmdb(private val http: OkHttpClient, private val key: String) {
     fun searchMovies(query: String, year: Int?): List<Candidate> =
         get<Page<MovieHit>>("search/movie", "query" to query, "year" to year?.toString()).results
             .sortedByDescending { scoreHit(it.title, it.releaseDate, it.votes, query, year, it.language) }
-            .map { Candidate(it.id, it.title, it.releaseDate?.take(4)?.toIntOrNull(), image(it.poster, "w185"), it.overview) }
+            .map { Candidate(it.id, it.title, it.releaseDate?.take(4)?.toIntOrNull(), image(it.poster, "w185"), it.overview, it.releaseDate.orEmpty()) }
 
     fun searchShows(query: String, year: Int?): List<Candidate> =
         get<Page<TvHit>>("search/tv", "query" to query, "first_air_date_year" to year?.toString()).results
             .sortedByDescending { scoreHit(it.name, it.firstAir, it.votes, query, year, it.language) }
-            .map { Candidate(it.id, it.name, it.firstAir?.take(4)?.toIntOrNull(), image(it.poster, "w185"), it.overview) }
+            .map { Candidate(it.id, it.name, it.firstAir?.take(4)?.toIntOrNull(), image(it.poster, "w185"), it.overview, it.firstAir.orEmpty()) }
 
     /**
      * TMDB ids recommended for a film or show: its "recommendations" (two pages), then "similar" to

@@ -24,6 +24,9 @@ object StateMerge {
                 else -> if (y.updatedMs > x.updatedMs) y else x
             }
         },
+        wanted = mergeMaps(a.wanted, b.wanted) { x, y ->
+            if (y.updatedMs != x.updatedMs) (if (y.updatedMs > x.updatedMs) y else x) else if (y.on) y else x
+        },
     )
 
     private fun pickFlag(x: Favorite, y: Favorite): Favorite =

@@ -61,6 +61,7 @@ sealed interface Screen {
     data class Player(val request: PlayRequest) : Screen
     data object Stats : Screen
     data object History : Screen
+    data object Wanted : Screen
     /** The tablet as a remote for Marquee on a TV. */
     data class Remote(val device: com.ronimus.marquee.data.RemoteLink.Device) : Screen
 }
@@ -1273,6 +1274,55 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     init { fillScoresInBackground() }
+
+    // --- Wanted list: films and shows to get; they come off by themselves when they turn up in the library.
+
+    fun toggleWanted(item: com.ronimus.marquee.model.Wanted) {
+        val was = com.ronimus.marquee.data.WantedList.has(userState.value, item.tmdbId, item.isShow)
+        c.userState.toggleWanted(item)
+        showMessage(if (was) "Removed ${item.title} from your Wanted list" else "Added ${item.title} to your Wanted list")
+    }
+
+    fun wantedFrom(p: com.ronimus.marquee.data.CollectionPart) =
+        com.ronimus.marquee.model.Wanted(p.tmdbId, false, p.title, p.year, p.poster, p.releaseDate)
+
+    fun wantedFrom(cand: com.ronimus.marquee.data.Tmdb.Candidate, isShow: Boolean) =
+        com.ronimus.marquee.model.Wanted(cand.id, isShow, cand.title, cand.year, cand.poster, cand.releaseDate)
+
+    /** TMDB films and shows matching [query] that aren't in the library, for "Not in your library" in Search. */
+    suspend fun searchOutside(query: String): List<Pair<com.ronimus.marquee.data.Tmdb.Candidate, Boolean>> = withContext(Dispatchers.IO) {
+        val tmdb = c.library.tmdbClient() ?: return@withContext emptyList()
+        val lib = library.value
+        val ownedMovies = lib.movies.mapNotNull { it.meta?.tmdbId }.toSet()
+        val ownedShows = lib.shows.mapNotNull { it.meta?.tmdbId }.toSet()
+        val movies = runCatching { tmdb.searchMovies(query, null) }.getOrDefault(emptyList()).filter { it.id !in ownedMovies }.take(12)
+        val shows = runCatching { tmdb.searchShows(query, null) }.getOrDefault(emptyList()).filter { it.id !in ownedShows }.take(6)
+        movies.map { it to false } + shows.map { it to true }
+    }
+
+    fun saveWantedList() = viewModelScope.launch {
+        _message.value = runCatching {
+            val today = java.time.LocalDate.now().toString()
+            val text = com.ronimus.marquee.data.WantedList.text(com.ronimus.marquee.data.WantedList.active(userState.value, today), today)
+            "Saved to " + c.library.writeReport("wanted-$today.txt", text)
+        }.getOrElse { "Couldn't save the list: ${it.message}" }
+    }
+
+    @OptIn(kotlinx.coroutines.FlowPreview::class)
+    private fun watchWantedArrivals() = viewModelScope.launch(Dispatchers.Default) {
+        kotlinx.coroutines.flow.combine(library, userState) { lib, st -> com.ronimus.marquee.data.WantedList.arrivals(st, lib) }
+            .debounce(3_000)
+            .collect { got ->
+                if (got.isEmpty()) return@collect
+                c.userState.markArrived(got)
+                showMessage(
+                    if (got.size == 1) "${got.first().title} from your Wanted list is now in your library"
+                    else "${got.size} films from your Wanted list are now in your library: " + got.take(3).joinToString(", ") { it.title },
+                )
+            }
+    }
+
+    init { watchWantedArrivals() }
 
     // --- stats
 

@@ -128,6 +128,10 @@ class UserStateStore(
         s.copy(collections = s.collections + (collectionId to c.copy(deleted = true, titleIds = emptyList(), updatedMs = System.currentTimeMillis())))
     }
 
+    fun toggleWanted(item: com.ronimus.marquee.model.Wanted) = mutate { s -> WantedList.toggle(s, item, System.currentTimeMillis()) }
+
+    fun markArrived(items: List<com.ronimus.marquee.model.Wanted>) = mutate { s -> WantedList.markArrived(s, items, System.currentTimeMillis()) }
+
     fun toggleFavorite(titleId: String) = mutate { s ->
         s.copy(favorites = s.favorites + (titleId to Favorite(!s.isFavorite(titleId), System.currentTimeMillis())))
     }
