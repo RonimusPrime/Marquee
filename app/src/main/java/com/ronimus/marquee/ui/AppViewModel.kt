@@ -59,6 +59,7 @@ sealed interface Screen {
     data class Person(val id: Int, val name: String) : Screen
     data class Player(val request: PlayRequest) : Screen
     data object Stats : Screen
+    data object History : Screen
     /** The tablet as a remote for Marquee on a TV. */
     data class Remote(val device: com.ronimus.marquee.data.RemoteLink.Device) : Screen
 }
@@ -1162,6 +1163,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             java.util.Calendar.getInstance().apply { timeInMillis = ms }.get(java.util.Calendar.MONTH) + 1
         }
     }
+
+    fun removeFromHistory(id: String) = c.userState.removeFromHistory(id)
 
     fun libraryTotals() = com.ronimus.marquee.data.WatchStats.totals(library.value, userState.value)
 

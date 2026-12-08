@@ -279,6 +279,7 @@ class MainActivity : ComponentActivity() {
                             is Screen.Person -> com.ronimus.marquee.ui.PersonScreen(vm, screen.id, screen.name)
                             is Screen.Remote -> com.ronimus.marquee.ui.RemoteScreen(vm, screen.device)
                             Screen.Stats -> com.ronimus.marquee.ui.StatsScreen(vm)
+                            Screen.History -> com.ronimus.marquee.ui.HistoryScreen(vm)
                             is Screen.Player -> PlayerScreen(vm, screen.request)
                         }
                         if (stack.last() !is Screen.Player) ScanBanner(vm)

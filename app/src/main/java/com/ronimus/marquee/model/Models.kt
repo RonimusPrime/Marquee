@@ -186,6 +186,10 @@ data class CustomCollection(
 @Serializable
 data class IntroMark(val startMs: Long, val endMs: Long, val updatedMs: Long)
 
+/** One finished viewing of a file. [updatedMs] orders edits (a removal, a file moved) for sync. */
+@Serializable
+data class Watch(val fileKey: String, val finishedMs: Long, val durationMs: Long, val updatedMs: Long, val deleted: Boolean = false)
+
 /** Favorites keep tombstones ([on] = false) so a removal on one device isn't undone by another. */
 @Serializable
 data class Favorite(val on: Boolean, val updatedMs: Long)
@@ -202,6 +206,8 @@ data class UserState(
     val intros: Map<String, IntroMark> = emptyMap(),
     /** Titles removed from Continue Watching; hidden until watched again after [Favorite.updatedMs]. */
     val dismissed: Map<String, Favorite> = emptyMap(),
+    /** Every time a file was watched to the end, by entry id; removals are tombstones (synced like the rest). */
+    val history: Map<String, Watch> = emptyMap(),
 ) {
     fun isFavorite(titleId: String): Boolean = favorites[titleId]?.on == true
     fun isHidden(titleId: String): Boolean = hidden[titleId]?.on == true

@@ -223,6 +223,9 @@ fun SettingsScreen(vm: AppViewModel) {
             }
         }
         item {
+            SettingRow("Watch history", "Everything you've watched to the end, newest first, with the date. Remove anything you don't want counted.") { vm.navigate(Screen.History) }
+        }
+        item {
             SettingRow("Your stats", "Hours watched, films and episodes finished, favourite genres, actors and decades — this year, last year or all time") { vm.navigate(Screen.Stats) }
         }
         item {

@@ -67,8 +67,10 @@ class UserStateStore(
     fun recordProgress(key: String, positionMs: Long, durationMs: Long, forceWatched: Boolean = false) {
         if (durationMs <= 0 && !forceWatched) return
         val watched = forceWatched || Rows.isWatched(positionMs, durationMs)
-        val p = Progress(if (watched) 0 else positionMs, durationMs, System.currentTimeMillis(), watched)
-        mutate { it.copy(progress = it.progress + (key to p)) }
+        val now = System.currentTimeMillis()
+        val p = Progress(if (watched) 0 else positionMs, durationMs, now, watched)
+        // Playing to the end also goes in the watch history (once per viewing).
+        mutate { s -> History.afterProgress(s.copy(progress = s.progress + (key to p)), key, s.progress[key], p, now) }
     }
 
     fun setWatched(keys: List<String>, watched: Boolean) {
@@ -79,6 +81,8 @@ class UserStateStore(
             })
         }
     }
+
+    fun removeFromHistory(id: String) = mutate { s -> History.remove(s, id, System.currentTimeMillis()) }
 
     fun setHidden(titleId: String, hidden: Boolean) = mutate { s ->
         s.copy(hidden = s.hidden + (titleId to Favorite(hidden, System.currentTimeMillis())))
@@ -137,7 +141,7 @@ class UserStateStore(
                 val now = System.currentTimeMillis()
                 s.favorites + (oldId to Favorite(false, now)) + (newId to f.copy(updatedMs = now))
             } ?: s.favorites
-            s.copy(progress = progress, favorites = fav)
+            History.rekey(s.copy(progress = progress, favorites = fav), System.currentTimeMillis()) { if (it == oldKey) newKey else null }
         }
     }
 
@@ -148,9 +152,9 @@ class UserStateStore(
         if (from == to) return
         migrateAll { s ->
             val now = System.currentTimeMillis()
-            s.copy(progress = s.progress.entries.associate { (k, v) ->
+            History.rekey(s.copy(progress = s.progress.entries.associate { (k, v) ->
                 if (k.startsWith(from)) (to + k.removePrefix(from)) to v.copy(updatedMs = maxOf(v.updatedMs, now)) else k to v
-            })
+            }), now) { k -> if (k.startsWith(from)) to + k.removePrefix(from) else null }
         }
     }
 
@@ -162,7 +166,7 @@ class UserStateStore(
             val progress = s.progress.toMutableMap()
             keyMap.forEach { (old, new) -> progress.remove(old)?.let { progress[new] = it.copy(updatedMs = now) } }
             val fav = if (oldId != newId) s.favorites[oldId]?.let { f -> s.favorites + (oldId to Favorite(false, now)) + (newId to f.copy(updatedMs = now)) } ?: s.favorites else s.favorites
-            s.copy(progress = progress, favorites = fav)
+            History.rekey(s.copy(progress = progress, favorites = fav), now) { keyMap[it] }
         }
     }
 

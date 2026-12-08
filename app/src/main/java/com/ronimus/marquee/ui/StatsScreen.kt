@@ -58,7 +58,10 @@ fun StatsScreen(vm: AppViewModel) {
         item {
             Column {
                 if (!isTv) TopNav(vm)
-                Text("Your stats · ${settings.currentProfile.name}", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Black)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Your stats · ${settings.currentProfile.name}", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Black, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { vm.navigate(Screen.History) }) { Text("Watch history") }
+                }
                 Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("$year", "${year - 1}", "All time").forEachIndexed { i, label ->
                         Focusable(onClick = { period = i }, shape = RoundedCornerShape(16.dp), modifier = if (i == 0) Modifier.focusRequester(first) else Modifier) { f ->
@@ -95,7 +98,7 @@ fun StatsScreen(vm: AppViewModel) {
             }
         }
         item {
-            Text("Counted from what Marquee records: each file's last play and whether it was finished. A film watched twice counts once.",
+            Text("Counted from your watch history (each viewing to the end). Plays from before the history existed count once, at their last play.",
                 color = TextDim, fontSize = 12.sp)
         }
     }
@@ -164,4 +167,61 @@ fun NewEpisodesDialog(vm: AppViewModel, onClose: () -> Unit) {
             }
         }
     }
+}
+
+
+/** Everything watched to the end, newest first, grouped by day. */
+@Composable
+fun HistoryScreen(vm: AppViewModel) {
+    val library by vm.library.collectAsState()
+    val state by vm.userState.collectAsState()
+    val settings by vm.settings.collectAsState()
+    val isTv = LocalIsTv.current
+    val entries = remember(state) { com.ronimus.marquee.data.History.entries(state) }
+    val byKey = remember(library) {
+        HashMap<String, Pair<com.ronimus.marquee.model.Title, String?>>().apply {
+            library.movies.forEach { m -> m.allFiles.forEach { put(it.key, m to null) } }
+            library.shows.forEach { s -> s.episodes.forEach { put(it.file.key, s to it.code) } }
+        }
+    }
+    val dayFmt = remember { java.text.DateFormat.getDateInstance(java.text.DateFormat.FULL) }
+    val timeFmt = remember { java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT) }
+    val grouped = remember(entries) { entries.groupBy { dayFmt.format(java.util.Date(it.second.finishedMs)) } }
+    val first = remember { FocusRequester() }
+
+    LazyColumn(
+        Modifier.fillMaxSize().background(Surface),
+        contentPadding = if (isTv) androidx.compose.foundation.layout.PaddingValues(horizontal = TV_SAFE_H, vertical = TV_SAFE_V)
+            else androidx.compose.foundation.layout.PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        item {
+            Column {
+                if (!isTv) TopNav(vm)
+                Text("Watch history · ${settings.currentProfile.name}", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Black)
+                Text("${entries.size} viewings. Recorded from build 87 on; earlier plays aren't listed.", color = TextDim, fontSize = 13.sp)
+            }
+        }
+        if (entries.isEmpty()) item { Text("Nothing yet: films and episodes you watch to the end appear here.", color = TextDim, modifier = Modifier.padding(top = 12.dp)) }
+        grouped.forEach { (day, list) ->
+            item(key = "day:$day") { Text(day, color = Accent, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.padding(top = 12.dp)) }
+            items(list, key = { it.first }) { (id, w) ->
+                val (title, code) = byKey[w.fileKey] ?: (null to null)
+                val isFirst = id == entries.firstOrNull()?.first
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Focusable(
+                        onClick = { title?.let { vm.navigate(Screen.Details(it.id)) } }, shape = RoundedCornerShape(6.dp), focusScale = 1.0f,
+                        modifier = Modifier.weight(1f).then(if (isFirst) Modifier.focusRequester(first) else Modifier),
+                    ) { f ->
+                        Row(Modifier.fillMaxWidth().background(if (f) Color(0x33FFFFFF) else Color(0xFF1E1E1E)).padding(horizontal = 12.dp, vertical = 10.dp)) {
+                            Text((title?.displayTitle ?: w.fileKey.substringAfterLast('/')) + (code?.let { " · $it" } ?: ""), color = Color.White, modifier = Modifier.weight(1f), maxLines = 1)
+                            Text(timeFmt.format(java.util.Date(w.finishedMs)), color = TextDim)
+                        }
+                    }
+                    TextButton(onClick = { vm.removeFromHistory(id) }) { Text("Remove", color = TextDim) }
+                }
+            }
+        }
+    }
+    LaunchedEffect(entries.isNotEmpty()) { runCatching { first.requestFocus() } }
 }

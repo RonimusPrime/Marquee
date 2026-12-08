@@ -17,6 +17,13 @@ object StateMerge {
         collections = mergeMaps(a.collections, b.collections) { x, y -> if (y.updatedMs > x.updatedMs) y else x },
         intros = mergeMaps(a.intros, b.intros) { x, y -> if (y.updatedMs > x.updatedMs) y else x },
         dismissed = mergeMaps(a.dismissed, b.dismissed, ::pickFlag),
+        // A removal wins over the entry it removes; otherwise the later edit (e.g. a file moved).
+        history = mergeMaps(a.history, b.history) { x, y ->
+            when {
+                x.deleted != y.deleted -> if (x.deleted) x else y
+                else -> if (y.updatedMs > x.updatedMs) y else x
+            }
+        },
     )
 
     private fun pickFlag(x: Favorite, y: Favorite): Favorite =

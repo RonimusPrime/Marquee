@@ -41,4 +41,31 @@ class WatchStatsTest {
         val t = WatchStats.totals(lib, st)
         assertEquals(3, t.films); assertEquals(3, t.episodes); assertEquals(2, t.filmsWatched); assertEquals(2, t.episodesWatched); assertEquals(60L, t.bytes)
     }
+
+    @Test fun historyCountsRewatchesAndMergesWithOldPlays() {
+        var st = UserState()
+        // Alien watched twice: first viewing logged, progress then reset by a rewatch, logged again.
+        val p1 = Progress(0, 2 * hour, 1_000, watched = true)
+        st = History.afterProgress(st.copy(progress = mapOf("alien" to p1)), "alien", null, p1, 1_000)
+        val p2mid = Progress(hour, 2 * hour, 5_000)
+        st = st.copy(progress = mapOf("alien" to p2mid))
+        val p2 = Progress(0, 2 * hour, 6_000, watched = true)
+        st = History.afterProgress(st.copy(progress = mapOf("alien" to p2)), "alien", p2mid, p2, 6_000)
+        // Recording progress again while already watched adds nothing.
+        st = History.afterProgress(st, "alien", p2, p2.copy(updatedMs = 6_500), 6_500)
+        assertEquals(2, History.entries(st).size)
+        // An old play from before the history: Aliens watched, no entry.
+        st = st.copy(progress = st.progress + ("aliens" to Progress(0, 2 * hour, 3_000, watched = true)))
+        val s = WatchStats.compute(lib, st, 0, 10_000) { 1 }
+        assertEquals(3, s.films)       // two Alien viewings + Aliens
+        assertEquals(6.0, s.hours, 0.001)
+        // Removing an entry: gone from stats, and the removal wins when merged with another device's copy.
+        val id = History.entries(st).first().first
+        val removed = History.remove(st, id, 7_000)
+        assertEquals(1, History.entries(StateMerge.merge(st, removed)).size)
+        assertEquals(2, WatchStats.compute(lib, removed, 0, 10_000) { 1 }.films)
+        // A file moved: its entries follow.
+        val moved = History.rekey(removed, 8_000) { if (it == "alien") "alien-new" else null }
+        assertEquals(listOf("alien-new"), History.entries(moved).map { it.second.fileKey })
+    }
 }

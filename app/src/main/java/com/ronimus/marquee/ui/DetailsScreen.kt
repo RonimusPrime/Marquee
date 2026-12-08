@@ -138,7 +138,7 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
                         }
                         Column(Modifier.padding(start = 20.dp).weight(1f)) {
                             Text(title.displayTitle, color = Color.White, fontSize = sized(24.sp, 30.sp, 36.sp), fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            FactsLine(title, target)
+                            FactsLine(title, target, state)
                             Badges(vm, title)
                             title.meta?.tagline?.let { Text(it, color = Color(0xFFEEEEEE), fontStyle = FontStyle.Italic, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp)) }
                             title.meta?.overview?.takeIf { it.isNotBlank() }?.let {
@@ -338,7 +338,7 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
 }
 
 @Composable
-private fun FactsLine(title: Title, target: PlayTarget) {
+private fun FactsLine(title: Title, target: PlayTarget, state: com.ronimus.marquee.model.UserState) {
     val meta = title.meta
     val context = LocalContext.current
     Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -353,6 +353,15 @@ private fun FactsLine(title: Title, target: PlayTarget) {
         if (title is Show) Text("${title.seasons.size} season(s) · ${title.episodes.size} episodes", color = Color.White, fontSize = 15.sp)
         meta?.rating?.let { Text("★ %.1f".format(it), color = Color.White, fontSize = 15.sp) }
         meta?.certification?.let { Chip(it, outlined = true) }
+        // Films: how often and when it was last watched, from the watch history.
+        if (title is Movie) {
+            val keys = title.allFiles.map { it.key }.toSet()
+            val views = com.ronimus.marquee.data.History.entries(state).filter { it.second.fileKey in keys }
+            if (views.isNotEmpty()) {
+                val last = java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(views.first().second.finishedMs))
+                Text((if (views.size > 1) "Watched ${views.size}× · " else "Watched ") + last, color = TextDim, fontSize = 15.sp)
+            }
+        }
     }
     meta?.genres?.takeIf { it.isNotEmpty() }?.let {
         Text(it.joinToString(" · "), color = Color(0xFFDDDDDD), fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))

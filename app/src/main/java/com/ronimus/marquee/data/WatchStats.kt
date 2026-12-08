@@ -7,9 +7,8 @@ import com.ronimus.marquee.model.Title
 import com.ronimus.marquee.model.UserState
 
 /**
- * Viewing statistics for a profile, from its progress records. Marquee keeps when each file was
- * last played and whether it was finished, not a full diary, so a film watched twice counts once
- * and "when" is the last time it was played.
+ * Viewing statistics for a profile: from the watch history (one entry per viewing, since build 87),
+ * plus earlier plays known only from progress (counted once, at their last play).
  */
 object WatchStats {
     data class Stats(
@@ -31,15 +30,27 @@ object WatchStats {
      * count the part watched. [monthOf] gives 1–12 for a timestamp (time zone is the caller's).
      */
     fun compute(library: Library, state: UserState, fromMs: Long, toMs: Long, monthOf: (Long) -> Int): Stats {
-        val inRange = state.progress.filterValues { it.updatedMs in fromMs until toMs && (it.watched || it.positionMs > 60_000) }
-        fun msOf(key: String): Long = inRange[key]?.let { if (it.watched) maxOf(it.durationMs, it.positionMs) else it.positionMs } ?: 0L
+        // Finishes: the watch history, plus plays from before it existed (a file marked watched with no history entry).
+        data class Finish(val key: String, val atMs: Long, val ms: Long)
+        val logged = state.history.values.filter { !it.deleted }
+        val loggedKeys = logged.map { it.fileKey }.toSet()
+        val finishes = logged.filter { it.finishedMs in fromMs until toMs }.map { Finish(it.fileKey, it.finishedMs, it.durationMs) } +
+            state.progress.filter { (k, p) -> p.watched && p.updatedMs in fromMs until toMs && k !in loggedKeys }
+                .map { (k, p) -> Finish(k, p.updatedMs, maxOf(p.durationMs, p.positionMs)) }
+        // Files under way (not finished) count the part watched.
+        val partial = state.progress.filter { (_, p) -> !p.watched && p.updatedMs in fromMs until toMs && p.positionMs > 60_000 }
 
-        val filmsSeen = library.movies.filter { m -> m.allFiles.any { inRange[it.key]?.watched == true } }
-        val showsSeen = library.shows.map { s -> s to s.episodes.count { inRange[it.file.key]?.watched == true } }.filter { it.second > 0 }
-        val episodes = showsSeen.sumOf { it.second }
+        val movieOf = HashMap<String, Movie>().apply { library.movies.forEach { m -> m.allFiles.forEach { put(it.key, m) } } }
+        val showOf = HashMap<String, Show>().apply { library.shows.forEach { s -> s.episodes.forEach { put(it.file.key, s) } } }
+        fun titleOf(key: String): Title? = movieOf[key] ?: showOf[key]
 
-        val msByTitle: Map<Title, Long> = (library.movies.map { m -> m to m.allFiles.sumOf { msOf(it.key) } } +
-            library.shows.map { s -> s to s.episodes.sumOf { msOf(it.file.key) } }).toMap().filterValues { it > 0 }
+        val filmFinishes = finishes.filter { it.key in movieOf }
+        val episodeFinishes = finishes.filter { it.key in showOf }
+        val filmsSeen = filmFinishes.mapNotNull { movieOf[it.key] }.distinct()
+
+        val msByTitle = HashMap<Title, Long>()
+        finishes.forEach { f -> titleOf(f.key)?.let { msByTitle[it] = (msByTitle[it] ?: 0) + f.ms } }
+        partial.forEach { (k, p) -> titleOf(k)?.let { msByTitle[it] = (msByTitle[it] ?: 0) + p.positionMs } }
         val hours = msByTitle.values.sum() / 3_600_000.0
 
         val genres = HashMap<String, Double>()
@@ -49,17 +60,17 @@ object WatchStats {
         filmsSeen.forEach { m -> m.meta?.people.orEmpty().take(6).forEach { p -> actors[p.name] = (actors[p.name] ?: 0) + 1 } }
 
         val decades = filmsSeen.mapNotNull { it.displayYear }.groupingBy { it / 10 * 10 }.eachCount()
-
-        val months = inRange.values.filter { it.watched }.groupingBy { monthOf(it.updatedMs) }.eachCount()
+        val months = finishes.filter { titleOf(it.key) != null }.groupingBy { monthOf(it.atMs) }.eachCount()
+        val episodesByShow = episodeFinishes.mapNotNull { showOf[it.key] }.groupingBy { it }.eachCount()
 
         return Stats(
-            films = filmsSeen.size,
-            episodes = episodes,
+            films = filmFinishes.size,
+            episodes = episodeFinishes.size,
             hours = hours,
             topGenres = genres.entries.sortedByDescending { it.value }.take(5).map { it.key to it.value },
             topActors = actors.entries.filter { it.value >= 2 }.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key }).take(5).map { it.key to it.value },
             topDecades = decades.entries.sortedByDescending { it.value }.take(3).map { it.key to it.value },
-            topShow = showsSeen.maxByOrNull { it.second }?.let { it.first.displayTitle to it.second },
+            topShow = episodesByShow.maxByOrNull { it.value }?.let { it.key.displayTitle to it.value },
             longestFilm = filmsSeen.mapNotNull { m -> m.meta?.runtimeMin?.let { m.displayTitle to it } }.maxByOrNull { it.second },
             busiestMonth = months.maxByOrNull { it.value }?.toPair(),
         )
