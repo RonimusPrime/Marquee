@@ -43,6 +43,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.stateIn
 import com.ronimus.marquee.data.forProfile
@@ -693,6 +694,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     @Suppress("UNCHECKED_CAST")
+    private companion object { const val BACKGROUND_LOOKUPS_PER_DAY = 600 }
+
     fun <T> homeCached(name: String, library: Any?, state: Any?, vararg keys: Any?, compute: () -> T): T {
         val key = listOf(name, Same(library), Same(state)) + keys.toList()
         synchronized(homeMemo) { if (homeMemo.containsKey(key)) return homeMemo[key] as T }
@@ -1014,7 +1017,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val lib = library.value; val st = userState.value
         return com.ronimus.marquee.data.HomeLayout.natural(
             Rows.build(lib, st, com.ronimus.marquee.data.HomeTab.HOME, ::hasUhdCopy, settings.value.customRows,
-                becauseRows(lib, st, recommendations.value)).map { it.title },
+                becauseRows(lib, st, recommendations.value), scoreLookup(scores.value)).map { it.title },
             Rows.collections(lib, st).isNotEmpty(),
         )
     }
@@ -1147,39 +1150,125 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }.getOrElse { "Couldn't save the report: ${it.message}" }
     }
 
-    // --- IMDb / Rotten Tomatoes / Metacritic (OMDb), cached on this device for 30 days
+    // --- IMDb / Rotten Tomatoes / Metacritic (OMDb), cached on this device for 30 days. Film pages
+    // look a title up when opened; in the background the rest of the library is filled in slowly,
+    // within a daily allowance, so sorting and the score rows work for everything.
 
     private val ratingsFile = com.ronimus.marquee.data.JsonFile(
         java.io.File(getApplication<Application>().filesDir, "ratings.json"),
         kotlinx.serialization.builtins.MapSerializer(kotlinx.serialization.serializer<String>(), com.ronimus.marquee.data.OmdbRatings.serializer()),
     )
+    /** Every answer so far, including remembered "no scores" ones. Written to disk in batches. */
     private val ratingsCache: MutableMap<String, com.ronimus.marquee.data.OmdbRatings> by lazy {
         java.util.concurrent.ConcurrentHashMap(ratingsFile.read() ?: emptyMap())
     }
+    /** What Home and sorting read. Published in batches so Home isn't rebuilt on every lookup. */
+    private val _scores = MutableStateFlow<Map<String, com.ronimus.marquee.data.OmdbRatings>>(emptyMap())
+    val scores: StateFlow<Map<String, com.ronimus.marquee.data.OmdbRatings>> = _scores.asStateFlow()
+    private val omdbKeyChanged = MutableStateFlow(0)
+    private val budgetPrefs by lazy { getApplication<Application>().getSharedPreferences("omdb_budget", android.content.Context.MODE_PRIVATE) }
 
     val hasOmdbKey: Boolean get() = c.settings.omdbKey.isNotBlank()
+
+    fun scoreLookup(map: Map<String, com.ronimus.marquee.data.OmdbRatings>): com.ronimus.marquee.data.ScoreLookup =
+        { t -> com.ronimus.marquee.data.OmdbRatings.keyFor(t)?.let { map[it] }?.takeUnless { it.isEmpty } }
+
+    private fun publishScores() { _scores.value = HashMap(ratingsCache) }
+    private fun saveScores() { runCatching { ratingsFile.write(HashMap(ratingsCache)) } }
+
+    /** Lookups left today for the background fill. Film pages don't count against it, so they always work. */
+    private fun backgroundLookupsLeft(): Int {
+        val today = System.currentTimeMillis() / 86_400_000L
+        if (budgetPrefs.getLong("day", -1) != today) budgetPrefs.edit().putLong("day", today).putInt("used", 0).putBoolean("blocked", false).apply()
+        if (budgetPrefs.getBoolean("blocked", false)) return 0
+        return (BACKGROUND_LOOKUPS_PER_DAY - budgetPrefs.getInt("used", 0)).coerceAtLeast(0)
+    }
+    private fun spendLookup() = budgetPrefs.edit().putInt("used", budgetPrefs.getInt("used", 0) + 1).apply()
+    private fun blockForToday() = budgetPrefs.edit().putBoolean("blocked", true).apply()
+
+    /**
+     * Looks [t] up and caches the answer, including "OMDb has nothing", so it isn't asked again for a month.
+     * Null when it couldn't ask (no network, no TMDB). Throws [com.ronimus.marquee.data.OmdbKeyException].
+     */
+    private fun fetchScores(t: Title, key: String, cacheKey: String): com.ronimus.marquee.data.OmdbRatings? {
+        val tmdb = c.library.tmdbClient() ?: return null
+        val now = System.currentTimeMillis()
+        val result = try {
+            val imdbId = tmdb.imdbId(t.meta!!.tmdbId, t is Show)
+            if (imdbId == null) com.ronimus.marquee.data.OmdbRatings.none(now)
+            else com.ronimus.marquee.data.Omdb(c.http, key).ratings(imdbId)
+        } catch (e: com.ronimus.marquee.data.OmdbKeyException) {
+            throw e
+        } catch (e: com.ronimus.marquee.data.OmdbNotFoundException) {
+            com.ronimus.marquee.data.OmdbRatings.none(now)
+        } catch (e: Exception) {
+            android.util.Log.w("Marquee", "ratings for ${t.displayTitle}", e)
+            return null
+        }
+        ratingsCache[cacheKey] = result
+        return result
+    }
 
     /** Scores for [t], or null without an OMDb key, a TMDB match, or an answer. Never throws. */
     suspend fun externalRatings(t: Title): com.ronimus.marquee.data.OmdbRatings? = withContext(Dispatchers.IO) {
         val key = c.settings.omdbKey.takeIf { it.isNotBlank() } ?: return@withContext null
-        val tmdbId = t.meta?.tmdbId?.takeIf { it > 0 } ?: return@withContext null
-        val cacheKey = (if (t is Show) "tv:" else "movie:") + tmdbId
-        ratingsCache[cacheKey]?.takeIf { System.currentTimeMillis() - it.fetchedMs < 30L * 24 * 3_600_000 }?.let { return@withContext it }
-        runCatching {
-            val imdbId = c.library.tmdbClient()?.imdbId(tmdbId, t is Show) ?: return@runCatching null
-            com.ronimus.marquee.data.Omdb(c.http, key).ratings(imdbId).also { r ->
-                ratingsCache[cacheKey] = r
-                runCatching { ratingsFile.write(HashMap(ratingsCache)) }
+        val cacheKey = com.ronimus.marquee.data.OmdbRatings.keyFor(t) ?: return@withContext null
+        val cached = ratingsCache[cacheKey]
+        if (cached != null && cached.isFresh(System.currentTimeMillis())) return@withContext cached.takeUnless { it.isEmpty }
+        val fresh = runCatching { fetchScores(t, key, cacheKey) }
+            .onFailure { android.util.Log.w("Marquee", "ratings for ${t.displayTitle}", it) }.getOrNull()
+        if (fresh != null) { saveScores(); publishScores() }
+        (fresh ?: cached)?.takeUnless { it.isEmpty } // an old answer beats none
+    }
+
+    @OptIn(kotlinx.coroutines.FlowPreview::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private fun fillScoresInBackground() = viewModelScope.launch(Dispatchers.IO) {
+        publishScores()
+        kotlinx.coroutines.flow.combine(library, omdbKeyChanged) { lib, _ -> lib }
+            .debounce(5_000)
+            .collectLatest { lib ->
+                val key = c.settings.omdbKey.takeIf { it.isNotBlank() } ?: return@collectLatest
+                val now = System.currentTimeMillis()
+                // Never-asked titles first, newest additions first; then answers past a month old.
+                val todo = lib.titles.mapNotNull { t -> com.ronimus.marquee.data.OmdbRatings.keyFor(t)?.let { t to it } }
+                    .distinctBy { it.second }
+                    .filter { (_, k) -> ratingsCache[k]?.isFresh(now) != true }
+                    .sortedWith(compareBy<Pair<Title, String>> { ratingsCache[it.second] != null }.thenByDescending { it.first.addedMs })
+                var sinceSave = 0
+                try {
+                    for ((t, k) in todo) {
+                        if (backgroundLookupsLeft() <= 0) break
+                        spendLookup()
+                        fetchScores(t, key, k)
+                        if (++sinceSave >= 25) { saveScores(); publishScores(); sinceSave = 0 }
+                        kotlinx.coroutines.delay(400)
+                    }
+                } catch (e: com.ronimus.marquee.data.OmdbKeyException) {
+                    android.util.Log.w("Marquee", "OMDb stopped the background fill", e)
+                    blockForToday()
+                } finally {
+                    if (sinceSave > 0) { saveScores(); publishScores() }
+                }
             }
-        }.onFailure { android.util.Log.w("Marquee", "ratings for ${t.displayTitle}", it) }.getOrNull()
-            ?: ratingsCache[cacheKey] // an old answer beats none
+    }
+
+    /** "312 of 340 titles" for Settings: how much of the library has been asked about. */
+    fun scoreCoverage(): Pair<Int, Int> {
+        val keys = library.value.titles.mapNotNull { com.ronimus.marquee.data.OmdbRatings.keyFor(it) }.toSet()
+        val done = keys.count { ratingsCache.containsKey(it) }
+        return done to keys.size
     }
 
     fun setOmdbKey(key: String) {
         c.settings.omdbKey = key
         ratingsCache.clear()
-        showMessage(if (key.isBlank()) "OMDb key removed" else "OMDb key saved: scores appear on film pages")
+        saveScores(); publishScores()
+        budgetPrefs.edit().putBoolean("blocked", false).apply()
+        omdbKeyChanged.value++
+        showMessage(if (key.isBlank()) "OMDb key removed" else "OMDb key saved: scores appear on film pages and fill in across the library")
     }
+
+    init { fillScoresInBackground() }
 
     // --- stats
 
@@ -1241,7 +1330,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** How many titles [row] would show right now. */
     fun customRowCount(row: com.ronimus.marquee.data.CustomRow): Int =
-        library.value.titles.filterNot { userState.value.isHidden(it.id) }.count { row.matches(it, userState.value, ::hasUhdCopy) }
+        library.value.titles.filterNot { userState.value.isHidden(it.id) }.count { row.matches(it, userState.value, ::hasUhdCopy, scoreLookup(scores.value)) }
 
     /** Saves a new or edited custom row; its name is kept unique among all Home rows. */
     fun saveCustomRow(row: com.ronimus.marquee.data.CustomRow): com.ronimus.marquee.data.CustomRow {

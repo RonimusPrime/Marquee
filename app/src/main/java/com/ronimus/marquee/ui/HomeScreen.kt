@@ -101,11 +101,19 @@ fun HomeScreen(vm: AppViewModel, tab: HomeTab) {
     val pool = remember(library, state, tab) { vm.homeCached("pool", library, state, tab) { Rows.pool(library, state, tab) } }
     val genres = remember(pool) { vm.homeCached("genres", library, state, tab) { Rows.genres(pool) } }
     val watch = if (tab == HomeTab.HOME) WatchFilter.ALL else settings.watchFilter
-    val titles = remember(pool, genre, sort, watch, state) { vm.homeCached("titles", library, state, tab, genre, sort, watch) { Rows.filterSort(pool, genre, sort, watch, state) } }
+    // Outside scores only matter to the score sorts, rows and rules; other views ignore their updates.
+    val scoreMap by vm.scores.collectAsState()
+    val scoreRowsShown = listOf(com.ronimus.marquee.data.HomeLayout.IMDB_TOP, com.ronimus.marquee.data.HomeLayout.CRITICS)
+        .any { it in settings.homeOrder && it !in settings.homeHidden } ||
+        settings.customRows.any { it.minImdb > 0 || it.minRotten > 0 || it.sort in com.ronimus.marquee.data.CustomRow.SCORE_SORTS }
+    val usesScores = sort.needsScores || (tab == HomeTab.HOME && genre == null && watch == WatchFilter.ALL && scoreRowsShown)
+    val scoreKey = if (usesScores) scoreMap else null
+    val scores = remember(scoreKey) { vm.scoreLookup(scoreKey ?: emptyMap()) }
+    val titles = remember(pool, genre, sort, watch, state, scoreKey) { vm.homeCached("titles", library, state, tab, genre, sort, watch, scoreKey) { Rows.filterSort(pool, genre, sort, watch, state, scores) } }
     val recs by vm.recommendations.collectAsState()
-    val builtRows = remember(library, state, tab, titles, genre, watch, settings.customRows, recs) { vm.homeCached("rows", library, state, tab, genre, sort, watch, settings.customRows, recs) {
+    val builtRows = remember(library, state, tab, titles, genre, watch, settings.customRows, recs, scoreKey) { vm.homeCached("rows", library, state, tab, genre, sort, watch, settings.customRows, recs, scoreKey) {
         if (genre == null && watch == WatchFilter.ALL) Rows.build(library, state, tab, vm::hasUhdCopy, settings.customRows,
-            if (tab == HomeTab.HOME) vm.becauseRows(library, state, recs) else emptyList())
+            if (tab == HomeTab.HOME) vm.becauseRows(library, state, recs) else emptyList(), scores)
         else {
             val ids = titles.map { it.id }.toSet()
             Rows.build(Library(library.movies.filter { it.id in ids }, library.shows.filter { it.id in ids }), state, tab)
@@ -244,7 +252,7 @@ fun HomeScreen(vm: AppViewModel, tab: HomeTab) {
         "watch" -> ChoiceDialog("Show", WatchFilter.entries, watch, { it.label }) { v ->
             if (v != null) vm.updateSettings { it.copy(watchFilter = v) }; picker = null
         }
-        "sort" -> ChoiceDialog("Sort by", SortOrder.entries, sort, { it.label }) { v ->
+        "sort" -> ChoiceDialog("Sort by", SortOrder.entries.filter { !it.needsScores || vm.hasOmdbKey }, sort, { it.label }) { v ->
             if (v != null) vm.updateSettings { it.copy(sortOrder = v) }; picker = null
         }
         "genre" -> ChoiceDialog("Genre", listOf("") + genres, genre ?: "", { it.ifEmpty { "All genres" } }) { v ->

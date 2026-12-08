@@ -93,6 +93,18 @@ fun CustomRowDialog(vm: AppViewModel, initial: CustomRow?, onClose: () -> Unit) 
                         CustomRow.RATINGS.forEach { r -> Pick(if (r == 0.0) "Any" else "${r.toInt()}+ on TMDB", row.minRating == r) { row = row.copy(minRating = r) } }
                     }
                 }
+                if (vm.hasOmdbKey) {
+                    item {
+                        Section2("IMDb score") {
+                            CustomRow.IMDB_MINS.forEach { r -> Pick(if (r == 0.0) "Any" else "$r+", row.minImdb == r) { row = row.copy(minImdb = r) } }
+                        }
+                    }
+                    item {
+                        Section2("Rotten Tomatoes") {
+                            CustomRow.ROTTEN_MINS.forEach { r -> Pick(if (r == 0) "Any" else "$r%+", row.minRotten == r) { row = row.copy(minRotten = r) } }
+                        }
+                    }
+                }
                 item {
                     Section2("Film length") {
                         CustomRow.RUNTIMES.forEach { m -> Pick(if (m == 0) "Any" else "Up to $m min", row.maxRuntime == m) { row = row.copy(maxRuntime = m) } }
@@ -106,7 +118,7 @@ fun CustomRowDialog(vm: AppViewModel, initial: CustomRow?, onClose: () -> Unit) 
                 }
                 item {
                     Section2("Order") {
-                        CustomRow.SORTS.forEach { (k, label) -> Pick(label, row.sort == k) { row = row.copy(sort = k) } }
+                        CustomRow.SORTS.filter { (k, _) -> k !in CustomRow.SCORE_SORTS || vm.hasOmdbKey }.forEach { (k, label) -> Pick(label, row.sort == k) { row = row.copy(sort = k) } }
                     }
                 }
             }

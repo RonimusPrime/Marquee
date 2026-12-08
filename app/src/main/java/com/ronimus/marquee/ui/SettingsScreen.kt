@@ -305,9 +305,11 @@ fun SettingsScreen(vm: AppViewModel) {
 
         item { Header("Ratings") }
         item {
+            val scoreMap by vm.scores.collectAsState()
+            val (done, total) = remember(scoreMap) { vm.scoreCoverage() }
             SettingRow(
                 "OMDb API key (IMDb, Rotten Tomatoes, Metacritic)",
-                if (vm.hasOmdbKey) "Set: scores show on film and show pages" else "Not set. Free at omdbapi.com → API Key (1,000 lookups a day), then enter it here.",
+                if (vm.hasOmdbKey) "Set · scores looked up for $done of $total titles (the rest fill in over the next days)" else "Not set. Free at omdbapi.com → API Key (1,000 lookups a day), then enter it here.",
             ) { dialog = SettingsDialog.OmdbKey }
         }
         item { Header("Subtitles") }

@@ -15,7 +15,10 @@ enum class ViewMode(val label: String) { ROWS("Rows"), GRID("Poster grid"), LIST
 
 enum class WatchFilter(val label: String) { ALL("All"), UNWATCHED("Unwatched"), WATCHED("Watched") }
 
-enum class SortOrder(val label: String) { ADDED("Recently added"), TITLE("A–Z"), YEAR("Year (newest)"), RATING("Rating") }
+enum class SortOrder(val label: String, val needsScores: Boolean = false) {
+    ADDED("Recently added"), TITLE("A–Z"), YEAR("Year (newest)"), RATING("Rating (TMDB)"),
+    IMDB("IMDb score", true), ROTTEN("Rotten Tomatoes", true), METACRITIC("Metacritic", true),
+}
 
 data class Row(val title: String, val items: List<Title>)
 
@@ -57,6 +60,8 @@ object Rows {
         custom: List<CustomRow> = emptyList(),
         /** "Because you watched …" rows, already built (Home only). */
         because: List<Row> = emptyList(),
+        /** IMDb / Rotten Tomatoes scores, for the score rows and custom rules. */
+        scores: ScoreLookup = { null },
     ): List<Row> {
         val pool: List<Title> = when (tab) {
             HomeTab.HOME, HomeTab.MY_LIST -> library.titles
@@ -92,7 +97,11 @@ object Rows {
             movies.filter { (it.displayYear ?: 0) >= 1920 }.groupBy { it.displayYear!! / 10 * 10 }
                 .filterValues { it.size >= 8 }.toSortedMap()
                 .forEach { (decade, list) -> rows += Row(HomeLayout.decade(decade), byRating(list).take(ROW_LIMIT)) }
-            custom.forEach { cr -> cr.apply(pool, state, isUhd, ROW_LIMIT).takeIf { it.isNotEmpty() }?.let { rows += Row(cr.name, it) } }
+            pool.filter { (scores(it)?.imdbScore ?: 0.0) >= 8.0 }.sortedWith(byScore(SortOrder.IMDB, scores))
+                .take(ROW_LIMIT).takeIf { it.size >= 5 }?.let { rows += Row(HomeLayout.IMDB_TOP, it) }
+            pool.filter { (scores(it)?.rtPercent ?: 0) >= 90 }.sortedWith(byScore(SortOrder.ROTTEN, scores))
+                .take(ROW_LIMIT).takeIf { it.size >= 5 }?.let { rows += Row(HomeLayout.CRITICS, it) }
+            custom.forEach { cr -> cr.apply(pool, state, isUhd, ROW_LIMIT, scores).takeIf { it.isNotEmpty() }?.let { rows += Row(cr.name, it) } }
         } else {
             rows += Row("Recently Added", pool.sortedByDescending { it.addedMs }.take(ROW_LIMIT))
             topRated(pool)?.let { rows += Row("Top Rated", it) }
@@ -145,6 +154,7 @@ object Rows {
         sort: SortOrder,
         watch: WatchFilter = WatchFilter.ALL,
         state: UserState = UserState(),
+        scores: ScoreLookup = { null },
     ): List<Title> {
         val byGenre = if (genre == null) titles else titles.filter { genre in it.meta?.genres.orEmpty() }
         val filtered = when (watch) {
@@ -157,7 +167,26 @@ object Rows {
             SortOrder.TITLE -> filtered.sortedBy { sortKey(it.displayTitle) }
             SortOrder.YEAR -> filtered.sortedWith(compareByDescending<Title> { it.displayYear ?: 0 }.thenBy { sortKey(it.displayTitle) })
             SortOrder.RATING -> filtered.sortedWith(compareByDescending<Title> { it.meta?.rating ?: 0.0 }.thenBy { sortKey(it.displayTitle) })
+            SortOrder.IMDB, SortOrder.ROTTEN, SortOrder.METACRITIC -> filtered.sortedWith(byScore(sort, scores))
         }
+    }
+
+    /**
+     * Best first by the chosen outside score. Titles without one go after every scored title, in
+     * TMDB rating order, so a half-filled cache still gives a sensible list.
+     */
+    fun byScore(sort: SortOrder, scores: ScoreLookup): Comparator<Title> {
+        fun value(t: Title): Double? = scores(t)?.let { r ->
+            when (sort) {
+                SortOrder.ROTTEN -> r.rtPercent?.toDouble()
+                SortOrder.METACRITIC -> r.metascore?.toDouble()
+                else -> r.imdbScore
+            }
+        }
+        return compareBy<Title> { value(it) == null }
+            .thenByDescending { value(it) ?: 0.0 }
+            .thenByDescending { it.meta?.rating ?: 0.0 }
+            .thenBy { sortKey(it.displayTitle) }
     }
 
     /** TMDB collections with 2+ films in the library, then the user's own collections. */
@@ -243,11 +272,13 @@ object HomeLayout {
     const val UNWATCHED = "Unwatched Movies"
     const val UHD = "In 4K"
     const val SHORT = "Under 100 Minutes"
+    const val IMDB_TOP = "IMDb 8+"
+    const val CRITICS = "Critics' Favorites"
     fun decade(year: Int) = "${year}s Films"
     private val DECADE = Regex("""\d{4}s Films""")
 
     /** Smart rows start hidden; the user switches them on in Home rows. */
-    fun isOptIn(name: String) = name == UNWATCHED || name == UHD || name == SHORT || DECADE.matches(name)
+    fun isOptIn(name: String) = name == UNWATCHED || name == UHD || name == SHORT || name == IMDB_TOP || name == CRITICS || DECADE.matches(name)
 
     /** Hidden rows: the user's, plus smart rows they haven't placed yet (placing one means they've seen it in the editor). */
     fun effectiveHidden(natural: List<String>, order: List<String>, hidden: Collection<String>): Set<String> =
