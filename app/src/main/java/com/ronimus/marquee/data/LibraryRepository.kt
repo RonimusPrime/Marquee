@@ -99,11 +99,16 @@ class LibraryRepository(
         }
     }
 
+    /** Folders whose NAS share wasn't found in the last scan (usually renamed). */
+    private val _missingShares = kotlinx.coroutines.flow.MutableStateFlow<List<Source>>(emptyList())
+    val missingShares: kotlinx.coroutines.flow.StateFlow<List<Source>> = _missingShares
+
     private suspend fun runScan() {
         val scanStartedMs = System.currentTimeMillis()
         val sources = settings.current.sources
         val warnings = mutableListOf<String>()
         val files = mutableListOf<Pair<Source, VideoFile>>()
+        val missing = mutableListOf<Source>()
         for (src in sources) {
             progress(ScanState.Scanning("Reading ${src.label}", files.size))
             try {
@@ -111,8 +116,10 @@ class LibraryRepository(
             } catch (e: Exception) {
                 Log.w(TAG, "scan failed for ${src.label}", e)
                 warnings += "${src.label}: ${e.message}"
+                if (generateSequence<Throwable>(e) { it.cause }.any { it is com.ronimus.marquee.smb.ShareMissingException }) missing += src
             }
         }
+        _missingShares.value = missing
 
         val previous = _library.value
         val failedSourceIds = sources.filter { s -> warnings.any { it.startsWith(s.label) } }.map { it.id }.toSet()

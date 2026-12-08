@@ -65,6 +65,9 @@ data class AppSettings(
     val profileHomeRows: Map<String, HomeRowsSetting> = emptyMap(),
     /** Rule-based Home rows the user made (shared by this device's profiles; kids still see only their titles). */
     val customRows: List<CustomRow> = emptyList(),
+    /** Folder (document tree URI) new downloads go to; "" = Marquee's private storage. And its display name. */
+    val downloadFolder: String = "",
+    val downloadFolderName: String = "",
     /** Extra profiles (the main one is implicit), the one in use, and the main profile's name. */
     val profiles: List<Profile> = emptyList(),
     val activeProfile: String = Profile.MAIN,

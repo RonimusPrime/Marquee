@@ -84,6 +84,10 @@ fun SettingsScreen(vm: AppViewModel) {
     var settingPin by remember { mutableStateOf(false) }
     var pinMenu by remember { mutableStateOf(false) }
     var downloadsOpen by remember { mutableStateOf(false) }
+    var choosingLocation by remember { mutableStateOf(false) }
+    val folderPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree(),
+    ) { uri -> if (uri != null) vm.setDownloadFolder(uri) }
     var qualityOpen by remember { mutableStateOf(false) }
     var organizeChooser by remember { mutableStateOf<List<Pair<String, Int>>?>(null) }
     val syncError by vm.syncError.collectAsState()
@@ -146,6 +150,13 @@ fun SettingsScreen(vm: AppViewModel) {
             item {
                 val offline by vm.offlineItems.collectAsState()
                 SettingRow("Downloads on this device", "${offline.size} · ${formatSize(vm.offlineUsedBytes)} used · ${formatSize(vm.offlineFreeBytes)} free. Watch them away from home; remove them here.") { downloadsOpen = true }
+            }
+            item {
+                SettingRow(
+                    "Download location",
+                    if (settings.downloadFolder.isEmpty()) "Marquee's private storage: hidden from other apps, removed if Marquee is uninstalled"
+                    else "${settings.downloadFolderName}: visible to other apps, kept if Marquee is uninstalled",
+                ) { choosingLocation = true }
             }
         }
 
@@ -411,6 +422,18 @@ fun SettingsScreen(vm: AppViewModel) {
     if (reviewing) ReviewMatchesDialog(vm) { reviewing = false }
     if (editingRows) HomeRowsDialog(vm) { editingRows = false }
     if (downloadsOpen) DownloadsDialog(vm) { downloadsOpen = false }
+    if (choosingLocation) ChoiceDialog(
+        "Download location",
+        listOf("Marquee's private storage", "Choose a folder…"),
+        if (settings.downloadFolder.isEmpty()) "Marquee's private storage" else null, { it },
+    ) { choice ->
+        choosingLocation = false
+        when (choice) {
+            "Marquee's private storage" -> vm.setDownloadFolder(null)
+            // Opens Android's folder picker: pick or create a folder (e.g. Movies, or one on an SD card), then "Use this folder".
+            "Choose a folder…" -> folderPicker.launch(null)
+        }
+    }
     editingProfile?.let { p -> ProfileEditDialog(vm, p) { editingProfile = null } }
     if (addingProfile) AddProfileDialog(vm) { p -> addingProfile = false; editingProfile = p }
     if (settingPin) PinSetupDialog { pin -> settingPin = false; if (pin != null) { vm.setPin(pin); vm.showMessage("Parental PIN set") } }

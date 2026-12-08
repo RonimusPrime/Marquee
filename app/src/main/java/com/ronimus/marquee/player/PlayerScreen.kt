@@ -231,7 +231,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
         thumbs?.takeIf { it.first == f.key }?.let { return it.second }
         thumbs?.second?.close()
         return SeekThumbnails(context, f) {
-            container.offline.localVideo(f.key)?.let { android.net.Uri.fromFile(it).toString() }
+            container.offline.localVideoUri(f.key)?.toString()
                 ?: container.streamServer.urlFor(f.host, f.share, f.path).toString()
         }.also { thumbs = f.key to it }
     }
@@ -276,7 +276,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                         val dir = java.io.File(context.cacheDir, "subs-shifted").apply { mkdirs() }
                         shiftable.associateWith { path ->
                             // Downloaded copies work away from the NAS too.
-                            val text = (container.offline.localSubtitle(f.key, path)?.readBytes()
+                            val text = (container.offline.readLocalSubtitle(f.key, path)
                                 ?: container.fs.readAll(f.host, f.share, path)).decodeToString()
                             val out = java.io.File(dir, "${f.key.hashCode().toUInt()}-${path.hashCode().toUInt()}-$offset.${FilenameParser.extension(path)}")
                             out.writeText(com.ronimus.marquee.data.SubtitleShift.shift(text, path, offset))
@@ -1049,7 +1049,7 @@ private fun mediaItem(
     /** A downloaded copy on this device: played instead of the NAS file. */
     offline: com.ronimus.marquee.data.OfflineStore? = null,
 ): MediaItem {
-    val localVideo = offline?.localVideo(f.key)
+    val localVideo = offline?.localVideoUri(f.key)
     val subs = f.subtitles.mapNotNull { path ->
         val mime = when (FilenameParser.extension(path)) {
             "srt" -> MimeTypes.APPLICATION_SUBRIP
@@ -1060,7 +1060,7 @@ private fun mediaItem(
         // "Movie.en.forced.srt" → language "en", label "en forced"
         val tags = path.substringAfterLast('/').removePrefix(f.fileName.substringBeforeLast('.')).substringBeforeLast('.').trim('.', ' ', '_', '-')
         val lang = tags.split('.', '_', '-', ' ').firstOrNull { it.length in 2..3 && it.all(Char::isLetter) }
-        val localSub = offline?.localSubtitle(f.key, path)?.let { android.net.Uri.fromFile(it) }
+        val localSub = offline?.localSubtitleUri(f.key, path)
         MediaItem.SubtitleConfiguration.Builder(shifted?.get(path) ?: localSub ?: SmbUri.build(f.host, f.share, path))
             .setMimeType(mime)
             .setLanguage(lang)
@@ -1069,7 +1069,7 @@ private fun mediaItem(
             .build()
     }
     return MediaItem.Builder()
-        .setUri(localVideo?.let { android.net.Uri.fromFile(it) } ?: SmbUri.build(f.host, f.share, f.path))
+        .setUri(localVideo ?: SmbUri.build(f.host, f.share, f.path))
         .setMediaId(f.key)
         .setMediaMetadata(MediaMetadata.Builder().setTitle(label).build())
         .setSubtitleConfigurations(subs)

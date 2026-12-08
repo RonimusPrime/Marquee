@@ -267,6 +267,27 @@ class MainActivity : ComponentActivity() {
                         }
                         if (stack.last() !is Screen.Player) ScanBanner(vm)
                     }
+                    val shareFix by vm.shareFix.collectAsState()
+                    shareFix?.let { fix ->
+                        androidx.compose.material3.AlertDialog(
+                            onDismissRequest = { vm.dismissShareFix() },
+                            title = { androidx.compose.material3.Text("Share \"${fix.source.share}\" not found") },
+                            text = {
+                                androidx.compose.material3.Text(
+                                    "The NAS at ${fix.source.host} no longer has a share called \"${fix.source.share}\"; it was probably renamed. " +
+                                        if (fix.choices.isEmpty()) "Open Settings → Media folders and choose the share again." else "Pick its new name: your progress and My List move with it.",
+                                )
+                            },
+                            confirmButton = {
+                                androidx.compose.foundation.layout.Row {
+                                    fix.choices.take(3).forEach { name ->
+                                        androidx.compose.material3.TextButton(onClick = { vm.fixShare(fix, name) }) { androidx.compose.material3.Text("Use \"$name\"") }
+                                    }
+                                }
+                            },
+                            dismissButton = { androidx.compose.material3.TextButton(onClick = { vm.dismissShareFix() }) { androidx.compose.material3.Text("Not now") } },
+                        )
+                    }
                     val picking by vm.profilePicker.collectAsState()
                     if (picking && stack.last() !is Screen.Player) com.ronimus.marquee.ui.ProfilePickerDialog(vm)
 

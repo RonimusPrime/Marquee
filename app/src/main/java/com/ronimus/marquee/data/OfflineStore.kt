@@ -1,14 +1,16 @@
 package com.ronimus.marquee.data
 
+import android.content.ContentResolver
 import android.content.Context
+import android.net.Uri
 import android.os.Environment
 import android.os.StatFs
+import android.provider.DocumentsContract
 import android.util.Log
 import com.ronimus.marquee.model.VideoFile
 import com.ronimus.marquee.smb.MediaFs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -20,26 +22,40 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import java.io.File
+import java.io.FileOutputStream
 import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import java.security.MessageDigest
 import kotlin.coroutines.coroutineContext
 
 /**
  * Copies of NAS videos kept on this device for watching away from home (meant for the tablet).
- * Files live in the app's own storage (removed with the app, no permission needed). Downloads run
- * one at a time, resume where they stopped (also after the app is closed), and the player uses the
- * local copy whenever it's complete.
+ *
+ * Where they go is the user's choice ([folderFor]): Marquee's private storage (no permission, removed
+ * with the app), or a folder they picked (a document tree, e.g. Movies or an SD card), where the
+ * copies are ordinary files other apps can see and that survive uninstalling Marquee.
+ *
+ * Locations are kept as "refs": an absolute path for private storage, a content:// URI for a chosen
+ * folder. Downloads run one at a time, resume where they stopped (also after the app is closed), and
+ * the player uses the local copy whenever it's complete.
  */
-class OfflineStore(private val context: Context, private val fs: MediaFs, private val scope: CoroutineScope) {
+class OfflineStore(
+    private val context: Context,
+    private val fs: MediaFs,
+    private val scope: CoroutineScope,
+    /** The chosen folder (tree URI) for new downloads, or null for private storage. Read per download. */
+    private val folderFor: () -> String?,
+) {
     @Serializable
     data class Item(
         val key: String,
         val titleId: String,
         val label: String,
         val size: Long,
-        /** Absolute path of the local video. */
+        /** Ref of the finished video (empty until a chosen-folder download completes). */
         val video: String,
-        /** Subtitle path within the share → absolute local path. */
+        /** Subtitle path within the share → ref of the local copy. */
         val subs: Map<String, String> = emptyMap(),
         val done: Boolean = false,
         val addedMs: Long = 0,
@@ -48,11 +64,19 @@ class OfflineStore(private val context: Context, private val fs: MediaFs, privat
         val share: String = "",
         val path: String = "",
         val subtitlePaths: List<String> = emptyList(),
+        /** Chosen folder (tree URI) this goes to; empty = private storage. */
+        val tree: String = "",
+        /** Ref of this item's own folder, and of the file being written (chosen-folder downloads). */
+        val dir: String = "",
+        val part: String = "",
+        /** File name the finished video gets. */
+        val fileName: String = "",
     )
 
     /** A running or failed download: how far it got, and why it stopped if it did. */
     data class Status(val fraction: Float, val error: String? = null)
 
+    private val resolver: ContentResolver = context.contentResolver
     private val root: File = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: File(context.filesDir, "offline")
     private val store = JsonFile(File(context.filesDir, "offline.json"), ListSerializer(Item.serializer()))
     private val _items = MutableStateFlow(store.read().orEmpty().associateBy { it.key })
@@ -62,11 +86,10 @@ class OfflineStore(private val context: Context, private val fs: MediaFs, privat
 
     private val queue = Channel<String>(Channel.UNLIMITED)
     @Volatile private var current: String? = null
-    private var worker: Job? = null
 
     init {
         root.mkdirs()
-        worker = scope.launch(Dispatchers.IO) {
+        scope.launch(Dispatchers.IO) {
             for (key in queue) {
                 val item = _items.value[key] ?: continue
                 if (item.done) continue
@@ -77,7 +100,7 @@ class OfflineStore(private val context: Context, private val fs: MediaFs, privat
                     throw e
                 } catch (e: Exception) {
                     Log.w(TAG, "download stopped for ${item.path}", e)
-                    _status.update { it + (key to Status(progressOf(item), e.message ?: e.javaClass.simpleName)) }
+                    _status.update { it + (key to Status(progressOf(_items.value[key] ?: item), e.message ?: e.javaClass.simpleName)) }
                 } finally {
                     current = null
                 }
@@ -92,22 +115,44 @@ class OfflineStore(private val context: Context, private val fs: MediaFs, privat
         if (unfinished.isNotEmpty()) DownloadService.start(context)
     }
 
-    fun localVideo(key: String): File? = _items.value[key]?.takeIf { it.done }?.let { File(it.video) }?.takeIf { it.exists() }
+    // --- what the player uses
 
-    fun localSubtitle(key: String, sharePath: String): File? =
-        _items.value[key]?.takeIf { it.done }?.subs?.get(sharePath)?.let(::File)?.takeIf { it.exists() }
+    /** The finished local copy of [key] as a URI the player can open, or null. */
+    fun localVideoUri(key: String): Uri? = _items.value[key]?.takeIf { it.done && exists(it.video) }?.let { uriOf(it.video) }
 
-    val usedBytes: Long get() = _items.value.values.sumOf { i -> File(i.video).let { if (it.exists()) it.length() else File(i.video + ".part").length() } }
-    val freeBytes: Long get() = runCatching { StatFs(root.path).availableBytes }.getOrDefault(0L)
+    fun localSubtitleUri(key: String, sharePath: String): Uri? =
+        _items.value[key]?.takeIf { it.done }?.subs?.get(sharePath)?.takeIf(::exists)?.let(::uriOf)
+
+    fun readLocalSubtitle(key: String, sharePath: String): ByteArray? =
+        localSubtitleUri(key, sharePath)?.let { u -> runCatching { resolver.openInputStream(u)?.use { it.readBytes() } }.getOrNull() }
+
+    // --- space
+
+    val usedBytes: Long get() = _items.value.values.sumOf { i -> if (i.done) lengthOf(i.video) else lengthOf(partOf(i)) }
+
+    /** Free space where new downloads go. */
+    val freeBytes: Long get() = freeAt(folderFor().orEmpty()) ?: 0L
+
+    /** Free space at private storage ("") or a chosen folder; null when it can't be told (e.g. a cloud folder). */
+    private fun freeAt(tree: String): Long? = runCatching {
+        if (tree.isEmpty()) return@runCatching StatFs(root.path).availableBytes
+        val docId = DocumentsContract.getTreeDocumentId(Uri.parse(tree))
+        val volume = docId.substringBefore(':')
+        val path = if (volume == "primary") Environment.getExternalStorageDirectory().path else "/storage/$volume"
+        StatFs(path).availableBytes
+    }.getOrNull()
 
     /** Why [f] can't be downloaded right now (not enough space), or null if it can. */
     fun spaceProblem(f: VideoFile): String? {
-        val have = _items.value[f.key]?.let { File(it.video + ".part").length() } ?: 0L
+        val existing = _items.value[f.key]
+        val free = freeAt(existing?.tree ?: folderFor().orEmpty()) ?: return null
+        val have = existing?.let { lengthOf(partOf(it)) } ?: 0L
         val needed = f.size - have + RESERVE
-        val free = freeBytes
         return if (free >= needed) null else
-            "Not enough space: needs %.1f GB free, this device has %.1f GB".format(needed / 1e9, free / 1e9)
+            "Not enough space: needs %.1f GB free, the download folder has %.1f GB".format(needed / 1e9, free / 1e9)
     }
+
+    // --- queueing
 
     /** Queues [f]; returns why it couldn't be queued (space), or null when it was. */
     fun enqueue(f: VideoFile, titleId: String, label: String): String? {
@@ -116,13 +161,23 @@ class OfflineStore(private val context: Context, private val fs: MediaFs, privat
         val existing = _items.value[f.key]
         val queued = _status.value[f.key]?.let { it.error == null } == true
         if (existing != null && (existing.done || queued)) return null
-        val dir = File(root, hash(f.key)).apply { mkdirs() }
-        val item = _items.value[f.key] ?: Item(
-            key = f.key, titleId = titleId, label = label, size = f.size,
-            video = File(dir, safeName(f.fileName)).path,
-            addedMs = System.currentTimeMillis(),
-            host = f.host, share = f.share, path = f.path, subtitlePaths = f.subtitles,
-        )
+        val item = existing ?: run {
+            val tree = folderFor().orEmpty()
+            val name = safeName(f.fileName)
+            if (tree.isEmpty()) {
+                val dir = File(root, hash(f.key)).apply { mkdirs() }
+                Item(
+                    key = f.key, titleId = titleId, label = label, size = f.size, video = File(dir, name).path,
+                    addedMs = System.currentTimeMillis(), host = f.host, share = f.share, path = f.path,
+                    subtitlePaths = f.subtitles, fileName = name, dir = dir.path,
+                )
+            } else Item(
+                // The folder and file are made by the worker (it does the I/O), named after the title.
+                key = f.key, titleId = titleId, label = label, size = f.size, video = "",
+                addedMs = System.currentTimeMillis(), host = f.host, share = f.share, path = f.path,
+                subtitlePaths = f.subtitles, tree = tree, fileName = name,
+            )
+        }
         _items.update { it + (f.key to item) }
         _status.update { it + (f.key to Status(progressOf(item))) }
         persist()
@@ -140,30 +195,39 @@ class OfflineStore(private val context: Context, private val fs: MediaFs, privat
         // The worker notices the item is gone at its next chunk and stops.
         scope.launch(Dispatchers.IO) {
             delay(if (current == key) 500 else 0)
-            File(item.video).parentFile?.deleteRecursively()
+            runCatching {
+                when {
+                    item.dir.startsWith("content://") -> DocumentsContract.deleteDocument(resolver, Uri.parse(item.dir))
+                    item.dir.isNotEmpty() -> File(item.dir).deleteRecursively()
+                    else -> File(item.video).parentFile?.deleteRecursively() // items from before build 79
+                }
+            }.onFailure { Log.w(TAG, "couldn't delete ${item.label}", it) }
         }
     }
 
     fun removeAll() = _items.value.keys.toList().forEach(::remove)
 
-    private suspend fun download(item: Item) {
-        val target = File(item.video)
-        val part = File(item.video + ".part")
-        target.parentFile?.mkdirs()
+    // --- the work
+
+    private suspend fun download(start: Item) {
+        var item = prepare(start)
         var attempt = 0
         while (true) {
             try {
-                val have = part.length()
+                val have = lengthOf(partOf(item))
+                val free = freeAt(item.tree)
                 val needed = item.size - have + RESERVE
-                if (freeBytes < needed) throw IllegalStateException("Not enough space: needs %.1f GB free, this device has %.1f GB".format(needed / 1e9, freeBytes / 1e9))
-                copyVideo(item, part, have)
+                if (free != null && free < needed) {
+                    throw IllegalStateException("Not enough space: needs %.1f GB free, the download folder has %.1f GB".format(needed / 1e9, free / 1e9))
+                }
+                copyVideo(item, have)
                 break
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (_items.value[item.key] == null) return // removed while downloading
                 Log.w(TAG, "download failed for ${item.path} (attempt ${attempt + 1})", e)
-                if (e is IllegalStateException || ++attempt >= 3) {
+                if (e is IllegalStateException || e is com.ronimus.marquee.smb.ShareMissingException || ++attempt >= 3) {
                     _status.update { it + (item.key to Status(progressOf(item), e.message ?: e.javaClass.simpleName)) }
                     return
                 }
@@ -171,24 +235,39 @@ class OfflineStore(private val context: Context, private val fs: MediaFs, privat
             }
         }
         if (_items.value[item.key] == null) return
-        if (!part.renameTo(target)) throw IllegalStateException("Couldn't finish ${target.name}")
+        val video = finish(item)
+        item = item.copy(video = video)
         // Subtitles are small: copy each beside the video, keeping only the file name.
         val subs = item.subtitlePaths.mapNotNull { p ->
             runCatching {
-                val out = File(target.parentFile, safeName(p.substringAfterLast('/')))
-                out.writeBytes(fs.readAll(item.host, item.share, p))
-                p to out.path
+                val bytes = fs.readAll(item.host, item.share, p)
+                p to writeSmall(item, safeName(p.substringAfterLast('/')), bytes)
             }.onFailure { Log.w(TAG, "subtitle copy failed: $p", it) }.getOrNull()
         }.toMap()
-        _items.update { m -> m[item.key]?.let { m + (item.key to it.copy(done = true, subs = subs)) } ?: m }
+        _items.update { m -> m[item.key]?.let { m + (item.key to it.copy(done = true, video = video, subs = subs)) } ?: m }
         _status.update { it - item.key }
         persist()
     }
 
-    private suspend fun copyVideo(item: Item, part: File, from: Long) {
+    /** Makes a chosen-folder download's own folder ("Title · …") and its .part file, once. */
+    private fun prepare(item: Item): Item {
+        if (item.tree.isEmpty() || item.part.isNotEmpty()) return item
+        val tree = Uri.parse(item.tree)
+        val parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+        val dir = DocumentsContract.createDocument(resolver, parent, DocumentsContract.Document.MIME_TYPE_DIR, safeName(item.label))
+            ?: throw IllegalStateException("Couldn't make a folder in the download location. Is it still there? (Settings → Downloads)")
+        val part = DocumentsContract.createDocument(resolver, dir, "application/octet-stream", item.fileName + ".part")
+            ?: throw IllegalStateException("Couldn't create the file in the download location")
+        val ready = item.copy(dir = dir.toString(), part = part.toString())
+        _items.update { m -> if (m.containsKey(item.key)) m + (item.key to ready) else m }
+        persist()
+        return ready
+    }
+
+    private suspend fun copyVideo(item: Item, from: Long) {
         fs.open(item.host, item.share, item.path).use { src ->
-            RandomAccessFile(part, "rw").use { out ->
-                out.seek(from)
+            openForWrite(partOf(item)).use { out ->
+                out.channel.position(from)
                 val buf = ByteArray(CHUNK)
                 var pos = from
                 var lastReport = 0f
@@ -197,7 +276,8 @@ class OfflineStore(private val context: Context, private val fs: MediaFs, privat
                     if (_items.value[item.key] == null) return // removed
                     val n = src.read(buf, pos, 0, minOf(CHUNK.toLong(), src.size - pos).toInt())
                     if (n <= 0) throw java.io.IOException("NAS stopped sending data at $pos of ${src.size}")
-                    out.write(buf, 0, n)
+                    val bb = ByteBuffer.wrap(buf, 0, n)
+                    while (bb.hasRemaining()) out.channel.write(bb)
                     pos += n
                     val f = pos.toFloat() / src.size
                     if (f - lastReport >= 0.005f) {
@@ -209,8 +289,67 @@ class OfflineStore(private val context: Context, private val fs: MediaFs, privat
         }
     }
 
+    /** Renames the .part file to the final name; returns the finished video's ref. */
+    private fun finish(item: Item): String {
+        val part = partOf(item)
+        if (part.startsWith("content://")) {
+            // The provider may give the renamed document a new URI.
+            val renamed = DocumentsContract.renameDocument(resolver, Uri.parse(part), item.fileName)
+            return (renamed ?: Uri.parse(part)).toString()
+        }
+        val target = File(item.video)
+        if (!File(part).renameTo(target)) throw IllegalStateException("Couldn't finish ${target.name}")
+        return target.path
+    }
+
+    private fun writeSmall(item: Item, name: String, bytes: ByteArray): String {
+        if (item.dir.startsWith("content://")) {
+            val doc = DocumentsContract.createDocument(resolver, Uri.parse(item.dir), "application/octet-stream", name)
+                ?: throw IllegalStateException("Couldn't create $name")
+            resolver.openOutputStream(doc, "w")!!.use { it.write(bytes) }
+            return doc.toString()
+        }
+        val dir = if (item.dir.isNotEmpty()) File(item.dir) else File(item.video).parentFile!!
+        return File(dir, name).apply { writeBytes(bytes) }.path
+    }
+
+    // --- refs: an absolute path, or a content:// URI
+
+    private fun partOf(item: Item): String = item.part.ifEmpty { item.video + ".part" }
+
+    private fun uriOf(ref: String): Uri = if (ref.startsWith("content://")) Uri.parse(ref) else Uri.fromFile(File(ref))
+
+    private fun exists(ref: String): Boolean = when {
+        ref.isEmpty() -> false
+        ref.startsWith("content://") -> runCatching {
+            resolver.query(Uri.parse(ref), arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID), null, null, null)?.use { it.moveToFirst() } == true
+        }.getOrDefault(false)
+        else -> File(ref).exists()
+    }
+
+    private fun lengthOf(ref: String): Long = when {
+        ref.isEmpty() -> 0L
+        ref.startsWith("content://") -> runCatching { resolver.openFileDescriptor(Uri.parse(ref), "r")?.use { it.statSize } ?: 0L }.getOrDefault(0L)
+        else -> File(ref).length()
+    }
+
+    /** A FileChannel to write at any position: a private file, or a chosen-folder document. */
+    private class Out(val channel: FileChannel, private val closer: () -> Unit) : AutoCloseable {
+        override fun close() { runCatching { channel.close() }; runCatching { closer() } }
+    }
+
+    private fun openForWrite(ref: String): Out {
+        if (ref.startsWith("content://")) {
+            val pfd = resolver.openFileDescriptor(Uri.parse(ref), "rw")
+                ?: throw IllegalStateException("Couldn't open the file in the download location")
+            return Out(FileOutputStream(pfd.fileDescriptor).channel) { pfd.close() }
+        }
+        val raf = RandomAccessFile(ref, "rw")
+        return Out(raf.channel) { raf.close() }
+    }
+
     private fun progressOf(item: Item): Float =
-        if (item.size <= 0) 0f else (File(item.video + ".part").length().toFloat() / item.size).coerceIn(0f, 1f)
+        if (item.size <= 0) 0f else (lengthOf(partOf(item)).toFloat() / item.size).coerceIn(0f, 1f)
 
     private fun persist() {
         val snapshot = _items.value.values.toList()
@@ -226,6 +365,8 @@ class OfflineStore(private val context: Context, private val fs: MediaFs, privat
         private fun hash(key: String): String =
             MessageDigest.getInstance("SHA-1").digest(key.toByteArray()).take(8).joinToString("") { "%02x".format(it) }
 
-        private fun safeName(name: String): String = name.replace(Regex("""[\\/:*?"<>|]"""), "_")
+        /** File and folder names that every file system accepts ("Alien: Romulus" → "Alien - Romulus"). */
+        private fun safeName(name: String): String =
+            name.replace(": ", " - ").replace(" · ", " - ").replace(Regex("""[\\/:*?"<>|]"""), "_").trim().ifEmpty { "Marquee download" }
     }
 }

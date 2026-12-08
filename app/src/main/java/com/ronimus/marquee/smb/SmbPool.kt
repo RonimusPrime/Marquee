@@ -28,7 +28,13 @@ data class SmbCredentials(val username: String, val password: String, val domain
 data class SmbEntry(val name: String, val isDirectory: Boolean, val size: Long, val modifiedMs: Long)
 
 /** Thrown for errors the user can fix in Settings (bad password, wrong share name, NAS offline). */
-class SmbAccessException(message: String, cause: Throwable? = null) : IOException(message, cause)
+open class SmbAccessException(message: String, cause: Throwable? = null) : IOException(message, cause)
+
+/** The NAS answered but has no share by this name: usually it was renamed. */
+class ShareMissingException(val host: String, val share: String, cause: Throwable? = null) : SmbAccessException(
+    "The NAS at $host has no share named \"$share\" any more. If it was renamed, Marquee can switch to the new name and keep your progress.",
+    cause,
+)
 
 /**
  * One SMB connection/session per host, one DiskShare per share, shared by the scanner, the
@@ -62,6 +68,9 @@ class SmbPool(private val credentialsFor: (host: String) -> SmbCredentials) {
                 ?: throw SmbAccessException("\\\\$host\\$shareName is not a disk share")
         } catch (e: SmbAccessException) {
             throw e
+        } catch (e: com.hierynomus.mssmb2.SMBApiException) {
+            if (e.status == com.hierynomus.mserref.NtStatus.STATUS_BAD_NETWORK_NAME) throw ShareMissingException(host, shareName, e)
+            throw SmbAccessException("Can't open share \"$shareName\" on $host: ${e.message}", e)
         } catch (e: Exception) {
             throw SmbAccessException("Can't open share \"$shareName\" on $host: ${e.message}", e)
         }
@@ -105,6 +114,7 @@ class SmbPool(private val credentialsFor: (host: String) -> SmbCredentials) {
         block()
     } catch (e: Exception) {
         if (e is SmbAccessException && e.message?.startsWith("Sign-in") == true) throw e
+        if (e is ShareMissingException) throw e // reconnecting won't make the share appear
         invalidate(host)
         block()
     }

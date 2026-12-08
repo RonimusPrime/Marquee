@@ -270,6 +270,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val trakt = c.trakt
 
     init {
+        watchMissingShares()
         // Whatever changes the active profile (switching, or restoring a backup), progress follows it.
         viewModelScope.launch {
             settings.map { it.activeProfile }.distinctUntilChanged().collect { id -> c.userState.switchTo(id) }
@@ -910,6 +911,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         c.offline.enqueue(file, title.id, label)?.let { showMessage("$label: $it") }
     }
 
+    /**
+     * Where new downloads go: a folder the user picked (kept with read/write access), or null for
+     * Marquee's private storage. Downloads already made stay where they are.
+     */
+    fun setDownloadFolder(uri: android.net.Uri?) {
+        val app = getApplication<Application>()
+        if (uri == null) {
+            c.settings.update { it.copy(downloadFolder = "", downloadFolderName = "") }
+            showMessage("New downloads go to Marquee's private storage")
+            return
+        }
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        val ok = runCatching { app.contentResolver.takePersistableUriPermission(uri, flags) }.isSuccess
+        if (!ok) { showMessage("Marquee couldn't get permission to write to that folder. Try another one."); return }
+        val docId = runCatching { android.provider.DocumentsContract.getTreeDocumentId(uri) }.getOrDefault("")
+        val volume = docId.substringBefore(':')
+        val name = (if (volume == "primary") "Device storage" else if (volume.isNotEmpty()) "SD card" else "Folder") +
+            docId.substringAfter(':', "").takeIf { it.isNotEmpty() }?.let { "/$it" }.orEmpty()
+        c.settings.update { it.copy(downloadFolder = uri.toString(), downloadFolderName = name) }
+        showMessage("New downloads go to $name")
+    }
+
     fun removeDownload(key: String) = c.offline.remove(key)
     fun removeAllDownloads() = c.offline.removeAll()
 
@@ -1154,6 +1177,48 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         c.smb.invalidate(source.host)
         rescan()
+    }
+
+    // --- a NAS share that was renamed
+
+    /** A folder whose share has gone, and the shares the NAS does have (to offer as the new name). */
+    data class ShareFix(val source: Source, val choices: List<String>)
+    private val _shareFix = MutableStateFlow<ShareFix?>(null)
+    val shareFix: StateFlow<ShareFix?> = _shareFix.asStateFlow()
+    private val dismissedShareFixes = mutableSetOf<String>()
+
+    private fun watchMissingShares() = viewModelScope.launch {
+        c.library.missingShares.collect { list ->
+            val src = list.firstOrNull { "${it.host}/${it.share}".lowercase() !in dismissedShareFixes }
+            if (src == null) { _shareFix.value = null; return@collect }
+            val choices = withContext(Dispatchers.IO) {
+                runCatching {
+                    com.ronimus.marquee.smb.SmbBrowser(src.host, c.settings.credentialsFor(src.host)).use { it.listShares() }
+                }.getOrDefault(emptyList())
+            }.filterNot { it.equals(src.share, true) }
+            _shareFix.value = ShareFix(src, choices)
+        }
+    }
+
+    /** Points every folder on the old share at [newShare], keeps progress, and rescans. */
+    fun fixShare(fix: ShareFix, newShare: String) {
+        val old = fix.source.share
+        val host = fix.source.host
+        c.userState.migrateShare(old, newShare)
+        c.settings.update { s ->
+            s.copy(sources = s.sources.map {
+                if (it.type == SourceType.SMB && it.host.equals(host, true) && it.share.equals(old, true)) it.copy(share = newShare) else it
+            })
+        }
+        _shareFix.value = null
+        c.smb.invalidate(host)
+        rescan()
+        showMessage("Switched to \"$newShare\": rescanning")
+    }
+
+    fun dismissShareFix() {
+        _shareFix.value?.let { dismissedShareFixes += "${it.source.host}/${it.source.share}".lowercase() }
+        _shareFix.value = null
     }
 
     fun deleteSource(id: String) {
