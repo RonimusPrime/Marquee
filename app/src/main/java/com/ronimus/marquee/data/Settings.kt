@@ -63,6 +63,8 @@ data class AppSettings(
     val homeHiddenRows: List<String> = emptyList(),
     /** Home row layouts of the other profiles (the main profile uses the two fields above). */
     val profileHomeRows: Map<String, HomeRowsSetting> = emptyMap(),
+    /** Rule-based Home rows the user made (shared by this device's profiles; kids still see only their titles). */
+    val customRows: List<CustomRow> = emptyList(),
     /** Extra profiles (the main one is implicit), the one in use, and the main profile's name. */
     val profiles: List<Profile> = emptyList(),
     val activeProfile: String = Profile.MAIN,

@@ -102,8 +102,8 @@ fun HomeScreen(vm: AppViewModel, tab: HomeTab) {
     val genres = remember(pool) { vm.homeCached("genres", library, state, tab) { Rows.genres(pool) } }
     val watch = if (tab == HomeTab.HOME) WatchFilter.ALL else settings.watchFilter
     val titles = remember(pool, genre, sort, watch, state) { vm.homeCached("titles", library, state, tab, genre, sort, watch) { Rows.filterSort(pool, genre, sort, watch, state) } }
-    val builtRows = remember(library, state, tab, titles, genre, watch) { vm.homeCached("rows", library, state, tab, genre, sort, watch) {
-        if (genre == null && watch == WatchFilter.ALL) Rows.build(library, state, tab, vm::hasUhdCopy)
+    val builtRows = remember(library, state, tab, titles, genre, watch, settings.customRows) { vm.homeCached("rows", library, state, tab, genre, sort, watch, settings.customRows) {
+        if (genre == null && watch == WatchFilter.ALL) Rows.build(library, state, tab, vm::hasUhdCopy, settings.customRows)
         else {
             val ids = titles.map { it.id }.toSet()
             Rows.build(Library(library.movies.filter { it.id in ids }, library.shows.filter { it.id in ids }), state, tab)

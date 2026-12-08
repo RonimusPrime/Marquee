@@ -983,10 +983,42 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun homeRowNames(): List<String> {
         val lib = library.value; val st = userState.value
         return com.ronimus.marquee.data.HomeLayout.natural(
-            Rows.build(lib, st, com.ronimus.marquee.data.HomeTab.HOME, ::hasUhdCopy).map { it.title },
+            Rows.build(lib, st, com.ronimus.marquee.data.HomeTab.HOME, ::hasUhdCopy, settings.value.customRows).map { it.title },
             Rows.collections(lib, st).isNotEmpty(),
         )
     }
+
+    // --- custom rows
+
+    /** Genres in the library, for the custom row editor. */
+    fun libraryGenres(): List<String> = library.value.titles.flatMap { it.meta?.genres.orEmpty() }.distinct().sorted()
+
+    fun libraryDecades(): List<Int> = library.value.titles.mapNotNull { it.displayYear }.filter { it >= 1900 }.map { it / 10 * 10 }.distinct().sorted()
+
+    /** How many titles [row] would show right now. */
+    fun customRowCount(row: com.ronimus.marquee.data.CustomRow): Int =
+        library.value.titles.filterNot { userState.value.isHidden(it.id) }.count { row.matches(it, userState.value, ::hasUhdCopy) }
+
+    /** Saves a new or edited custom row; its name is kept unique among all Home rows. */
+    fun saveCustomRow(row: com.ronimus.marquee.data.CustomRow): com.ronimus.marquee.data.CustomRow {
+        val s = settings.value
+        val oldName = s.customRows.firstOrNull { it.id == row.id }?.name
+        val taken = (homeRowNames() + s.customRows.map { it.name }).toSet() - setOfNotNull(oldName)
+        val saved = row.copy(name = com.ronimus.marquee.data.CustomRow.uniqueName(row.name, taken))
+        c.settings.update { st ->
+            val list = if (st.customRows.any { it.id == row.id }) st.customRows.map { if (it.id == row.id) saved else it } else st.customRows + saved
+            // A rename keeps the row's place and visibility in every profile's layout.
+            fun ren(l: List<String>) = if (oldName != null && oldName != saved.name) l.map { if (it == oldName) saved.name else it } else l
+            st.copy(
+                customRows = list,
+                homeRowOrder = ren(st.homeRowOrder), homeHiddenRows = ren(st.homeHiddenRows),
+                profileHomeRows = st.profileHomeRows.mapValues { (_, v) -> v.copy(order = ren(v.order), hidden = ren(v.hidden)) },
+            )
+        }
+        return saved
+    }
+
+    fun deleteCustomRow(id: String) = c.settings.update { st -> st.copy(customRows = st.customRows.filterNot { it.id == id }) }
 
     fun setHomeLayout(order: List<String>, hidden: List<String>) =
         c.settings.update { s ->

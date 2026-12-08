@@ -51,7 +51,11 @@ object Rows {
             (positionMs > durationMs / 2 && durationMs - positionMs < 120_000))
 
     /** [isUhd] says whether a film has a 4K copy (measured or from its file name), for the "In 4K" row. */
-    fun build(library: Library, state: UserState, tab: HomeTab, isUhd: (Movie) -> Boolean = { false }): List<Row> {
+    fun build(
+        library: Library, state: UserState, tab: HomeTab, isUhd: (Movie) -> Boolean = { false },
+        /** The user's own rule-based rows (Home only). */
+        custom: List<CustomRow> = emptyList(),
+    ): List<Row> {
         val pool: List<Title> = when (tab) {
             HomeTab.HOME, HomeTab.MY_LIST -> library.titles
             HomeTab.MOVIES -> library.movies
@@ -85,6 +89,7 @@ object Rows {
             movies.filter { (it.displayYear ?: 0) >= 1920 }.groupBy { it.displayYear!! / 10 * 10 }
                 .filterValues { it.size >= 8 }.toSortedMap()
                 .forEach { (decade, list) -> rows += Row(HomeLayout.decade(decade), byRating(list).take(ROW_LIMIT)) }
+            custom.forEach { cr -> cr.apply(pool, state, isUhd, ROW_LIMIT).takeIf { it.isNotEmpty() }?.let { rows += Row(cr.name, it) } }
         } else {
             rows += Row("Recently Added", pool.sortedByDescending { it.addedMs }.take(ROW_LIMIT))
             topRated(pool)?.let { rows += Row("Top Rated", it) }
