@@ -177,6 +177,13 @@ fun SettingsScreen(vm: AppViewModel) {
 
         item { Header("Library") }
         item {
+            SettingRow(
+                "Spot new files on the NAS",
+                if (settings.watchFolders) "On: while Marquee is open, files added to your folders show up about a minute and a half after copying finishes"
+                else "Off: new files appear at the next rescan (every 6 hours, or press Rescan)",
+            ) { vm.updateSettings { it.copy(watchFolders = !it.watchFolders) } }
+        }
+        item {
             SettingRow("TMDB API key", if (settings.tmdbKey.isBlank()) "Not set: no posters or descriptions" else "Set") { dialog = SettingsDialog.TmdbKey }
         }
         item {

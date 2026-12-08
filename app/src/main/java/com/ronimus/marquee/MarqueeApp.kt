@@ -14,6 +14,7 @@ import com.ronimus.marquee.stream.LocalStreamServer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -34,6 +35,20 @@ class AppContainer(app: Application) {
     val userState = UserStateStore(app.filesDir, smb, settings, scope)
     val streamServer = LocalStreamServer(fs)
     val remote = com.ronimus.marquee.data.RemoteLink(app, settings, scope)
+
+    /** Rescans about a minute and a half after the NAS last reported a change (copies report many). */
+    val watcher = com.ronimus.marquee.smb.FolderWatcher(scope, settings::credentialsFor) { rescanSoon() }
+    private var pendingRescan: kotlinx.coroutines.Job? = null
+    @Synchronized
+    fun rescanSoon() {
+        pendingRescan?.cancel()
+        pendingRescan = scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            kotlinx.coroutines.delay(90_000)
+            // A scan already under way may have started before the change: wait for it, then scan again.
+            while (library.isScanning) kotlinx.coroutines.delay(5_000)
+            runCatching { library.scan(); userState.syncNow() }.onFailure { android.util.Log.w("Marquee", "rescan after NAS change failed", it) }
+        }
+    }
     val offline = com.ronimus.marquee.data.OfflineStore(app, fs, scope) { settings.current.downloadFolder.ifEmpty { null } }
     val updater = com.ronimus.marquee.data.Updater(app, http)
     val trakt = com.ronimus.marquee.data.TraktSync(http, settings, library, userState, scope)

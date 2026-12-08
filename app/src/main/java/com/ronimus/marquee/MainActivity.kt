@@ -56,6 +56,8 @@ import com.ronimus.marquee.ui.ScanBanner
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 class MainActivity : ComponentActivity() {
 
@@ -173,6 +175,18 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 remote.visible = true
+                // While Marquee is on screen, the NAS tells it about new files (rescan follows on its own).
+                launch {
+                    val container = (application as MarqueeApp).container
+                    try {
+                        container.settings.settings
+                            .map { s -> if (s.watchFolders) s.sources else emptyList() }
+                            .distinctUntilChanged()
+                            .collect { container.watcher.watch(it) }
+                    } finally {
+                        container.watcher.stopAll()
+                    }
+                }
                 launch {
                     try {
                         remote.commands.collect { cmd ->

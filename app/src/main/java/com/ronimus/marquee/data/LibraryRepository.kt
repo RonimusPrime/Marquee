@@ -90,6 +90,8 @@ class LibraryRepository(
         runCatching { seenStore.write(next) }
     }
 
+    val isScanning: Boolean get() = scanLock.isLocked
+
     suspend fun scan() = withContext(Dispatchers.IO) {
         if (!scanLock.tryLock()) return@withContext
         try {

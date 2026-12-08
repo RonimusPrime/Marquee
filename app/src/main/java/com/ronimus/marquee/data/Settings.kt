@@ -68,6 +68,8 @@ data class AppSettings(
     /** Folder (document tree URI) new downloads go to; "" = Marquee's private storage. And its display name. */
     /** "auto": Dolby/DTS sent untouched to a receiver that supports it (bitstream); "decode": always decoded here to PCM. */
     val audioOutput: String = "auto",
+    /** Rescan soon after files are added to, moved in or removed from the NAS folders (SMB change notifications). */
+    val watchFolders: Boolean = true,
     /** Subtitle look, remembered between videos: size index, text colour, edge, height, and whether the file's own styling wins. */
     val subtitleSize: Int = 1,
     val subtitleColor: String = "white",
