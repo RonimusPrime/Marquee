@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -166,8 +167,21 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        // The TV listens for a paired phone or tablet ("Play on TV", remote control).
+        val remote = (application as MarqueeApp).container.remote
+        if (isTv) remote.startServer()
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                remote.visible = true
+                launch {
+                    try {
+                        remote.commands.collect { cmd ->
+                            if (cmd is com.ronimus.marquee.data.RemoteLink.Command.Start) vm.playFromRemote(cmd.play)
+                        }
+                    } finally {
+                        remote.visible = false
+                    }
+                }
                 launch {
                     vm.voiceRequests.collect {
                         when {
@@ -263,9 +277,31 @@ class MainActivity : ComponentActivity() {
                             Screen.Settings -> if (vm.settingsLocked()) com.ronimus.marquee.ui.SettingsPinGate(vm) else SettingsScreen(vm)
                             is Screen.Collection -> com.ronimus.marquee.ui.CollectionScreen(vm, screen.id)
                             is Screen.Person -> com.ronimus.marquee.ui.PersonScreen(vm, screen.id, screen.name)
+                            is Screen.Remote -> com.ronimus.marquee.ui.RemoteScreen(vm, screen.device)
                             is Screen.Player -> PlayerScreen(vm, screen.request)
                         }
                         if (stack.last() !is Screen.Player) ScanBanner(vm)
+                    }
+                    // TV: a phone or tablet is pairing; show the code to type in there.
+                    val pairPrompt by (application as MarqueeApp).container.remote.pairPrompt.collectAsState()
+                    pairPrompt?.let { p ->
+                        androidx.compose.material3.AlertDialog(
+                            onDismissRequest = {},
+                            title = { androidx.compose.material3.Text("Pair ${p.from}") },
+                            text = {
+                                androidx.compose.foundation.layout.Column {
+                                    androidx.compose.material3.Text("Type this code on ${p.from}:")
+                                    androidx.compose.material3.Text(p.code, fontSize = 56.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Black,
+                                        letterSpacing = 12.sp, modifier = androidx.compose.ui.Modifier.padding(vertical = 12.dp))
+                                    androidx.compose.material3.Text("It can then start films here and work as a remote. Valid for 2 minutes.", fontSize = 13.sp)
+                                }
+                            },
+                            confirmButton = {
+                                androidx.compose.material3.TextButton(onClick = { (application as MarqueeApp).container.remote.cancelPairing() }) {
+                                    androidx.compose.material3.Text("Cancel")
+                                }
+                            },
+                        )
                     }
                     val shareFix by vm.shareFix.collectAsState()
                     shareFix?.let { fix ->

@@ -85,6 +85,7 @@ fun SettingsScreen(vm: AppViewModel) {
     var pinMenu by remember { mutableStateOf(false) }
     var downloadsOpen by remember { mutableStateOf(false) }
     var choosingLocation by remember { mutableStateOf(false) }
+    var pickingTv by remember { mutableStateOf(false) }
     val folderPicker = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree(),
     ) { uri -> if (uri != null) vm.setDownloadFolder(uri) }
@@ -146,6 +147,8 @@ fun SettingsScreen(vm: AppViewModel) {
         }
 
         if (!onTv) {
+            item { Header("TV") }
+            item { SettingRow("TV remote", "Control Marquee on your TV from here. Pair once with a code shown on the TV.") { pickingTv = true } }
             item { Header("Downloads") }
             item {
                 val offline by vm.offlineItems.collectAsState()
@@ -429,6 +432,7 @@ fun SettingsScreen(vm: AppViewModel) {
     if (reviewing) ReviewMatchesDialog(vm) { reviewing = false }
     if (editingRows) HomeRowsDialog(vm) { editingRows = false }
     if (downloadsOpen) DownloadsDialog(vm) { downloadsOpen = false }
+    if (pickingTv) TvPicker(vm, "TV remote", onReady = { d, _ -> vm.navigate(Screen.Remote(d)) }) { pickingTv = false }
     if (choosingLocation) ChoiceDialog(
         "Download location",
         listOf("Marquee's private storage", "Choose a folder…"),

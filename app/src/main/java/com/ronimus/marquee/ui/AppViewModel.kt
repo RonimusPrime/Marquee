@@ -58,6 +58,8 @@ sealed interface Screen {
     data class Collection(val id: String) : Screen
     data class Person(val id: Int, val name: String) : Screen
     data class Player(val request: PlayRequest) : Screen
+    /** The tablet as a remote for Marquee on a TV. */
+    data class Remote(val device: com.ronimus.marquee.data.RemoteLink.Device) : Screen
 }
 
 /** A request to play [titleId] starting at [episodeKey] (shows) from [startMs]. */
@@ -1057,6 +1059,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** The "Because you watched …" rows for Home, from the profile's library and progress. */
     fun becauseRows(lib: com.ronimus.marquee.model.Library, st: com.ronimus.marquee.model.UserState, recs: Map<String, List<Int>>) =
         com.ronimus.marquee.data.Recommendations.rows(com.ronimus.marquee.data.Recommendations.seeds(lib.titles, st), recs, lib.titles, st)
+
+    // --- Marquee on the TV, driven from a phone or tablet
+
+    fun remoteDevices() = c.remote.discover()
+    suspend fun remoteToken(d: com.ronimus.marquee.data.RemoteLink.Device): String? = c.remote.tokenFor(d)
+    suspend fun requestRemotePairing(d: com.ronimus.marquee.data.RemoteLink.Device) = c.remote.requestPair(d)
+    suspend fun pairRemote(d: com.ronimus.marquee.data.RemoteLink.Device, code: String) = c.remote.pair(d, code)
+    suspend fun remoteStatus(d: com.ronimus.marquee.data.RemoteLink.Device, token: String) = c.remote.status(d, token)
+    suspend fun remoteControl(d: com.ronimus.marquee.data.RemoteLink.Device, token: String, action: String, ms: Long = 0) =
+        c.remote.control(d, token, com.ronimus.marquee.data.RemoteLink.Control(action, ms))
+
+    /** Starts [title] on the TV (it resumes from its own synced progress) and opens the remote. */
+    suspend fun playOnTv(d: com.ronimus.marquee.data.RemoteLink.Device, token: String, title: Title) {
+        c.remote.play(d, token, com.ronimus.marquee.data.RemoteLink.Play(title.id))
+        navigate(Screen.Remote(d))
+    }
+
+    /** TV side: a paired tablet asked to play something. Same as choosing it here. */
+    fun playFromRemote(p: com.ronimus.marquee.data.RemoteLink.Play) {
+        val t = library.value.find(p.titleId) ?: run { showMessage("A remote asked for a title this profile doesn't have"); return }
+        val ep = (t as? Show)?.episodes?.firstOrNull { it.file.key == p.episodeKey }
+        play(t, episode = ep, fromStart = p.fromStart)
+    }
 
     // --- custom rows
 

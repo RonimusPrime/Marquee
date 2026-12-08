@@ -33,6 +33,7 @@ class AppContainer(app: Application) {
     val library = LibraryRepository(app.filesDir, smb, settings, http, fs)
     val userState = UserStateStore(app.filesDir, smb, settings, scope)
     val streamServer = LocalStreamServer(fs)
+    val remote = com.ronimus.marquee.data.RemoteLink(app, settings, scope)
     val offline = com.ronimus.marquee.data.OfflineStore(app, fs, scope) { settings.current.downloadFolder.ifEmpty { null } }
     val updater = com.ronimus.marquee.data.Updater(app, http)
     val trakt = com.ronimus.marquee.data.TraktSync(http, settings, library, userState, scope)

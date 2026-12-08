@@ -69,6 +69,10 @@ data class AppSettings(
     /** "auto": Dolby/DTS sent untouched to a receiver that supports it (bitstream); "decode": always decoded here to PCM. */
     val audioOutput: String = "auto",
     val downloadFolder: String = "",
+    /** This device's id for pairing; hashes of tokens given to paired phones/tablets (TV side); tokens for paired TVs by TV id (phone/tablet side). */
+    val deviceId: String = "",
+    val remoteTokenHashes: List<String> = emptyList(),
+    val remotePairings: Map<String, String> = emptyMap(),
     val downloadFolderName: String = "",
     /** Extra profiles (the main one is implicit), the one in use, and the main profile's name. */
     val profiles: List<Profile> = emptyList(),

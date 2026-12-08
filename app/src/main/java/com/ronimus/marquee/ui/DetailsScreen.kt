@@ -435,6 +435,8 @@ private fun ActionStrip(
         if (trailer != null) item { ActionButton("Trailer", null, { openTrailer(context, trailer) }) }
         // Phones and tablets: keep a copy for watching away from the NAS (films; episodes have their own buttons).
         if (title is Movie && !onTv) item { DownloadButton(vm, title, target.file) }
+        // Phones and tablets: start it on the TV instead (Marquee open there, paired once).
+        if (!onTv) item { PlayOnTvButton(vm, title) }
         item { ActionButton("Select Player", null, { vm.play(title, option = PlayerOption(PlayerChoice.ASK)) }) }
         item {
             val fav = state.isFavorite(title.id)

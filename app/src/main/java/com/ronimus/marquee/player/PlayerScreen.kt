@@ -492,6 +492,32 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
         onDispose { player.removeAnalyticsListener(l) }
     }
 
+    // A paired phone/tablet works as a remote: act on its controls, and tell it what's playing.
+    LaunchedEffect(player) {
+        container.remote.commands.collect { cmd ->
+            val c = (cmd as? com.ronimus.marquee.data.RemoteLink.Command.Remote)?.control ?: return@collect
+            when (c.action) {
+                "play" -> player.play()
+                "pause" -> player.pause()
+                "toggle" -> if (player.isPlaying) player.pause() else player.play()
+                "seekBy" -> player.seekTo((player.currentPosition + c.ms).coerceIn(0, player.duration.takeIf { it > 0 } ?: Long.MAX_VALUE))
+                "seekTo" -> player.seekTo(c.ms.coerceAtLeast(0))
+                "next" -> if (player.hasNextMediaItem()) player.seekToNextMediaItem()
+                "stop" -> exitPlayer()
+            }
+        }
+    }
+    LaunchedEffect(player) {
+        while (true) {
+            container.remote.nowPlaying.value = com.ronimus.marquee.data.RemoteLink.NowPlaying(
+                active = true, titleId = request.titleId, label = labels.getOrElse(player.currentMediaItemIndex) { title.displayTitle },
+                positionMs = player.currentPosition, durationMs = player.duration.takeIf { it > 0 } ?: 0, playing = player.isPlaying,
+            )
+            delay(1_000)
+        }
+    }
+    DisposableEffect(Unit) { onDispose { container.remote.nowPlaying.value = com.ronimus.marquee.data.RemoteLink.NowPlaying() } }
+
     // Chapters from the MKV itself (Media3 doesn't expose them), read when each file starts.
     var chapters by remember { mutableStateOf<List<com.ronimus.marquee.data.MkvChapters.Chapter>>(emptyList()) }
     LaunchedEffect(playingIndex) {
