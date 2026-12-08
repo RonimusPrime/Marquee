@@ -131,7 +131,7 @@ class UserStateStore(
     /** After a rename: move progress to the new file key and My List to the new title id. */
     fun migrate(oldKey: String, newKey: String, oldId: String, newId: String) {
         if (oldKey == newKey && oldId == newId) return
-        mutate { s ->
+        migrateAll { s ->
             val progress = s.progress[oldKey]?.let { s.progress - oldKey + (newKey to it.copy(updatedMs = System.currentTimeMillis())) } ?: s.progress
             val fav = s.favorites[oldId]?.let { f ->
                 val now = System.currentTimeMillis()
@@ -146,7 +146,7 @@ class UserStateStore(
         val from = oldShare.lowercase() + "/"
         val to = newShare.lowercase() + "/"
         if (from == to) return
-        mutate { s ->
+        migrateAll { s ->
             val now = System.currentTimeMillis()
             s.copy(progress = s.progress.entries.associate { (k, v) ->
                 if (k.startsWith(from)) (to + k.removePrefix(from)) to v.copy(updatedMs = maxOf(v.updatedMs, now)) else k to v
@@ -157,12 +157,40 @@ class UserStateStore(
     /** Show rename: many episode keys change at once; the show id may change too. */
     fun migrateMany(keyMap: Map<String, String>, oldId: String, newId: String) {
         if (keyMap.isEmpty() && oldId == newId) return
-        mutate { s ->
+        migrateAll { s ->
             val now = System.currentTimeMillis()
             val progress = s.progress.toMutableMap()
             keyMap.forEach { (old, new) -> progress.remove(old)?.let { progress[new] = it.copy(updatedMs = now) } }
             val fav = if (oldId != newId) s.favorites[oldId]?.let { f -> s.favorites + (oldId to Favorite(false, now)) + (newId to f.copy(updatedMs = now)) } ?: s.favorites else s.favorites
             s.copy(progress = progress, favorites = fav)
+        }
+    }
+
+    /**
+     * A rename moves files, so every profile's progress must follow, not just this one's: the current
+     * profile live, the others in their saved copy on this device and on the NAS.
+     */
+    private fun migrateAll(f: (UserState) -> UserState) {
+        mutate(f)
+        val others = settings.current.allProfiles.map { it.id }.filter { it != profileId }
+        if (others.isEmpty()) return
+        scope.launch(Dispatchers.IO) {
+            syncLock.withLock {
+                val s = settings.current
+                val target = s.sources.firstOrNull { it.type == com.ronimus.marquee.model.SourceType.SMB }
+                for (id in others) {
+                    runCatching {
+                        val file = localFile(id)
+                        file.read()?.let { file.write(f(it)) }
+                        val path = remotePath(id)
+                        if (s.syncViaNas && target != null && pool.exists(target.host, target.share, path)) {
+                            val remote = JsonFile.JSON.decodeFromString(UserState.serializer(), pool.readAll(target.host, target.share, path).decodeToString())
+                            pool.writeAtomically(target.host, target.share, path,
+                                JsonFile.JSON.encodeToString(UserState.serializer(), f(remote)).encodeToByteArray())
+                        }
+                    }.onFailure { Log.w(TAG, "couldn't move progress for profile $id", it) }
+                }
+            }
         }
     }
 

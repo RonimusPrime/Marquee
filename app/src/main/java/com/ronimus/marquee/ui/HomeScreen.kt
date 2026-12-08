@@ -102,13 +102,21 @@ fun HomeScreen(vm: AppViewModel, tab: HomeTab) {
     val genres = remember(pool) { vm.homeCached("genres", library, state, tab) { Rows.genres(pool) } }
     val watch = if (tab == HomeTab.HOME) WatchFilter.ALL else settings.watchFilter
     val titles = remember(pool, genre, sort, watch, state) { vm.homeCached("titles", library, state, tab, genre, sort, watch) { Rows.filterSort(pool, genre, sort, watch, state) } }
-    val rows = remember(library, state, tab, titles, genre, watch) { vm.homeCached("rows", library, state, tab, genre, sort, watch) {
+    val builtRows = remember(library, state, tab, titles, genre, watch) { vm.homeCached("rows", library, state, tab, genre, sort, watch) {
         if (genre == null && watch == WatchFilter.ALL) Rows.build(library, state, tab, vm::hasUhdCopy)
         else {
             val ids = titles.map { it.id }.toSet()
             Rows.build(Library(library.movies.filter { it.id in ids }, library.shows.filter { it.id in ids }), state, tab)
         }
     } }
+    // Phones and tablets: what's downloaded comes first on Home, so it's right there away from the NAS.
+    val offline by vm.offlineItems.collectAsState()
+    val rows = remember(builtRows, offline, library, tab, genre, watch, isTv) {
+        val ids = offline.values.filter { it.done }.sortedByDescending { it.addedMs }.map { it.titleId }.distinct()
+        val downloaded = ids.mapNotNull { library.find(it) }
+        if (isTv || tab != HomeTab.HOME || genre != null || watch != WatchFilter.ALL || downloaded.isEmpty()) builtRows
+        else listOf(com.ronimus.marquee.data.Row("Downloaded", downloaded)) + builtRows
+    }
     // The hero follows focus only once it settles: updating it on every D-pad step redrew all of Home
     // and started a backdrop load per step, which is what made scrolling feel stiff. Only the hero
     // composables read heroState, so a change redraws just them.

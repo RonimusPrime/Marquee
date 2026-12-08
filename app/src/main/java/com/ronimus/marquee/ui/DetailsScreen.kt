@@ -280,6 +280,7 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
                         ep, state.progress[ep.file.key], isTv,
                         onPlay = { vm.play(show, episode = ep) },
                         onToggleWatched = { vm.setEpisodeWatched(ep, state.progress[ep.file.key]?.watched != true) },
+                        download = if (isTv) null else ({ EpisodeDownloadButton(vm, show, ep.file) }),
                     )
                 }
             }
@@ -410,6 +411,7 @@ private fun ActionStrip(
         else -> "Play"
     }
     val trailer = title.meta?.trailerKey
+    val onTv = LocalIsTv.current
     LazyRow(
         Modifier.fillMaxWidth().background(Color(0x40000000)),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
@@ -428,6 +430,8 @@ private fun ActionStrip(
                 { vm.navigate(Screen.Details(nextInSeries.id)) })
         }
         if (trailer != null) item { ActionButton("Trailer", null, { openTrailer(context, trailer) }) }
+        // Phones and tablets: keep a copy for watching away from the NAS (films; episodes have their own buttons).
+        if (title is Movie && !onTv) item { DownloadButton(vm, title, target.file) }
         item { ActionButton("Select Player", null, { vm.play(title, option = PlayerOption(PlayerChoice.ASK)) }) }
         item {
             val fav = state.isFavorite(title.id)
@@ -469,7 +473,11 @@ private fun InfoLine(label: String, value: String) {
 }
 
 @Composable
-private fun EpisodeRow(ep: Episode, progress: Progress?, isTv: Boolean, onPlay: () -> Unit, onToggleWatched: () -> Unit) {
+private fun EpisodeRow(
+    ep: Episode, progress: Progress?, isTv: Boolean, onPlay: () -> Unit, onToggleWatched: () -> Unit,
+    /** Phones and tablets: a download button for this episode. */
+    download: (@Composable () -> Unit)? = null,
+) {
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Focusable(onClick = onPlay, focusScale = 1.02f, modifier = Modifier.weight(1f)) { focused ->
             Row(Modifier.fillMaxWidth().background(if (focused) Color(0x33FFFFFF) else Color.Transparent).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -496,6 +504,7 @@ private fun EpisodeRow(ep: Episode, progress: Progress?, isTv: Boolean, onPlay: 
                 modifier = Modifier.background(if (focused) Color.White else Color(0x22FFFFFF)).padding(horizontal = 14.dp, vertical = 8.dp),
             )
         }
+        download?.invoke()
     }
 }
 

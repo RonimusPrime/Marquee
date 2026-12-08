@@ -894,6 +894,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         start(PlayRequest(title.id, key, start), option ?: settings.value.defaultPlayer(), reason = null)
     }
 
+    // --- offline copies (tablet)
+
+    val offlineItems = c.offline.items
+    val offlineStatus = c.offline.status
+    val offlineUsedBytes: Long get() = c.offline.usedBytes
+    val offlineFreeBytes: Long get() = c.offline.freeBytes
+
+    /** Copies [file] of [title] to this device. */
+    fun download(title: Title, file: VideoFile) {
+        val label = when (title) {
+            is Movie -> title.displayTitle + (file.edition?.let { " · $it" } ?: "")
+            is Show -> title.episodes.firstOrNull { it.file.key == file.key }?.let { "${title.displayTitle} · ${it.code}" } ?: title.displayTitle
+        }
+        c.offline.enqueue(file, title.id, label)
+    }
+
+    fun removeDownload(key: String) = c.offline.remove(key)
+    fun removeAllDownloads() = c.offline.removeAll()
+
     // --- profiles
 
     /** "Who's watching?" is showing. */

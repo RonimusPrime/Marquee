@@ -83,6 +83,7 @@ fun SettingsScreen(vm: AppViewModel) {
     var addingProfile by remember { mutableStateOf(false) }
     var settingPin by remember { mutableStateOf(false) }
     var pinMenu by remember { mutableStateOf(false) }
+    var downloadsOpen by remember { mutableStateOf(false) }
     var qualityOpen by remember { mutableStateOf(false) }
     var organizeChooser by remember { mutableStateOf<List<Pair<String, Int>>?>(null) }
     val syncError by vm.syncError.collectAsState()
@@ -91,6 +92,7 @@ fun SettingsScreen(vm: AppViewModel) {
     val context = LocalContext.current
     val installed = remember { ExternalPlayers.installed(context) }
     val first = remember { FocusRequester() }
+    val onTv = LocalIsTv.current
 
     LazyColumn(
         Modifier.fillMaxSize().background(Surface).statusBarsPadding(),
@@ -136,6 +138,14 @@ fun SettingsScreen(vm: AppViewModel) {
         if (settings.allProfiles.size > 1) item {
             SettingRow("Ask who's watching at start", if (settings.askProfileAtStart) "On" else "Off: Marquee opens in the last profile used") {
                 vm.setAskProfileAtStart(!settings.askProfileAtStart)
+            }
+        }
+
+        if (!onTv) {
+            item { Header("Downloads") }
+            item {
+                val offline by vm.offlineItems.collectAsState()
+                SettingRow("Downloads on this device", "${offline.size} · ${formatSize(vm.offlineUsedBytes)} used · ${formatSize(vm.offlineFreeBytes)} free. Watch them away from home; remove them here.") { downloadsOpen = true }
             }
         }
 
@@ -400,6 +410,7 @@ fun SettingsScreen(vm: AppViewModel) {
     OrganizeDialogs(vm, organizeUi)
     if (reviewing) ReviewMatchesDialog(vm) { reviewing = false }
     if (editingRows) HomeRowsDialog(vm) { editingRows = false }
+    if (downloadsOpen) DownloadsDialog(vm) { downloadsOpen = false }
     editingProfile?.let { p -> ProfileEditDialog(vm, p) { editingProfile = null } }
     if (addingProfile) AddProfileDialog(vm) { p -> addingProfile = false; editingProfile = p }
     if (settingPin) PinSetupDialog { pin -> settingPin = false; if (pin != null) { vm.setPin(pin); vm.showMessage("Parental PIN set") } }
