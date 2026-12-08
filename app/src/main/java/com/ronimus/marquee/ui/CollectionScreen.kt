@@ -65,7 +65,7 @@ fun CollectionScreen(vm: AppViewModel, id: String) {
     val next = collection.titles.firstOrNull { !Rows.watched(it, state) } ?: collection.titles.firstOrNull()
 
     Box(Modifier.fillMaxSize().background(Surface)) {
-        collection.backdrop?.let { AsyncImage(it, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().alpha(0.3f)) }
+        com.ronimus.marquee.data.TmdbImages.backdrop(collection.backdrop, isTv)?.let { AsyncImage(it, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().alpha(0.3f)) }
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Surface))))
         val firstCard = remember { FocusRequester() }
         LaunchedEffect(collection.id, collection.titles.isNotEmpty()) {

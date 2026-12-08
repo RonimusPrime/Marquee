@@ -110,7 +110,7 @@ class MarqueeDream : DreamService() {
     }
 
     /** Only true backdrops: a poster stretched across a TV looks poor. */
-    private fun landscape(t: Title): String? = t.meta?.userBackdrop ?: t.localBackdrop ?: t.meta?.backdrop
+    private fun landscape(t: Title): String? = t.meta?.userBackdrop ?: t.localBackdrop ?: com.ronimus.marquee.data.TmdbImages.backdrop(t.meta?.backdrop, tv = true)
 
     private fun showNext() {
         if (queue.isEmpty()) return

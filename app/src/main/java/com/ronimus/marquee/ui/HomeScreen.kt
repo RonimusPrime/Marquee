@@ -552,7 +552,7 @@ val TV_SAFE_H = 48.dp
 /** Full-bleed backdrop for the TV hero, anchored to the top so faces aren't cut off. */
 @Composable
 private fun BoxWithConstraintsScope.TvHeroBackdrop(heroState: androidx.compose.runtime.State<Title?>, fallback: Title?) {
-    val image = (heroState.value ?: fallback)?.backdropUrl ?: return
+    val image = com.ronimus.marquee.data.TmdbImages.backdrop((heroState.value ?: fallback)?.backdropUrl, LocalIsTv.current) ?: return
     Box(Modifier.fillMaxWidth().height(maxHeight * 0.72f)) {
         androidx.compose.animation.Crossfade(image, animationSpec = androidx.compose.animation.core.tween(450), label = "heroBackdrop") { img ->
             AsyncImage(img, null, contentScale = ContentScale.Crop, alignment = Alignment.TopCenter, modifier = Modifier.fillMaxSize())

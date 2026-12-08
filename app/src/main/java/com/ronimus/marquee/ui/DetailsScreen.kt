@@ -122,7 +122,7 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
     LaunchedEffect(title.posterUrl) { posterTint(context, title.posterUrl)?.let { tint = it } }
 
     Box(Modifier.fillMaxSize().background(Surface)) {
-        AsyncImage(title.backdropUrl, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().alpha(0.35f))
+        AsyncImage(com.ronimus.marquee.data.TmdbImages.backdrop(title.backdropUrl, isTv), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().alpha(0.35f))
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(tintAnimated.copy(alpha = 0.75f), Surface.copy(alpha = 0.92f), Surface))))
 
         LazyColumn(Modifier.fillMaxSize(), contentPadding = if (isTv) PaddingValues(start = TV_SAFE_H, end = TV_SAFE_H, top = TV_SAFE_V, bottom = 48.dp)
@@ -134,7 +134,7 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
                 Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(lerp(tintAnimated, Color.Black, 0.25f).copy(alpha = 0.85f))) {
                     Row(Modifier.padding(20.dp)) {
                         Box(Modifier.width(sized(110.dp, 160.dp, 190.dp)).height(sized(165.dp, 240.dp, 285.dp)).clip(RoundedCornerShape(8.dp)).background(SurfaceRaised)) {
-                            AsyncImage(title.posterUrl, title.displayTitle, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                            AsyncImage(com.ronimus.marquee.data.TmdbImages.largePoster(title.posterUrl, isTv), title.displayTitle, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                         }
                         Column(Modifier.padding(start = 20.dp).weight(1f)) {
                             Text(title.displayTitle, color = Color.White, fontSize = sized(24.sp, 30.sp, 36.sp), fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis)
