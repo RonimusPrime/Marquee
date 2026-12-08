@@ -52,7 +52,8 @@ sealed interface Screen {
 }
 
 /** A request to play [titleId] starting at [episodeKey] (shows) from [startMs]. */
-data class PlayRequest(val titleId: String, val episodeKey: String?, val startMs: Long)
+/** [extraPath], when set, plays that local extra (trailer, featurette…) of the film instead of the film. */
+data class PlayRequest(val titleId: String, val episodeKey: String?, val startMs: Long, val extraPath: String? = null)
 
 /** Shown when the user must pick a player ("Ask every time", or built-in can't decode). */
 data class PlayerPrompt(val request: PlayRequest, val reason: String?, val includeBuiltIn: Boolean)
@@ -754,20 +755,85 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     suspend fun versionLabels(m: Movie): List<String> = withContext(Dispatchers.IO) {
         val ctx = getApplication<Application>()
-        m.allFiles.forEach { f ->
-            if (trackPrefs.getInt("h:${f.key}", 0) == 0) {
-                runCatching {
-                    val groups = androidx.media3.exoplayer.MetadataRetriever.retrieveMetadata(
-                        androidx.media3.exoplayer.source.DefaultMediaSourceFactory(com.ronimus.marquee.smb.SmbDataSource.Factory(ctx, c.fs)),
-                        androidx.media3.common.MediaItem.fromUri(com.ronimus.marquee.smb.SmbUri.build(f.host, f.share, f.path)),
-                    ).get(15, java.util.concurrent.TimeUnit.SECONDS)
-                    (0 until groups.length).map { groups[it] }.flatMap { g -> (0 until g.length).map { g.getFormat(it) } }
-                        .filter { androidx.media3.common.MimeTypes.isVideo(it.sampleMimeType) && it.height > 0 }
-                        .maxByOrNull { it.height }?.let { rememberVideoSize(f.key, it.width, it.height) }
-                }.onFailure { android.util.Log.w("Marquee", "resolution probe failed for ${f.path}", it) }
+        m.allFiles.forEach { f -> if (trackPrefs.getInt("h:${f.key}", 0) == 0) probeVideoSize(ctx, f) }
+        m.allFiles.map { cachedVersionLabel(it) }
+    }
+
+    /** Reads a file's video size from its header (Media3's extractors, same file access as playback); blocking. */
+    @Suppress("DEPRECATION") // the static retriever still works in 1.8; its replacement isn't needed for one-off probes
+    private fun probeVideoSize(ctx: Application, f: VideoFile): Boolean = runCatching {
+        val groups = androidx.media3.exoplayer.MetadataRetriever.retrieveMetadata(
+            androidx.media3.exoplayer.source.DefaultMediaSourceFactory(com.ronimus.marquee.smb.SmbDataSource.Factory(ctx, c.fs)),
+            androidx.media3.common.MediaItem.fromUri(com.ronimus.marquee.smb.SmbUri.build(f.host, f.share, f.path)),
+        ).get(15, java.util.concurrent.TimeUnit.SECONDS)
+        val v = (0 until groups.length).map { groups[it] }.flatMap { g -> (0 until g.length).map { g.getFormat(it) } }
+            .filter { androidx.media3.common.MimeTypes.isVideo(it.sampleMimeType) && it.height > 0 }
+            .maxByOrNull { it.height } ?: return@runCatching false
+        rememberVideoSize(f.key, v.width, v.height)
+        true
+    }.onFailure { android.util.Log.w("Marquee", "resolution probe failed for ${f.path}", it) }.getOrDefault(false)
+
+    // --- quality & duplicates report
+
+    /** Known height: measured, else read from a 2160p/1080p/720p tag in the file name. */
+    fun knownHeight(f: VideoFile): Int? = trackPrefs.getInt("h:${f.key}", 0).takeIf { it > 0 }
+        ?: when (com.ronimus.marquee.data.MediaTags.parse(f.fileName).firstOrNull { it in setOf("4K", "1080p", "720p", "480p") }) {
+            "4K" -> 2160; "1080p" -> 1080; "720p" -> 720; "480p" -> 480; else -> null
+        }
+
+    /** Bumped as resolutions are measured, so an open report refreshes. */
+    private val _qualityRevision = MutableStateFlow(0)
+    val qualityRevision: StateFlow<Int> = _qualityRevision.asStateFlow()
+    /** (checked, total) while "Check resolutions" runs; null otherwise. */
+    private val _qualityCheck = MutableStateFlow<Pair<Int, Int>?>(null)
+    val qualityCheck: StateFlow<Pair<Int, Int>?> = _qualityCheck.asStateFlow()
+    private var qualityJob: kotlinx.coroutines.Job? = null
+
+    fun qualityReport(): com.ronimus.marquee.data.QualityReport.Report =
+        com.ronimus.marquee.data.QualityReport.build(library.value.movies, library.value.shows, ::knownHeight)
+
+    /** Measures every film file whose resolution isn't known yet, three at a time; results are kept. */
+    fun checkResolutions() {
+        if (qualityJob?.isActive == true) return
+        val todo = library.value.movies.flatMap { it.allFiles }.filter { trackPrefs.getInt("h:${it.key}", 0) == 0 }
+        if (todo.isEmpty()) return
+        val ctx = getApplication<Application>()
+        qualityJob = viewModelScope.launch(Dispatchers.IO) {
+            val done = java.util.concurrent.atomic.AtomicInteger(0)
+            _qualityCheck.value = 0 to todo.size
+            val gate = kotlinx.coroutines.sync.Semaphore(3)
+            try {
+                kotlinx.coroutines.coroutineScope {
+                    todo.forEach { f ->
+                        launch {
+                            gate.acquire()
+                            try {
+                                probeVideoSize(ctx, f)
+                            } finally {
+                                gate.release()
+                            }
+                            val n = done.incrementAndGet()
+                            _qualityCheck.value = n to todo.size
+                            if (n % 10 == 0 || n == todo.size) _qualityRevision.value++
+                        }
+                    }
+                }
+            } finally {
+                _qualityCheck.value = null
+                _qualityRevision.value++
             }
         }
-        m.allFiles.map { cachedVersionLabel(it) }
+    }
+
+    fun stopResolutionCheck() { qualityJob?.cancel() }
+
+    /** Writes the report to .marquee/quality-<time>.txt on the NAS. */
+    fun saveQualityReport() = viewModelScope.launch {
+        _message.value = runCatching {
+            val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US).format(java.util.Date())
+            val text = com.ronimus.marquee.data.QualityReport.text(qualityReport(), ::formatSize)
+            "Saved to " + c.library.writeReport("quality-$stamp.txt", text)
+        }.getOrElse { "Couldn't save the report: ${it.message}" }
     }
 
     fun stopOrganize() { organizeStop = true }
@@ -806,6 +872,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val key = ep?.file?.key ?: (version ?: target.movieFile)?.key
         start(PlayRequest(title.id, key, start), option ?: settings.value.defaultPlayer(), reason = null)
     }
+
+    /** Home's rows in its own order (Collections included), for the Home rows editor. */
+    fun homeRowNames(): List<String> {
+        val lib = library.value; val st = userState.value
+        return com.ronimus.marquee.data.HomeLayout.natural(
+            Rows.build(lib, st, com.ronimus.marquee.data.HomeTab.HOME).map { it.title },
+            Rows.collections(lib, st).isNotEmpty(),
+        )
+    }
+
+    fun setHomeLayout(order: List<String>, hidden: List<String>) =
+        c.settings.update { it.copy(homeRowOrder = order, homeHiddenRows = hidden) }
+
+    /** Plays a film's local extra in the built-in player; it doesn't count as watching the film. */
+    fun playExtra(movie: Movie, path: String) = navigate(Screen.Player(PlayRequest(movie.id, null, 0L, extraPath = path)))
 
     data class VersionPrompt(val movie: Movie, val fromStart: Boolean, val option: PlayerOption?)
     private val _versionPrompt = MutableStateFlow<VersionPrompt?>(null)

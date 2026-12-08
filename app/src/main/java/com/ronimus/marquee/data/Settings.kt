@@ -58,6 +58,9 @@ data class AppSettings(
     val writeNfo: Boolean = false,
     val traktSyncWatched: Boolean = true,
     val traktImportWatchlist: Boolean = true,
+    /** Home rows by name in the user's order (empty = Home's own order), and rows they've hidden. */
+    val homeRowOrder: List<String> = emptyList(),
+    val homeHiddenRows: List<String> = emptyList(),
 )
 
 /**

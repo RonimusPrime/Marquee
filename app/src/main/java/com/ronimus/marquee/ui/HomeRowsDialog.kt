@@ -1,0 +1,114 @@
+package com.ronimus.marquee.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.ronimus.marquee.data.HomeLayout
+
+/** Show, hide and reorder Home's rows. Every change is saved at once; Reset returns to Home's own order. */
+@Composable
+fun HomeRowsDialog(vm: AppViewModel, onClose: () -> Unit) {
+    val natural = remember { vm.homeRowNames() }
+    val start = vm.settings.value
+    var order by remember { mutableStateOf(HomeLayout.arrange(natural, start.homeRowOrder, emptyList())) }
+    var hidden by remember { mutableStateOf(start.homeHiddenRows.toSet()) }
+    // After a move, focus follows the row that moved (same button), not the slot it left.
+    var follow by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    val requesters = remember { HashMap<Pair<String, Int>, FocusRequester>() }
+    fun req(name: String, button: Int) = requesters.getOrPut(name to button) { FocusRequester() }
+
+    fun save(newOrder: List<String>, newHidden: Set<String>) {
+        order = newOrder; hidden = newHidden
+        vm.setHomeLayout(newOrder, newHidden.toList())
+    }
+    fun move(i: Int, by: Int) {
+        val j = i + by
+        if (j !in order.indices) return
+        val name = order[i]
+        save(order.toMutableList().apply { removeAt(i); add(j, name) }, hidden)
+        follow = name to (if (by < 0) 1 else 2)
+    }
+
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(Modifier.fillMaxSize().background(Color(0xFF141414)).padding(horizontal = TV_SAFE_H, vertical = TV_SAFE_V)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Home rows", fontSize = 26.sp, fontWeight = FontWeight.Black, color = Color.White)
+                    Text("Hide rows you don't use and move the ones you do. Changes apply as you make them.", color = TextDim, fontSize = 13.sp)
+                }
+                TextButton(onClick = { save(natural, emptySet()) }) { Text("Reset") }
+                TextButton(onClick = onClose) { Text("Done") }
+            }
+            LazyColumn(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                itemsIndexed(order, key = { _, name -> name }) { i, name ->
+                    val isHidden = name in hidden
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Color(0xFF222222)).padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(name, color = if (isHidden) TextDim else Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        RowChip(if (isHidden) "Hidden" else "Shown", Modifier.width(110.dp).focusRequester(req(name, 0))) {
+                            save(order, if (isHidden) hidden - name else hidden + name)
+                        }
+                        RowChip("Move up", Modifier.width(110.dp).focusRequester(req(name, 1)), enabled = i > 0) { move(i, -1) }
+                        RowChip("Move down", Modifier.width(120.dp).focusRequester(req(name, 2)), enabled = i < order.lastIndex) { move(i, 1) }
+                    }
+                }
+            }
+        }
+    }
+    LaunchedEffect(Unit) { order.firstOrNull()?.let { runCatching { req(it, 0).requestFocus() } } }
+    LaunchedEffect(order, follow) {
+        val f = follow ?: return@LaunchedEffect
+        // At the top or bottom the button it was on is disabled; land on the other move button instead.
+        val idx = order.indexOf(f.first)
+        val button = when {
+            f.second == 1 && idx == 0 -> 2
+            f.second == 2 && idx == order.lastIndex -> 1
+            else -> f.second
+        }
+        runCatching { req(f.first, button).requestFocus() }
+        follow = null
+    }
+}
+
+@Composable
+private fun RowChip(text: String, modifier: Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+    Focusable(onClick = { if (enabled) onClick() }, modifier = modifier, shape = RoundedCornerShape(16.dp), focusScale = 1.04f) { focused ->
+        Text(
+            text,
+            color = when { focused -> Color.Black; enabled -> Color.White; else -> Color(0x55FFFFFF) },
+            fontSize = 13.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().background(if (focused) Color.White else Color(0x22FFFFFF), RoundedCornerShape(16.dp)).padding(vertical = 8.dp),
+        )
+    }
+}

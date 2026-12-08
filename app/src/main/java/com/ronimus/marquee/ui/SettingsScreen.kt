@@ -77,6 +77,8 @@ fun SettingsScreen(vm: AppViewModel) {
     val organizeUi by vm.organizeUi.collectAsState()
     val cleanupUi by vm.cleanupUi.collectAsState()
     var reviewing by remember { mutableStateOf(false) }
+    var editingRows by remember { mutableStateOf(false) }
+    var qualityOpen by remember { mutableStateOf(false) }
     var organizeChooser by remember { mutableStateOf<List<Pair<String, Int>>?>(null) }
     val syncError by vm.syncError.collectAsState()
     var dialog by remember { mutableStateOf<SettingsDialog?>(null) }
@@ -144,6 +146,22 @@ fun SettingsScreen(vm: AppViewModel) {
                 "Organize library into folders",
                 "Puts each title in its own folder (Title (Year), Show/Season 01), moves subtitles and artwork with it, and writes .nfo files. Shows a preview first.",
             ) { organizeChooser = vm.organizeFolders() }
+        }
+        item {
+            val hiddenCount = settings.homeHiddenRows.size
+            SettingRow("Home rows", "Show, hide and reorder the rows on Home" + if (hiddenCount > 0) " · $hiddenCount hidden" else "") { editingRows = true }
+        }
+        item {
+            SettingRow("Screensaver", "Marquee can be your TV's screensaver, showing backdrops from your library. Opens the TV's screensaver settings: choose Marquee there.") {
+                // Android TV keeps this under Device Preferences; some builds have no direct link.
+                val opened = runCatching {
+                    context.startActivity(android.content.Intent(android.provider.Settings.ACTION_DREAM_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                }.isSuccess
+                if (!opened) vm.showMessage("Open the TV's Settings → Device Preferences → Screen saver, and choose Marquee")
+            }
+        }
+        item {
+            SettingRow("Quality & duplicates report", "Which films are 4K, 1080p or lower, which have more than one copy, and how much space each takes") { qualityOpen = true }
         }
         item {
             SettingRow("Review matches", "Titles whose match isn't certain: confirm the right ones in one click, fix the wrong ones. Organize skips them until then.") { reviewing = true }
@@ -355,6 +373,8 @@ fun SettingsScreen(vm: AppViewModel) {
 
     OrganizeDialogs(vm, organizeUi)
     if (reviewing) ReviewMatchesDialog(vm) { reviewing = false }
+    if (editingRows) HomeRowsDialog(vm) { editingRows = false }
+    if (qualityOpen) QualityReportDialog(vm) { qualityOpen = false }
     CleanupDialogs(vm, cleanupUi)
     organizeChooser?.let { folders ->
         AlertDialog(

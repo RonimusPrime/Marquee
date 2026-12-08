@@ -119,12 +119,27 @@ fun HomeScreen(vm: AppViewModel, tab: HomeTab) {
             if (t != null) { kotlinx.coroutines.delay(160); heroState.value = t }
         }
     }
-    val heroTitle = rows.firstOrNull()?.items?.firstOrNull()
+
     val open: (Title) -> Unit = { vm.navigate(Screen.Details(it.id)) }
     val collections = remember(library, state, tab, genre, watch) {
         if ((tab == HomeTab.HOME || tab == HomeTab.MOVIES) && genre == null && watch == WatchFilter.ALL)
             vm.homeCached("collections", library, state) { Rows.collections(library, state) } else emptyList()
     }
+    // Home follows the user's row order and hidden rows (Settings → Home rows); other tabs keep their own.
+    val arranged = remember(rows, collections, tab, genre, watch, settings.homeRowOrder, settings.homeHiddenRows) {
+        if (tab != HomeTab.HOME || genre != null || watch != WatchFilter.ALL) null else {
+            val names = com.ronimus.marquee.data.HomeLayout.arrange(
+                com.ronimus.marquee.data.HomeLayout.natural(rows.map { it.title }, collections.isNotEmpty()),
+                settings.homeRowOrder, settings.homeHiddenRows,
+            )
+            val byName = rows.associateBy { it.title }
+            val at = names.indexOf(com.ronimus.marquee.data.HomeLayout.COLLECTIONS)
+            names.mapNotNull { byName[it] } to (if (at < 0) -1 else names.take(at).count { it in byName })
+        }
+    }
+    val shownRows = arranged?.first ?: rows
+    val collectionsBefore = arranged?.second
+    val heroTitle = shownRows.firstOrNull()?.items?.firstOrNull()
     val openCollection: (MovieCollection) -> Unit = { vm.navigate(Screen.Collection(it.id)) }
     val cardWidth = if (isTv) 130 else 110
 
@@ -172,14 +187,14 @@ fun HomeScreen(vm: AppViewModel, tab: HomeTab) {
                     if (tab == HomeTab.HOME) TvHeroBackdrop(heroState, heroTitle)
                     Column(Modifier.fillMaxSize()) {
                         if (tab == HomeTab.HOME) TvHeroText(heroState, heroTitle, state, heroH)
-                        ShelfList(rows, state, cardWidth = tvCard, onOpen = open, onFocused = { pendingHero.value = it },
+                        ShelfList(shownRows, state, cardWidth = tvCard, onOpen = open, onFocused = { pendingHero.value = it },
                             contentPadding = PaddingValues(bottom = TV_SAFE_V), requestInitialFocus = true,
-                            collections = collections, onOpenCollection = openCollection)
+                            collections = collections, onOpenCollection = openCollection, collectionsBefore = collectionsBefore)
                     }
                 }
                 else -> ShelfList(
-                    rows, state, cardWidth = cardWidth, onOpen = open, onFocused = null,
-                    collections = collections, onOpenCollection = openCollection,
+                    shownRows, state, cardWidth = cardWidth, onOpen = open, onFocused = null,
+                    collections = collections, onOpenCollection = openCollection, collectionsBefore = collectionsBefore,
                     contentPadding = PaddingValues(bottom = 32.dp),
                     header = if (tab == HomeTab.HOME) ({ Hero(heroTitle, state, height = 260, onPlay = { t -> vm.play(t) }, onInfo = open) }) else null,
                 )
@@ -315,6 +330,8 @@ private fun ShelfList(
     header: (@Composable () -> Unit)? = null,
     collections: List<MovieCollection> = emptyList(),
     onOpenCollection: (MovieCollection) -> Unit = {},
+    /** Row index the Collections shelf goes before; -1 hides it; null = after Recently Added. */
+    collectionsBefore: Int? = null,
 ) {
     val first = remember { FocusRequester() }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -350,8 +367,8 @@ private fun ShelfList(
             androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides rowSpec) { content() }
         }
     }
-    // Collections sit after the personal rows (Continue Watching / My List) and Recently Added.
-    val collectionsAfter = rows.indexOfFirst { it.title == "Recently Added" }.coerceAtLeast(0)
+    // By default Collections sit after the personal rows (Continue Watching / My List) and Recently Added.
+    val collectionsAt = collectionsBefore ?: (rows.indexOfFirst { it.title == "Recently Added" }.coerceAtLeast(0) + 1)
     androidx.compose.runtime.CompositionLocalProvider(
         androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides (if (isTv) columnSpec else defaultSpec),
     ) {
@@ -359,7 +376,7 @@ private fun ShelfList(
         var index = 0
         if (header != null) { item(key = "hero") { header() }; index++ }
         rows.forEachIndexed { rowIndex, row ->
-            if (rowIndex == collectionsAfter + 1 && collections.isNotEmpty()) {
+            if (rowIndex == collectionsAt && collections.isNotEmpty()) {
                 val i = index++
                 item(key = "collections") { Snap(i) { CollectionsShelf(collections, cardWidth, onOpenCollection) } }
             }
@@ -383,6 +400,10 @@ private fun ShelfList(
                     }
                 }
             } }
+        }
+        if (collectionsAt == rows.size && collections.isNotEmpty()) {
+            val i = index++
+            item(key = "collections") { Snap(i) { CollectionsShelf(collections, cardWidth, onOpenCollection) } }
         }
         // Room below the last rows so they too can scroll up to the top of the list area.
         if (isTv) item(key = "tail") { Spacer(Modifier.fillParentMaxHeight(0.6f)) }

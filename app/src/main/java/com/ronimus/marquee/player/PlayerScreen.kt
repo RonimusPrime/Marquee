@@ -156,7 +156,11 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
     }
 
     // Queue: a film is one item; a show plays from the chosen episode to the end, auto-advancing.
+    val extraPath = request.extraPath
     val queue: List<VideoFile> = remember(request) {
+        if (extraPath != null && title is Movie) return@remember listOf(
+            title.file.copy(key = "extra:${title.file.share}/$extraPath".lowercase(), path = extraPath, subtitles = emptyList(), nfo = null, extras = emptyList()),
+        )
         when (title) {
             is Movie -> listOf(title.fileFor(request.episodeKey))
             is Show -> {
@@ -166,6 +170,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
         }
     }
     val labels: List<String> = remember(queue) {
+        if (extraPath != null) return@remember listOf(title.displayTitle + " · " + com.ronimus.marquee.data.FilenameParser.extraLabel(extraPath))
         queue.map { f ->
             when (title) {
                 is Show -> title.episodes.first { it.file.key == f.key }.let { "${title.displayTitle} · ${it.code}" + (it.name?.let { n -> " · $n" } ?: "") }
@@ -173,6 +178,11 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
             }
         }
     }
+
+    // An extra is not the film: it records no progress, no Trakt scrobble and no track choices.
+    val isExtra = extraPath != null
+    fun recordProgress(fileKey: String, positionMs: Long, durationMs: Long) { if (!isExtra) vm.recordProgress(fileKey, positionMs, durationMs) }
+    fun scrobble(action: String, titleId: String, fileKey: String, progress: Float) { if (!isExtra) vm.scrobble(action, titleId, fileKey, progress) }
 
     val tweaks = remember { Tweaks().apply { night = settings.nightMode } }
     var panel by remember { mutableStateOf<Panel?>(null) }
@@ -305,7 +315,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
     fun saveProgress() {
         val f = queue.getOrNull(player.currentMediaItemIndex) ?: return
         val dur = player.duration
-        if (dur != C.TIME_UNSET && dur > 0) vm.recordProgress(f.key, player.currentPosition, dur)
+        if (dur != C.TIME_UNSET && dur > 0) recordProgress(f.key, player.currentPosition, dur)
     }
 
     fun exitPlayer() {
@@ -373,8 +383,8 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 val key = keyAt(player.currentMediaItemIndex) ?: return
-                if (isPlaying) vm.scrobble("start", request.titleId, key, pct())
-                else if (player.playbackState != Player.STATE_ENDED) vm.scrobble("pause", request.titleId, key, pct())
+                if (isPlaying) scrobble("start", request.titleId, key, pct())
+                else if (player.playbackState != Player.STATE_ENDED) scrobble("pause", request.titleId, key, pct())
             }
 
             override fun onTracksChanged(tracks: Tracks) {
@@ -409,8 +419,8 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                 playingIndex = player.currentMediaItemIndex
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
                     queue.getOrNull(lastIndex)?.let {
-                        vm.recordProgress(it.key, 1, 1) // finished → watched
-                        vm.scrobble("stop", request.titleId, it.key, 100f)
+                        recordProgress(it.key, 1, 1) // finished → watched
+                        scrobble("stop", request.titleId, it.key, 100f)
                     }
                     if (tweaks.sleepMinutes == -1) {
                         player.pause()
@@ -424,8 +434,8 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_ENDED) {
                     queue.getOrNull(player.currentMediaItemIndex)?.let {
-                        vm.recordProgress(it.key, 1, 1)
-                        vm.scrobble("stop", request.titleId, it.key, 100f)
+                        recordProgress(it.key, 1, 1)
+                        scrobble("stop", request.titleId, it.key, 100f)
                     }
                     vm.back()
                 }
@@ -442,7 +452,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
         player.addListener(listener)
         onDispose {
             saveProgress()
-            if (player.playbackState != Player.STATE_ENDED) keyAt(player.currentMediaItemIndex)?.let { vm.scrobble("stop", request.titleId, it, pct()) }
+            if (player.playbackState != Player.STATE_ENDED) keyAt(player.currentMediaItemIndex)?.let { scrobble("stop", request.titleId, it, pct()) }
             player.removeListener(listener)
             player.release()
             runCatching { equalizer?.release() }
@@ -691,7 +701,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                         null -> { vm.clearIntro(k); toast = "Intro cleared" }
                     }
                 },
-                onTracksChosen = { audio, text -> vm.rememberTracks(request.titleId, audio, text) },
+                onTracksChosen = { audio, text -> if (!isExtra) vm.rememberTracks(request.titleId, audio, text) },
                 subOffsetMs = subOffsetMs,
                 onSubOffset = { applySubOffset(it, announce = true) },
                 modifier = Modifier.align(Alignment.CenterEnd),

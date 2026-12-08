@@ -77,6 +77,31 @@ object FilenameParser {
 
     fun extension(name: String): String = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
     fun isVideo(name: String): Boolean = extension(name) in VIDEO_EXTENSIONS
+
+    // Plex/Kodi-style local extras named after the film: "Alien (1979)-trailer.mkv", "...-behindthescenes2.mp4".
+    private val EXTRA_SUFFIX = Regex("""(?i)-(trailer|teaser|behindthescenes|deleted|deletedscene|featurette|interview|scene|short|other|extra)(\d*)$""")
+    private val EXTRA_KINDS = mapOf(
+        "trailer" to "Trailer", "teaser" to "Teaser", "behindthescenes" to "Behind the Scenes", "deleted" to "Deleted Scene",
+        "deletedscene" to "Deleted Scene", "featurette" to "Featurette", "interview" to "Interview", "scene" to "Scene",
+        "short" to "Short", "other" to "Extra", "extra" to "Extra",
+    )
+
+    /** True for a video named as an extra of the film beside it ("Title (Year)-trailer.mkv"). */
+    fun isExtraFile(name: String): Boolean = isVideo(name) && EXTRA_SUFFIX.containsMatchIn(name.substringBeforeLast('.'))
+
+    /** A readable label for an extra at [path] (a suffixed file, or a file in an Extras/Featurettes… folder). */
+    fun extraLabel(path: String): String {
+        val name = path.substringAfterLast('/')
+        val stem = name.substringBeforeLast('.')
+        EXTRA_SUFFIX.find(stem)?.let { m ->
+            val kind = EXTRA_KINDS[m.groupValues[1].lowercase()] ?: "Extra"
+            return kind + m.groupValues[2].takeIf { it.isNotEmpty() }?.let { " $it" }.orEmpty()
+        }
+        val clean = stem.replace('_', ' ').replace('.', ' ').replace(Regex("\\s+"), " ").trim()
+        val folder = path.substringBeforeLast('/', "").substringAfterLast('/')
+        val group = folder.split(' ').joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
+        return if (group.isBlank()) clean else "$group: $clean"
+    }
     fun isSubtitle(name: String): Boolean = extension(name) in SUBTITLE_EXTENSIONS
 
     /** [path] is the file path relative to the source root, forward slashes. */

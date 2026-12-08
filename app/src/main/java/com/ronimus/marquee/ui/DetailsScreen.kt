@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -200,6 +201,33 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
                                 }
                                 Text(p.name, color = Color.White, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(top = 4.dp))
                                 p.character?.let { Text(it, color = TextDim, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center) }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Local extras: trailers, featurettes and deleted scenes kept beside the film on the NAS.
+            if (title is Movie && title.extras.isNotEmpty()) item {
+                Column(Modifier.padding(top = 18.dp)) {
+                    Text("Extras · ${title.extras.size}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.padding(bottom = 8.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
+                        items(title.extras, key = { it }) { path ->
+                            Focusable(onClick = { vm.playExtra(title, path) }, shape = RoundedCornerShape(8.dp), focusScale = 1.06f) {
+                                Box(
+                                    Modifier.width(220.dp).height(124.dp).clip(RoundedCornerShape(8.dp))
+                                        .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF2A2A2A), Color(0xFF141414)))),
+                                ) {
+                                    title.backdropUrl?.let {
+                                        coil.compose.AsyncImage(it, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, alpha = 0.35f, modifier = Modifier.fillMaxSize())
+                                    }
+                                    Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.align(Alignment.Center).size(36.dp))
+                                    Text(
+                                        com.ronimus.marquee.data.FilenameParser.extraLabel(path), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                                        maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Color(0x99000000)).padding(horizontal = 8.dp, vertical = 6.dp),
+                                    )
+                                }
                             }
                         }
                     }

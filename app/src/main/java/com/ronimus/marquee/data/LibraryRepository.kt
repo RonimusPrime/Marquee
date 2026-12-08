@@ -235,7 +235,9 @@ class LibraryRepository(
         // Release folders often keep subtitles in "Subs/" (English.srt, 2_English.srt). They belong to
         // the folder's film when it holds just one, and aren't a folder to scan.
         val subsDirs = entries.filter { it.isDirectory && it.name.lowercase() in SUBS_DIRS }
-        val singleVideo = files.count { FilenameParser.isVideo(it.name) } == 1
+        // Extras named after the film ("-trailer") aren't films themselves.
+        val mainVideos = files.filter { FilenameParser.isVideo(it.name) && !FilenameParser.isExtraFile(it.name) }
+        val singleVideo = mainVideos.size == 1
         val videoStems = files.filter { FilenameParser.isVideo(it.name) }.map { it.name.substringBeforeLast('.').lowercase() }
         val looseSubs = if (!singleVideo) emptyList() else subtitleNames.filter { n -> videoStems.none { n.lowercase().startsWith(it) } }
         val folderSubs = if (!singleVideo) emptyList() else looseSubs + subsDirs.flatMap { d ->
@@ -254,6 +256,19 @@ class LibraryRepository(
         val here = Art(image("poster", "folder", "cover", "show"), image("fanart", "backdrop", "background", "art"), showNfo)
         val forChildren = if (src.kind == SourceKind.TV) Art(here.poster ?: inherited.poster, here.backdrop ?: inherited.backdrop, here.nfo ?: inherited.nfo) else Art(null, null)
 
+        // A film in its own folder gets that folder's extras: "-trailer" files and Extras/Featurettes folders.
+        val folderExtras: List<String> = if (src.kind == SourceKind.TV || !singleVideo || dir.isEmpty()) emptyList() else {
+            val suffixed = files.filter { FilenameParser.isExtraFile(it.name) }.map { rel(it.name) }
+            val inDirs = entries.filter { it.isDirectory && it.name.lowercase() in EXTRAS_DIRS && !it.name.lowercase().startsWith("sample") }
+                .flatMap { d ->
+                    runCatching { fs.list(src.host, src.share, rel(d.name)) }.getOrDefault(emptyList())
+                        .filter { !it.isDirectory && FilenameParser.isVideo(it.name) }
+                        .sortedBy { it.name.lowercase() }
+                        .map { "${rel(d.name)}/${it.name}" }
+                }
+            suffixed.sortedBy { it.lowercase() } + inDirs
+        }
+
         for (e in entries) {
             if (e.name.startsWith('.') || e.name.startsWith('@') || e.name.startsWith('#') || e.name.equals("\$RECYCLE.BIN", true)) continue
             val path = if (dir.isEmpty()) e.name else "$dir/${e.name}"
@@ -261,7 +276,7 @@ class LibraryRepository(
                 if (e.name.lowercase() !in EXTRAS_DIRS && e.name.lowercase() !in SUBS_DIRS) walk(src, path, depth + 1, out, forChildren)
                 continue
             }
-            if (!FilenameParser.isVideo(e.name)) continue
+            if (!FilenameParser.isVideo(e.name) || FilenameParser.isExtraFile(e.name)) continue
             if (e.name.contains("sample", true) && e.size < 300L * 1024 * 1024) continue
             val stem = e.name.substringBeforeLast('.')
             val lstem = stem.lowercase()
@@ -270,7 +285,7 @@ class LibraryRepository(
                 (here.poster ?: inherited.poster) to (here.backdrop ?: inherited.backdrop)
             } else {
                 // Folder-level art only counts for movies when this folder holds a single film.
-                val single = files.count { FilenameParser.isVideo(it.name) } == 1 && dir.isNotEmpty()
+                val single = singleVideo && dir.isNotEmpty()
                 (image("$lstem-poster", lstem) ?: here.poster?.takeIf { single }) to
                     (image("$lstem-fanart", "$lstem-backdrop") ?: here.backdrop?.takeIf { single })
             }
@@ -280,7 +295,8 @@ class LibraryRepository(
                 size = e.size, modifiedMs = e.modifiedMs, subtitles = subs,
                 localPoster = poster, localBackdrop = backdrop,
                 nfo = if (src.kind == SourceKind.TV) (here.nfo ?: inherited.nfo)
-                else (nfoNames["$lstem.nfo"] ?: nfoNames["movie.nfo"]?.takeIf { files.count { FilenameParser.isVideo(it.name) } == 1 })?.let { rel(it.name) },
+                else (nfoNames["$lstem.nfo"] ?: nfoNames["movie.nfo"]?.takeIf { singleVideo })?.let { rel(it.name) },
+                extras = folderExtras,
             )
             if (out.size % 50 == 0) progress(ScanState.Scanning("Reading ${src.label} — videos found", out.size))
         }

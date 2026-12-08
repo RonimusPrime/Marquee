@@ -216,3 +216,31 @@ object Rows {
         return show.episodes.drop(idx)
     }
 }
+
+/** The user's Home row order and hidden rows, applied to the rows Home would show anyway. */
+object HomeLayout {
+    /** The Collections shelf, which isn't a [Row] but can be moved and hidden like one. */
+    const val COLLECTIONS = "Collections"
+
+    /** Home's own order: Collections sits right after Recently Added. */
+    fun natural(rowTitles: List<String>, hasCollections: Boolean): List<String> {
+        if (!hasCollections) return rowTitles
+        val at = rowTitles.indexOf("Recently Added")
+        return if (at < 0) listOf(COLLECTIONS) + rowTitles
+        else rowTitles.take(at + 1) + COLLECTIONS + rowTitles.drop(at + 1)
+    }
+
+    /**
+     * Rows in the saved [order], without [hidden] ones. A row the user hasn't placed yet (a new genre)
+     * goes right after the row it follows in Home's own order, so it doesn't sink to the bottom.
+     */
+    fun arrange(natural: List<String>, order: List<String>, hidden: Collection<String>): List<String> {
+        val result = order.filter { it in natural }.distinct().toMutableList()
+        natural.forEachIndexed { i, name ->
+            if (name in result) return@forEachIndexed
+            val before = natural.take(i).lastOrNull { it in result }
+            result.add(if (before == null) 0 else result.indexOf(before) + 1, name)
+        }
+        return result.filter { it !in hidden }
+    }
+}

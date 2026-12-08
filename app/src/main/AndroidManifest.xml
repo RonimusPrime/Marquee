@@ -84,5 +84,16 @@
             android:name=".stream.StreamService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+        <!-- Screensaver: library backdrops. Picked in the TV's Device Preferences → Screen saver. -->
+        <service
+            android:name=".MarqueeDream"
+            android:exported="true"
+            android:label="Marquee"
+            android:permission="android.permission.BIND_DREAM_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.dreams.DreamService" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>
