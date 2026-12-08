@@ -20,6 +20,11 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
@@ -54,6 +59,9 @@ fun CollectionScreen(vm: AppViewModel, id: String) {
         )
     }
     val cardWidth = sized(110, 130, 140)
+    val tmdbCollectionId = collection.id.removePrefix("tmdb:").toIntOrNull()?.takeIf { collection.id.startsWith("tmdb:") }
+    var gap by remember { androidx.compose.runtime.mutableStateOf<com.ronimus.marquee.data.CollectionGaps.Gap?>(null) }
+    LaunchedEffect(tmdbCollectionId) { gap = tmdbCollectionId?.let { vm.collectionGap(it, collection.name) } }
     val next = collection.titles.firstOrNull { !Rows.watched(it, state) } ?: collection.titles.firstOrNull()
 
     Box(Modifier.fillMaxSize().background(Surface)) {
@@ -91,6 +99,30 @@ fun CollectionScreen(vm: AppViewModel, id: String) {
                         modifier = if (m.id == collection.titles.first().id) Modifier.focusRequester(firstCard) else Modifier)
                     Text(m.displayTitle, color = Color.White, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
                     m.displayYear?.let { Text(it.toString(), color = TextDim, fontSize = 11.sp) }
+                }
+            }
+            // TMDB collections: the films you don't have yet, and ones still to come.
+            val g = gap
+            if (g != null && (g.missing.isNotEmpty() || g.upcoming.isNotEmpty())) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Text(
+                        "Not in your library · you have ${g.owned} of ${g.owned + g.missing.size + g.upcoming.size}",
+                        color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.padding(top = 16.dp),
+                    )
+                }
+                items(g.missing + g.upcoming, key = { "gap:" + it.tmdbId }) { p ->
+                    val upcoming = p in g.upcoming
+                    Focusable(onClick = {}, shape = RoundedCornerShape(8.dp), focusScale = 1.04f) {
+                        Column {
+                            Box(Modifier.width(cardWidth.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(8.dp)).background(Color(0xFF222222))) {
+                                p.poster?.let { AsyncImage(it, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().alpha(0.45f)) }
+                                Text(if (upcoming) "COMING" else "MISSING", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.align(Alignment.TopStart).padding(6.dp).background(if (upcoming) Color(0xFF1565C0) else Color(0xCC000000), RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 2.dp))
+                            }
+                            Text(p.title, color = TextDim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                            Text(if (upcoming) p.releaseDate.ifEmpty { "Date TBA" } else (p.year?.toString() ?: ""), color = TextDim, fontSize = 11.sp)
+                        }
+                    }
                 }
             }
         }

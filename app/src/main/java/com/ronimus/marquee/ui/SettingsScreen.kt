@@ -86,6 +86,7 @@ fun SettingsScreen(vm: AppViewModel) {
     var downloadsOpen by remember { mutableStateOf(false) }
     var choosingLocation by remember { mutableStateOf(false) }
     var pickingTv by remember { mutableStateOf(false) }
+    var gapsOpen by remember { mutableStateOf(false) }
     val folderPicker = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree(),
     ) { uri -> if (uri != null) vm.setDownloadFolder(uri) }
@@ -219,6 +220,9 @@ fun SettingsScreen(vm: AppViewModel) {
                 }.isSuccess
                 if (!opened) vm.showMessage("Open the TV's Settings → Device Preferences → Screen saver, and choose Marquee")
             }
+        }
+        item {
+            SettingRow("Missing from collections", "Films in TMDB collections you own part of (e.g. the Alien films) that aren't in your library yet, and ones still to come") { gapsOpen = true }
         }
         item {
             SettingRow("Quality & duplicates report", "Which films are 4K, 1080p or lower, which have more than one copy, and how much space each takes") { qualityOpen = true }
@@ -442,6 +446,7 @@ fun SettingsScreen(vm: AppViewModel) {
     if (reviewing) ReviewMatchesDialog(vm) { reviewing = false }
     if (editingRows) HomeRowsDialog(vm) { editingRows = false }
     if (downloadsOpen) DownloadsDialog(vm) { downloadsOpen = false }
+    if (gapsOpen) CollectionGapsDialog(vm) { gapsOpen = false }
     if (pickingTv) TvPicker(vm, "TV remote", onReady = { d, _ -> vm.navigate(Screen.Remote(d)) }) { pickingTv = false }
     if (choosingLocation) ChoiceDialog(
         "Download location",

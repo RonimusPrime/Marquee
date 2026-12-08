@@ -68,6 +68,12 @@ data class AppSettings(
     /** Folder (document tree URI) new downloads go to; "" = Marquee's private storage. And its display name. */
     /** "auto": Dolby/DTS sent untouched to a receiver that supports it (bitstream); "decode": always decoded here to PCM. */
     val audioOutput: String = "auto",
+    /** Subtitle look, remembered between videos: size index, text colour, edge, height, and whether the file's own styling wins. */
+    val subtitleSize: Int = 1,
+    val subtitleColor: String = "white",
+    val subtitleEdge: String = "outline",
+    val subtitlePosition: Int = 0,
+    val subtitleUseFileStyles: Boolean = true,
     val downloadFolder: String = "",
     /** This device's id for pairing; hashes of tokens given to paired phones/tablets (TV side); tokens for paired TVs by TV id (phone/tablet side). */
     val deviceId: String = "",

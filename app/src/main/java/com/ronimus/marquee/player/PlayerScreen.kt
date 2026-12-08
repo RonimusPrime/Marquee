@@ -124,7 +124,34 @@ private val BOOSTS = listOf("Off" to 0, "+3 dB" to 300, "+6 dB" to 600, "+9 dB" 
 private val PICTURE_STEPS = listOf(0f, 0.1f, 0.2f, 0.3f, -0.3f, -0.2f, -0.1f)
 private val SLEEP = listOf("Off" to 0, "15 min" to 15, "30 min" to 30, "45 min" to 45, "60 min" to 60, "90 min" to 90, "End of this video" to -1)
 
-private enum class Panel { MAIN, SPEED, AUDIO, SUBS, SUB_SIZE, SUB_DELAY, ASPECT, EQ, BOOST, SLEEP, SUB_SEARCH, CHAPTERS }
+private enum class Panel { MAIN, SPEED, AUDIO, SUBS, SUB_SIZE, SUB_DELAY, ASPECT, EQ, BOOST, SLEEP, SUB_SEARCH, CHAPTERS, SUB_STYLE }
+
+private val SUB_COLORS = listOf("white" to ("White" to 0xFFFFFFFF.toInt()), "yellow" to ("Yellow" to 0xFFFFE14D.toInt()), "gray" to ("Light grey" to 0xFFD8D8D8.toInt()))
+private val SUB_EDGES = listOf("outline" to "Outline", "shadow" to "Shadow", "box" to "Dark box", "none" to "None")
+/** Distance from the bottom of the picture, as a fraction of its height. */
+private val SUB_POSITIONS = listOf("Bottom" to 0.08f, "Raised" to 0.15f, "Higher" to 0.25f)
+
+/** Media3's caption style for the chosen colour and edge. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+private fun captionStyle(color: String, edge: String): androidx.media3.ui.CaptionStyleCompat {
+    val fg = SUB_COLORS.firstOrNull { it.first == color }?.second?.second ?: 0xFFFFFFFF.toInt()
+    val black = 0xFF000000.toInt()
+    return when (edge) {
+        "shadow" -> androidx.media3.ui.CaptionStyleCompat(fg, 0, 0, androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW, black, null)
+        "box" -> androidx.media3.ui.CaptionStyleCompat(fg, 0xB3000000.toInt(), 0, androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_NONE, black, null)
+        "none" -> androidx.media3.ui.CaptionStyleCompat(fg, 0, 0, androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_NONE, black, null)
+        else -> androidx.media3.ui.CaptionStyleCompat(fg, 0, 0, androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_OUTLINE, black, null)
+    }
+}
+
+/** The subtitle look as the Options panel shows and changes it. */
+private data class SubStyle(val color: String, val edge: String, val position: Int, val fileStyles: Boolean, val onChange: (SubStyle) -> Unit) {
+    val summary: String get() = listOf(
+        SUB_COLORS.firstOrNull { it.first == color }?.second?.first ?: "White",
+        SUB_EDGES.firstOrNull { it.first == edge }?.second ?: "Outline",
+        SUB_POSITIONS.getOrNull(position)?.first ?: "Bottom",
+    ).joinToString(" · ")
+}
 
 /** State of the picture/audio adjustments, kept across items in the queue. */
 private class Tweaks {
@@ -188,7 +215,12 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
     fun recordProgress(fileKey: String, positionMs: Long, durationMs: Long) { if (!isExtra) vm.recordProgress(fileKey, positionMs, durationMs) }
     fun scrobble(action: String, titleId: String, fileKey: String, progress: Float) { if (!isExtra) vm.scrobble(action, titleId, fileKey, progress) }
 
-    val tweaks = remember { Tweaks().apply { night = settings.nightMode } }
+    val tweaks = remember { Tweaks().apply { night = settings.nightMode; subSize = settings.subtitleSize.coerceIn(0, SUB_SIZES.lastIndex) } }
+    // Subtitle look; saved to settings as it changes so the next video uses it too.
+    var subColor by remember { mutableStateOf(settings.subtitleColor) }
+    var subEdge by remember { mutableStateOf(settings.subtitleEdge) }
+    var subPos by remember { mutableIntStateOf(settings.subtitlePosition.coerceIn(0, SUB_POSITIONS.lastIndex)) }
+    var subFileStyles by remember { mutableStateOf(settings.subtitleUseFileStyles) }
     var panel by remember { mutableStateOf<Panel?>(null) }
     var toast by remember { mutableStateOf<String?>(null) }
     var ioError by remember { mutableStateOf<String?>(null) }
@@ -353,7 +385,17 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
     }
     LaunchedEffect(tweaks.speed) { player.setPlaybackSpeed(tweaks.speed) }
     LaunchedEffect(tweaks.aspect, playerViewRef) { playerViewRef?.resizeMode = ASPECTS[tweaks.aspect].second }
-    LaunchedEffect(tweaks.subSize, playerViewRef) {
+    LaunchedEffect(tweaks.subSize, subColor, subEdge, subPos, subFileStyles, playerViewRef) {
+        playerViewRef?.subtitleView?.apply {
+            setStyle(captionStyle(subColor, subEdge))
+            setBottomPaddingFraction(SUB_POSITIONS[subPos].second)
+            // Off: our colour/edge/size win over styling inside the subtitle file (ASS colours, fonts, sizes).
+            setApplyEmbeddedStyles(subFileStyles)
+            setApplyEmbeddedFontSizes(subFileStyles)
+        }
+        vm.updateSettings {
+            it.copy(subtitleSize = tweaks.subSize, subtitleColor = subColor, subtitleEdge = subEdge, subtitlePosition = subPos, subtitleUseFileStyles = subFileStyles)
+        }
         playerViewRef?.subtitleView?.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * SUB_SIZES[tweaks.subSize].second)
     }
     // Picture adjustment runs frames through a GL pipeline; only enabled when the user changes it.
@@ -811,6 +853,9 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                         } else if (!mark) { vm.clearIntro("$k|credits"); toast = "Credits mark cleared" }
                     }
                 },
+                subStyle = SubStyle(subColor, subEdge, subPos, subFileStyles) { st ->
+                    subColor = st.color; subEdge = st.edge; subPos = st.position; subFileStyles = st.fileStyles
+                },
                 modifier = Modifier.align(Alignment.CenterEnd),
             )
         }
@@ -935,6 +980,7 @@ private fun OptionsPanel(
     /** Shows only: mark (true) or clear (false) where this season's end credits start. */
     creditsMarked: Boolean?,
     onCredits: (Boolean) -> Unit,
+    subStyle: SubStyle,
     modifier: Modifier,
 ) {
     val first = remember(panel) { FocusRequester() }
@@ -954,6 +1000,7 @@ private fun OptionsPanel(
                 Panel.SLEEP -> "Sleep timer"
                 Panel.SUB_SEARCH -> "Download subtitles"
                 Panel.CHAPTERS -> "Chapters"
+                Panel.SUB_STYLE -> "Subtitle style"
             },
             color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp),
         )
@@ -972,6 +1019,7 @@ private fun OptionsPanel(
                 OptionRow("Subtitles", selectedLabel(tracks, C.TRACK_TYPE_TEXT) ?: "Off") { onNavigate(Panel.SUBS) }
                 OptionRow("Download subtitles…", "From OpenSubtitles, saved next to the video") { onNavigate(Panel.SUB_SEARCH) }
                 OptionRow("Subtitle size", SUB_SIZES[tweaks.subSize].first) { onNavigate(Panel.SUB_SIZE) }
+                OptionRow("Subtitle style", subStyle.summary) { onNavigate(Panel.SUB_STYLE) }
                 OptionRow("Subtitle timing", if (subOffsetMs == 0L) "In sync" else "%+.2fs".format(subOffsetMs / 1000.0)) { onNavigate(Panel.SUB_DELAY) }
                 OptionRow("Aspect ratio", ASPECTS[tweaks.aspect].first) { onNavigate(Panel.ASPECT) }
                 if (equalizer != null) OptionRow("Equalizer", if (tweaks.eqPreset < 0) "Off" else equalizer.getPresetName(tweaks.eqPreset.toShort())) { onNavigate(Panel.EQ) }
@@ -1069,6 +1117,24 @@ private fun OptionsPanel(
                 OptionRow(name, if (i == tweaks.boost) "✓" else "", if (i == tweaks.boost) Modifier.firstFocus() else Modifier) { tweaks.boost = i; onNavigate(Panel.MAIN) }
             }
             Panel.SUB_SEARCH -> {} // rendered by SubtitleSearchPanel
+            Panel.SUB_STYLE -> {
+                // Each row cycles through its choices; the subtitles on screen change as you go.
+                OptionRow("Colour", SUB_COLORS.firstOrNull { it.first == subStyle.color }?.second?.first ?: "White", Modifier.firstFocus()) {
+                    val i = SUB_COLORS.indexOfFirst { it.first == subStyle.color }
+                    subStyle.onChange(subStyle.copy(color = SUB_COLORS[(i + 1) % SUB_COLORS.size].first))
+                }
+                OptionRow("Edge", SUB_EDGES.firstOrNull { it.first == subStyle.edge }?.second ?: "Outline") {
+                    val i = SUB_EDGES.indexOfFirst { it.first == subStyle.edge }
+                    subStyle.onChange(subStyle.copy(edge = SUB_EDGES[(i + 1) % SUB_EDGES.size].first))
+                }
+                OptionRow("Height", SUB_POSITIONS[subStyle.position].first) {
+                    subStyle.onChange(subStyle.copy(position = (subStyle.position + 1) % SUB_POSITIONS.size))
+                }
+                OptionRow("Styling in the subtitle file", if (subStyle.fileStyles) "Used (colours/fonts from the file)" else "Ignored (always your style)") {
+                    subStyle.onChange(subStyle.copy(fileStyles = !subStyle.fileStyles))
+                }
+                OptionRow("Back", "") { onNavigate(Panel.MAIN) }
+            }
             Panel.CHAPTERS -> {
                 val now = com.ronimus.marquee.data.MkvChapters.at(chapters, player.currentPosition)
                 chapters.forEachIndexed { i, ch ->

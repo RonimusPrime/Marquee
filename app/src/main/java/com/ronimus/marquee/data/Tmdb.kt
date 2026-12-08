@@ -106,6 +106,14 @@ class Tmdb(private val http: OkHttpClient, private val key: String) {
         return (page("recommendations", 1) + page("recommendations", 2) + page("similar", 1)).distinct()
     }
 
+    @Serializable private data class CollectionDetails(val parts: List<MovieHit> = emptyList())
+
+    /** Every film in a TMDB collection (released or announced), oldest first; release date "" if unknown. */
+    fun collectionParts(id: Int): List<CollectionPart> =
+        get<CollectionDetails>("collection/$id").parts
+            .map { CollectionPart(it.id, it.title, it.releaseDate.orEmpty(), image(it.poster, "w342"), it.overview) }
+            .sortedBy { it.releaseDate.ifEmpty { "9999" } }
+
     fun movieById(id: Int): Meta = get<Details>("movie/$id").toMeta()
     fun showById(id: Int): Meta = get<Details>("tv/$id").toMeta()
 

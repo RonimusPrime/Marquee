@@ -1097,6 +1097,54 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         play(t, episode = ep, fromStart = p.fromStart)
     }
 
+    // --- films missing from TMDB collections
+
+    private val collectionPartsCache = java.util.concurrent.ConcurrentHashMap<Int, List<com.ronimus.marquee.data.CollectionPart>>()
+
+    private fun today(): String = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+
+    /** What a TMDB collection has that the library doesn't (null without a TMDB key or on error). */
+    suspend fun collectionGap(collectionId: Int, name: String): com.ronimus.marquee.data.CollectionGaps.Gap? = withContext(Dispatchers.IO) {
+        val parts = collectionPartsCache[collectionId] ?: run {
+            val tmdb = c.library.tmdbClient() ?: return@withContext null
+            runCatching { tmdb.collectionParts(collectionId) }.getOrNull()?.also { collectionPartsCache[collectionId] = it } ?: return@withContext null
+        }
+        com.ronimus.marquee.data.CollectionGaps.gap(collectionId, name, parts, c.library.library.value, today())
+    }
+
+    /** Settings report: every TMDB collection with a film in the library. (done, total) while checking. */
+    private val _gapCheck = MutableStateFlow<Pair<Int, Int>?>(null)
+    val gapCheck: StateFlow<Pair<Int, Int>?> = _gapCheck.asStateFlow()
+    private val _gaps = MutableStateFlow<List<com.ronimus.marquee.data.CollectionGaps.Gap>>(emptyList())
+    val gaps: StateFlow<List<com.ronimus.marquee.data.CollectionGaps.Gap>> = _gaps.asStateFlow()
+
+    fun checkCollections() {
+        if (_gapCheck.value != null) return
+        val all = com.ronimus.marquee.data.CollectionGaps.collectionsIn(c.library.library.value)
+        viewModelScope.launch {
+            _gapCheck.value = 0 to all.size
+            val out = mutableListOf<com.ronimus.marquee.data.CollectionGaps.Gap>()
+            try {
+                all.entries.forEachIndexed { i, (id, name) ->
+                    collectionGap(id, name)?.let(out::add)
+                    _gapCheck.value = (i + 1) to all.size
+                    if ((i + 1) % 10 == 0) _gaps.value = out.toList()
+                }
+            } finally {
+                _gaps.value = out.toList()
+                _gapCheck.value = null
+            }
+            if (out.isEmpty() && all.isNotEmpty()) showMessage("Couldn't reach TMDB. Is the TMDB key set in Settings?")
+        }
+    }
+
+    fun saveGapsReport() = viewModelScope.launch {
+        _message.value = runCatching {
+            val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US).format(java.util.Date())
+            "Saved to " + c.library.writeReport("collections-$stamp.txt", com.ronimus.marquee.data.CollectionGaps.text(_gaps.value))
+        }.getOrElse { "Couldn't save the report: ${it.message}" }
+    }
+
     // --- custom rows
 
     /** Genres in the library, for the custom row editor. */
