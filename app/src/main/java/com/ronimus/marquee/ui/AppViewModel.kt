@@ -781,6 +781,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             "4K" -> 2160; "1080p" -> 1080; "720p" -> 720; "480p" -> 480; else -> null
         }
 
+    fun hasUhdCopy(m: Movie): Boolean = m.allFiles.any { (knownHeight(it) ?: 0) >= 1600 }
+
     /** Bumped as resolutions are measured, so an open report refreshes. */
     private val _qualityRevision = MutableStateFlow(0)
     val qualityRevision: StateFlow<Int> = _qualityRevision.asStateFlow()
@@ -877,7 +879,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun homeRowNames(): List<String> {
         val lib = library.value; val st = userState.value
         return com.ronimus.marquee.data.HomeLayout.natural(
-            Rows.build(lib, st, com.ronimus.marquee.data.HomeTab.HOME).map { it.title },
+            Rows.build(lib, st, com.ronimus.marquee.data.HomeTab.HOME, ::hasUhdCopy).map { it.title },
             Rows.collections(lib, st).isNotEmpty(),
         )
     }
@@ -885,8 +887,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setHomeLayout(order: List<String>, hidden: List<String>) =
         c.settings.update { it.copy(homeRowOrder = order, homeHiddenRows = hidden) }
 
-    /** Plays a film's local extra in the built-in player; it doesn't count as watching the film. */
-    fun playExtra(movie: Movie, path: String) = navigate(Screen.Player(PlayRequest(movie.id, null, 0L, extraPath = path)))
+    /** Plays a local extra in the built-in player; it doesn't count as watching the film or show. */
+    fun playExtra(title: Title, path: String) = navigate(Screen.Player(PlayRequest(title.id, null, 0L, extraPath = path)))
 
     data class VersionPrompt(val movie: Movie, val fromStart: Boolean, val option: PlayerOption?)
     private val _versionPrompt = MutableStateFlow<VersionPrompt?>(null)

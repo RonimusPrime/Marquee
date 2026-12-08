@@ -55,7 +55,7 @@ object RenamePlanner {
     }
 
     private fun isSidecar(name: String) =
-        FilenameParser.isSubtitle(name) || FilenameParser.extension(name).lowercase().let { it in ARTWORK_EXT || it in OTHER_SIDECAR_EXT }
+        FilenameParser.isSubtitle(name) || FilenameParser.isExtraFile(name) || FilenameParser.extension(name).lowercase().let { it in ARTWORK_EXT || it in OTHER_SIDECAR_EXT }
 
     /**
      * Sidecars of [fileName]: same stem followed by '.', '-', '_' or nothing ("Old.en.srt", "Old-poster.jpg"),
@@ -63,7 +63,8 @@ object RenamePlanner {
      */
     private fun companionsOf(fileName: String, entries: List<String>): List<String> {
         val stem = fileName.substringBeforeLast('.')
-        val stems = entries.filter { FilenameParser.isVideo(it) }.map { it.substringBeforeLast('.') }
+        // "-trailer" style extras are the film's companions, not other films.
+        val stems = entries.filter { FilenameParser.isVideo(it) && !FilenameParser.isExtraFile(it) }.map { it.substringBeforeLast('.') }
         fun matches(name: String, st: String) = name.startsWith(st, ignoreCase = true) && (name.length == st.length || name[st.length] in ".-_")
         return entries.filter { name ->
             name != fileName && isSidecar(name) && matches(name, stem) &&
@@ -100,7 +101,7 @@ object RenamePlanner {
 
         // Versions sitting in the same folder don't stop it counting as the film's own folder.
         val siblingNames = versions.filter { it.path.substringBeforeLast('/', "") == dir }.map { it.path.substringAfterLast('/') }.toSet()
-        val videosHere = dirEntries.count { FilenameParser.isVideo(it) && it !in siblingNames }
+        val videosHere = dirEntries.count { FilenameParser.isVideo(it) && !FilenameParser.isExtraFile(it) && it !in siblingNames }
         val aloneInFolder = videosHere == 1 && dir.isNotEmpty() && !dir.equals(root, ignoreCase = true) && !folderHasOtherTitles
 
         val moves = mutableListOf<FileMove>()
@@ -134,6 +135,7 @@ object RenamePlanner {
                 val target = join(targetDir, newBase + c.substring(stem.length))
                 if (join(nowDir, c) != target) moves += FileMove(join(nowDir, c), target)
                 when {
+                    FilenameParser.isExtraFile(c) -> {}
                     FilenameParser.isSubtitle(c) -> subs += target
                     FilenameParser.extension(c).lowercase() in OTHER_SIDECAR_EXT -> {}
                     else -> art[join(vDir, c)] = target

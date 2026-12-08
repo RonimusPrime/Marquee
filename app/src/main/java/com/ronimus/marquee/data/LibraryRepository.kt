@@ -218,7 +218,8 @@ class LibraryRepository(
     }
 
     /** Artwork inherited by sub-folders, so "Show/poster.jpg" covers "Show/Season 1/…". */
-    private data class Art(val poster: String?, val backdrop: String?, val nfo: String? = null)
+    /** What a folder passes down to the folders inside it (TV: show art, tvshow.nfo and show extras). */
+    private data class Art(val poster: String?, val backdrop: String?, val nfo: String? = null, val extras: List<String> = emptyList())
 
     private suspend fun walk(
         src: Source,
@@ -254,20 +255,21 @@ class LibraryRepository(
         fun rel(name: String) = if (dir.isEmpty()) name else "$dir/$name"
         val showNfo = nfoNames["tvshow.nfo"]?.let { rel(it.name) }
         val here = Art(image("poster", "folder", "cover", "show"), image("fanart", "backdrop", "background", "art"), showNfo)
-        val forChildren = if (src.kind == SourceKind.TV) Art(here.poster ?: inherited.poster, here.backdrop ?: inherited.backdrop, here.nfo ?: inherited.nfo) else Art(null, null)
-
-        // A film in its own folder gets that folder's extras: "-trailer" files and Extras/Featurettes folders.
-        val folderExtras: List<String> = if (src.kind == SourceKind.TV || !singleVideo || dir.isEmpty()) emptyList() else {
-            val suffixed = files.filter { FilenameParser.isExtraFile(it.name) }.map { rel(it.name) }
-            val inDirs = entries.filter { it.isDirectory && it.name.lowercase() in EXTRAS_DIRS && !it.name.lowercase().startsWith("sample") }
+        val isTv = src.kind == SourceKind.TV
+        // Videos in this folder's Extras/Featurettes… folders. A film gets them when it has the folder to
+        // itself; a show gets them from its own folder and from season folders (passed down to episodes).
+        val dirExtras: List<String> = if (dir.isEmpty() || (!isTv && !singleVideo)) emptyList() else
+            entries.filter { it.isDirectory && it.name.lowercase() in EXTRAS_DIRS && !it.name.lowercase().startsWith("sample") }
                 .flatMap { d ->
                     runCatching { fs.list(src.host, src.share, rel(d.name)) }.getOrDefault(emptyList())
                         .filter { !it.isDirectory && FilenameParser.isVideo(it.name) }
                         .sortedBy { it.name.lowercase() }
                         .map { "${rel(d.name)}/${it.name}" }
                 }
-            suffixed.sortedBy { it.lowercase() } + inDirs
-        }
+        val folderExtras: List<String> = if (isTv) inherited.extras + dirExtras
+        else if (!singleVideo || dir.isEmpty()) emptyList()
+        else files.filter { FilenameParser.isExtraFile(it.name) }.map { rel(it.name) }.sortedBy { it.lowercase() } + dirExtras
+        val forChildren = if (isTv) Art(here.poster ?: inherited.poster, here.backdrop ?: inherited.backdrop, here.nfo ?: inherited.nfo, folderExtras) else Art(null, null)
 
         for (e in entries) {
             if (e.name.startsWith('.') || e.name.startsWith('@') || e.name.startsWith('#') || e.name.equals("\$RECYCLE.BIN", true)) continue

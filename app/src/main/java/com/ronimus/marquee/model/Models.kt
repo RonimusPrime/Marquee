@@ -144,6 +144,8 @@ data class Show(
 ) : Title {
     override val addedMs: Long get() = episodes.maxOfOrNull { it.file.modifiedMs } ?: 0L
     val seasons: List<Int> get() = episodes.map { it.season }.distinct().sorted()
+    /** Extras from the show's folder and its season folders. */
+    val extras: List<String> get() = episodes.flatMap { it.file.extras }.distinct()
     // Show-level art lives in the show folder; every episode file carries the same inherited value.
     override val localPoster: String? get() = episodes.firstNotNullOfOrNull { it.file.localPoster }
     override val localBackdrop: String? get() = episodes.firstNotNullOfOrNull { it.file.localBackdrop }
@@ -203,4 +205,10 @@ data class UserState(
 ) {
     fun isFavorite(titleId: String): Boolean = favorites[titleId]?.on == true
     fun isHidden(titleId: String): Boolean = hidden[titleId]?.on == true
+}
+
+/** Local extras of a film or show (paths within the share). */
+val Title.localExtras: List<String> get() = when (this) {
+    is Movie -> extras
+    is Show -> extras
 }

@@ -66,4 +66,13 @@ class HomeExtrasQualityTest {
         assertEquals(QualityReport.Tier.UHD, QualityReport.tier(3840 * 9 / 16))
         assertEquals(QualityReport.Tier.UNKNOWN, QualityReport.tier(null))
     }
+
+    @Test fun smartRowsStartHiddenUntilPlaced() {
+        val nat = listOf("Recently Added", "In 4K", "1980s Films", "Action")
+        assertEquals(setOf("In 4K", "1980s Films"), HomeLayout.effectiveHidden(nat, emptyList(), emptyList()))
+        // Placed in the editor and not hidden: shown.
+        assertEquals(setOf("Action"), HomeLayout.effectiveHidden(nat, nat, listOf("Action")))
+        assertTrue(HomeLayout.isOptIn(HomeLayout.decade(1990)))
+        assertFalse(HomeLayout.isOptIn("Action"))
+    }
 }

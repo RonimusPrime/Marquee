@@ -86,4 +86,24 @@ class RenamePlannerTest {
         assertEquals("Mission Impossible – Dead Reckoning (2023)", RenamePlanner.baseName("Mission: Impossible – Dead Reckoning", 2023))
         assertEquals("What If (2014)", RenamePlanner.baseName("What If?", 2014))
     }
+
+    @Test fun trailerFilesMoveAndRenameWithTheirFilm() {
+        val entries = listOf("Movies.Old.mkv", "Movies.Old-trailer.mkv", "Movies.Old-featurette2.mp4", "Movies.Old.en.srt", "Other.mkv")
+        val plan = RenamePlanner.plan(
+            videoPath = "Movies/Misc/Movies.Old.mkv", dirEntries = entries, sourceRoot = "Movies",
+            title = "Old", year = 1950, ownFolder = true,
+        )
+        assertEquals(listOf(
+            FileMove("Movies/Misc/Movies.Old.mkv", "Movies/Misc/Old (1950)/Old (1950).mkv"),
+            FileMove("Movies/Misc/Movies.Old-trailer.mkv", "Movies/Misc/Old (1950)/Old (1950)-trailer.mkv"),
+            FileMove("Movies/Misc/Movies.Old-featurette2.mp4", "Movies/Misc/Old (1950)/Old (1950)-featurette2.mp4"),
+            FileMove("Movies/Misc/Movies.Old.en.srt", "Movies/Misc/Old (1950)/Old (1950).en.srt"),
+        ).sortedBy { it.from }, plan.moves.sortedBy { it.from })
+        // A film alone in its folder apart from its trailer still counts as having its own folder.
+        val alone = RenamePlanner.plan(
+            videoPath = "Movies/old/old.mkv", dirEntries = listOf("old.mkv", "old-trailer.mkv"), sourceRoot = "Movies",
+            title = "Old", year = 1950, ownFolder = true,
+        )
+        assertTrue(alone.moves.first().isFolder)
+    }
 }

@@ -158,9 +158,13 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
     // Queue: a film is one item; a show plays from the chosen episode to the end, auto-advancing.
     val extraPath = request.extraPath
     val queue: List<VideoFile> = remember(request) {
-        if (extraPath != null && title is Movie) return@remember listOf(
-            title.file.copy(key = "extra:${title.file.share}/$extraPath".lowercase(), path = extraPath, subtitles = emptyList(), nfo = null, extras = emptyList()),
-        )
+        if (extraPath != null) {
+            // Same NAS and share as the title's own files; only the path differs.
+            val base = when (title) { is Movie -> title.file; is Show -> title.episodes.first().file }
+            return@remember listOf(
+                base.copy(key = "extra:${base.share}/$extraPath".lowercase(), path = extraPath, subtitles = emptyList(), nfo = null, extras = emptyList()),
+            )
+        }
         when (title) {
             is Movie -> listOf(title.fileFor(request.episodeKey))
             is Show -> {

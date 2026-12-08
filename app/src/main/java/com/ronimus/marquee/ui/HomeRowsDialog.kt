@@ -39,7 +39,7 @@ fun HomeRowsDialog(vm: AppViewModel, onClose: () -> Unit) {
     val natural = remember { vm.homeRowNames() }
     val start = vm.settings.value
     var order by remember { mutableStateOf(HomeLayout.arrange(natural, start.homeRowOrder, emptyList())) }
-    var hidden by remember { mutableStateOf(start.homeHiddenRows.toSet()) }
+    var hidden by remember { mutableStateOf(HomeLayout.effectiveHidden(natural, start.homeRowOrder, start.homeHiddenRows)) }
     // After a move, focus follows the row that moved (same button), not the slot it left.
     var follow by remember { mutableStateOf<Pair<String, Int>?>(null) }
     val requesters = remember { HashMap<Pair<String, Int>, FocusRequester>() }
@@ -62,9 +62,9 @@ fun HomeRowsDialog(vm: AppViewModel, onClose: () -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Home rows", fontSize = 26.sp, fontWeight = FontWeight.Black, color = Color.White)
-                    Text("Hide rows you don't use and move the ones you do. Changes apply as you make them.", color = TextDim, fontSize = 13.sp)
+                    Text("Hide rows you don't use and move the ones you do. Smart rows start hidden: switch on the ones you want. Changes apply as you make them.", color = TextDim, fontSize = 13.sp)
                 }
-                TextButton(onClick = { save(natural, emptySet()) }) { Text("Reset") }
+                TextButton(onClick = { save(natural, natural.filter { HomeLayout.isOptIn(it) }.toSet()) }) { Text("Reset") }
                 TextButton(onClick = onClose) { Text("Done") }
             }
             LazyColumn(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -75,7 +75,10 @@ fun HomeRowsDialog(vm: AppViewModel, onClose: () -> Unit) {
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Text(name, color = if (isHidden) TextDim else Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        Column(Modifier.weight(1f)) {
+                            Text(name, color = if (isHidden) TextDim else Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                            if (HomeLayout.isOptIn(name)) Text("Smart row", color = Accent, fontSize = 11.sp)
+                        }
                         RowChip(if (isHidden) "Hidden" else "Shown", Modifier.width(110.dp).focusRequester(req(name, 0))) {
                             save(order, if (isHidden) hidden - name else hidden + name)
                         }

@@ -50,7 +50,8 @@ object Rows {
         durationMs > 0 && (positionMs >= durationMs * WATCHED_FRACTION ||
             (positionMs > durationMs / 2 && durationMs - positionMs < 120_000))
 
-    fun build(library: Library, state: UserState, tab: HomeTab): List<Row> {
+    /** [isUhd] says whether a film has a 4K copy (measured or from its file name), for the "In 4K" row. */
+    fun build(library: Library, state: UserState, tab: HomeTab, isUhd: (Movie) -> Boolean = { false }): List<Row> {
         val pool: List<Title> = when (tab) {
             HomeTab.HOME, HomeTab.MY_LIST -> library.titles
             HomeTab.MOVIES -> library.movies
@@ -74,6 +75,16 @@ object Rows {
             if (shows.isNotEmpty()) rows += Row("TV Shows · New Episodes", shows.sortedByDescending { it.addedMs }.take(ROW_LIMIT))
             topRated(movies)?.let { rows += Row("Top Rated Movies", it) }
             topRated(shows)?.let { rows += Row("Top Rated TV", it) }
+            // Smart rows: off until switched on in Settings → Home rows (see HomeLayout.isOptIn).
+            fun byRating(list: List<Title>) = list.sortedWith(compareByDescending<Title> { it.meta?.rating ?: 0.0 }.thenBy { sortKey(it.displayTitle) })
+            movies.filter { m -> m.allFiles.none { state.progress[it.key] != null } }
+                .let(::byRating).take(ROW_LIMIT).takeIf { it.size >= 5 }?.let { rows += Row(HomeLayout.UNWATCHED, it) }
+            movies.filter(isUhd).sortedByDescending { it.addedMs }.take(ROW_LIMIT).takeIf { it.isNotEmpty() }?.let { rows += Row(HomeLayout.UHD, it) }
+            movies.filter { (it.meta?.runtimeMin ?: 0) in 1..100 }
+                .let(::byRating).take(ROW_LIMIT).takeIf { it.size >= 5 }?.let { rows += Row(HomeLayout.SHORT, it) }
+            movies.filter { (it.displayYear ?: 0) >= 1920 }.groupBy { it.displayYear!! / 10 * 10 }
+                .filterValues { it.size >= 8 }.toSortedMap()
+                .forEach { (decade, list) -> rows += Row(HomeLayout.decade(decade), byRating(list).take(ROW_LIMIT)) }
         } else {
             rows += Row("Recently Added", pool.sortedByDescending { it.addedMs }.take(ROW_LIMIT))
             topRated(pool)?.let { rows += Row("Top Rated", it) }
@@ -221,6 +232,18 @@ object Rows {
 object HomeLayout {
     /** The Collections shelf, which isn't a [Row] but can be moved and hidden like one. */
     const val COLLECTIONS = "Collections"
+    const val UNWATCHED = "Unwatched Movies"
+    const val UHD = "In 4K"
+    const val SHORT = "Under 100 Minutes"
+    fun decade(year: Int) = "${year}s Films"
+    private val DECADE = Regex("""\d{4}s Films""")
+
+    /** Smart rows start hidden; the user switches them on in Home rows. */
+    fun isOptIn(name: String) = name == UNWATCHED || name == UHD || name == SHORT || DECADE.matches(name)
+
+    /** Hidden rows: the user's, plus smart rows they haven't placed yet (placing one means they've seen it in the editor). */
+    fun effectiveHidden(natural: List<String>, order: List<String>, hidden: Collection<String>): Set<String> =
+        hidden.toSet() + natural.filter { isOptIn(it) && it !in order }
 
     /** Home's own order: Collections sits right after Recently Added. */
     fun natural(rowTitles: List<String>, hasCollections: Boolean): List<String> {

@@ -72,6 +72,7 @@ import com.ronimus.marquee.model.Movie
 import com.ronimus.marquee.model.Progress
 import com.ronimus.marquee.model.Show
 import com.ronimus.marquee.model.Title
+import com.ronimus.marquee.model.localExtras
 import com.ronimus.marquee.model.UserState
 import com.ronimus.marquee.player.PlayerChoice
 import com.ronimus.marquee.player.PlayerOption
@@ -208,11 +209,12 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
             }
 
             // Local extras: trailers, featurettes and deleted scenes kept beside the film on the NAS.
-            if (title is Movie && title.extras.isNotEmpty()) item {
+            val extras = title.localExtras
+            if (extras.isNotEmpty()) item {
                 Column(Modifier.padding(top = 18.dp)) {
-                    Text("Extras · ${title.extras.size}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.padding(bottom = 8.dp))
+                    Text("Extras · ${extras.size}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.padding(bottom = 8.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
-                        items(title.extras, key = { it }) { path ->
+                        items(extras, key = { it }) { path ->
                             Focusable(onClick = { vm.playExtra(title, path) }, shape = RoundedCornerShape(8.dp), focusScale = 1.06f) {
                                 Box(
                                     Modifier.width(220.dp).height(124.dp).clip(RoundedCornerShape(8.dp))

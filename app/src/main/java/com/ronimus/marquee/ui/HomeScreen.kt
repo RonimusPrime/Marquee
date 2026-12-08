@@ -103,7 +103,7 @@ fun HomeScreen(vm: AppViewModel, tab: HomeTab) {
     val watch = if (tab == HomeTab.HOME) WatchFilter.ALL else settings.watchFilter
     val titles = remember(pool, genre, sort, watch, state) { vm.homeCached("titles", library, state, tab, genre, sort, watch) { Rows.filterSort(pool, genre, sort, watch, state) } }
     val rows = remember(library, state, tab, titles, genre, watch) { vm.homeCached("rows", library, state, tab, genre, sort, watch) {
-        if (genre == null && watch == WatchFilter.ALL) Rows.build(library, state, tab)
+        if (genre == null && watch == WatchFilter.ALL) Rows.build(library, state, tab, vm::hasUhdCopy)
         else {
             val ids = titles.map { it.id }.toSet()
             Rows.build(Library(library.movies.filter { it.id in ids }, library.shows.filter { it.id in ids }), state, tab)
@@ -128,9 +128,10 @@ fun HomeScreen(vm: AppViewModel, tab: HomeTab) {
     // Home follows the user's row order and hidden rows (Settings → Home rows); other tabs keep their own.
     val arranged = remember(rows, collections, tab, genre, watch, settings.homeRowOrder, settings.homeHiddenRows) {
         if (tab != HomeTab.HOME || genre != null || watch != WatchFilter.ALL) null else {
+            val natural = com.ronimus.marquee.data.HomeLayout.natural(rows.map { it.title }, collections.isNotEmpty())
             val names = com.ronimus.marquee.data.HomeLayout.arrange(
-                com.ronimus.marquee.data.HomeLayout.natural(rows.map { it.title }, collections.isNotEmpty()),
-                settings.homeRowOrder, settings.homeHiddenRows,
+                natural, settings.homeRowOrder,
+                com.ronimus.marquee.data.HomeLayout.effectiveHidden(natural, settings.homeRowOrder, settings.homeHiddenRows),
             )
             val byName = rows.associateBy { it.title }
             val at = names.indexOf(com.ronimus.marquee.data.HomeLayout.COLLECTIONS)
