@@ -214,7 +214,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
         val f = queue.getOrNull(player.currentMediaItemIndex) ?: return null
         thumbs?.takeIf { it.first == f.key }?.let { return it.second }
         thumbs?.second?.close()
-        return SeekThumbnails(container.fs, f).also { thumbs = f.key to it }
+        return SeekThumbnails(container.fs, f) { container.streamServer.urlFor(f.host, f.share, f.path).toString() }.also { thumbs = f.key to it }
     }
 
     fun commitScrub() {

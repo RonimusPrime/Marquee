@@ -25,7 +25,12 @@ import kotlinx.coroutines.launch
  * cache. Only the latest request is worked on, so scrubbing quickly never builds a backlog, and nothing
  * is decoded while you aren't scrubbing (playback keeps the decoder to itself).
  */
-class SeekThumbnails(private val fs: MediaFs, private val file: VideoFile) : AutoCloseable {
+class SeekThumbnails(
+    private val fs: MediaFs,
+    private val file: VideoFile,
+    /** A loopback http:// URL for the file (Marquee's local stream server), the route that works on the Shield. */
+    private val urlFor: (() -> String)? = null,
+) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val cache = LruCache<Long, Bitmap>(80)
     private val requests = Channel<Long>(Channel.CONFLATED)
@@ -97,7 +102,16 @@ class SeekThumbnails(private val fs: MediaFs, private val file: VideoFile) : Aut
     }
 
     private fun open(): MediaMetadataRetriever {
-        // Its own connection to the file, separate from playback's.
+        // Preferred: the loopback web server (range requests). Handing Android's retriever a
+        // MediaDataSource callback fails on the Shield ("setDataSourceCallback failed: 0x80000000").
+        urlFor?.let { url ->
+            val r = MediaMetadataRetriever()
+            val ok = runCatching { r.setDataSource(url(), emptyMap()) }
+                .onFailure { Log.w(TAG, "url source failed for ${file.path}", it) }.isSuccess
+            if (ok) return r
+            runCatching { r.release() }
+        }
+        // Fallback: read the file directly through Marquee's own file access.
         val src = fs.open(file.host, file.share, file.path).also { source = it }
         return MediaMetadataRetriever().apply { setDataSource(dataSourceOf(src)) }
     }
