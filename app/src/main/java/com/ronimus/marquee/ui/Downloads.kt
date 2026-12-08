@@ -33,6 +33,25 @@ import androidx.compose.ui.window.DialogProperties
 import com.ronimus.marquee.model.Title
 import com.ronimus.marquee.model.VideoFile
 
+/**
+ * Starts downloads, first asking (once, Android 13+) to show the progress notification. Downloads
+ * work either way; without it they just have no visible notification.
+ */
+@Composable
+fun rememberDownloader(vm: AppViewModel): (Title, List<VideoFile>) -> Unit {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val launcher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { }
+    return { title, files ->
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) launcher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        files.forEach { vm.download(title, it) }
+    }
+}
+
 /** What a file's offline state reads as, for a button. */
 @Composable
 private fun downloadLabel(vm: AppViewModel, file: VideoFile): Pair<String, Boolean> {
@@ -53,7 +72,8 @@ private fun downloadLabel(vm: AppViewModel, file: VideoFile): Pair<String, Boole
 fun DownloadButton(vm: AppViewModel, title: Title, file: VideoFile) {
     val (label, present) = downloadLabel(vm, file)
     var confirmRemove by remember { mutableStateOf(false) }
-    ActionButton(label, null, { if (present) confirmRemove = true else vm.download(title, file) })
+    val download = rememberDownloader(vm)
+    ActionButton(label, null, { if (present) confirmRemove = true else download(title, listOf(file)) })
     if (confirmRemove) RemoveDialog(label.startsWith("Downloading"), formatSize(file.size), onRemove = { vm.removeDownload(file.key) }) { confirmRemove = false }
 }
 
@@ -68,7 +88,8 @@ fun EpisodeDownloadButton(vm: AppViewModel, title: Title, file: VideoFile) {
         label.startsWith("Download failed") -> "Retry"
         else -> "Download"
     }
-    TextButton(onClick = { if (present) confirmRemove = true else vm.download(title, file) }) { Text(short, fontSize = 12.sp) }
+    val download = rememberDownloader(vm)
+    TextButton(onClick = { if (present) confirmRemove = true else download(title, listOf(file)) }) { Text(short, fontSize = 12.sp) }
     if (confirmRemove) RemoveDialog(label.startsWith("Downloading"), formatSize(file.size), onRemove = { vm.removeDownload(file.key) }) { confirmRemove = false }
 }
 
@@ -136,4 +157,24 @@ fun DownloadsDialog(vm: AppViewModel, onClose: () -> Unit) {
         confirmButton = { TextButton(onClick = { confirmAll = false; vm.removeAllDownloads() }) { Text("Remove all") } },
         dismissButton = { TextButton(onClick = { confirmAll = false }) { Text("Keep") } },
     )
+}
+
+/** Phones/tablets, on a show's page: download the whole season, or the next few episodes not yet watched. */
+@Composable
+fun SeasonDownloadButtons(vm: AppViewModel, show: com.ronimus.marquee.model.Show, season: Int, watched: (VideoFile) -> Boolean) {
+    val items by vm.offlineItems.collectAsState()
+    val download = rememberDownloader(vm)
+    val inSeason = show.episodes.filter { it.season == season }.map { it.file }
+    val missing = inSeason.filter { it.key !in items }
+    val nextUnwatched = show.episodes.sortedWith(compareBy({ it.season }, { it.episode }))
+        .map { it.file }.filter { !watched(it) }.take(3)
+    val nextMissing = nextUnwatched.filter { it.key !in items }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 4.dp)) {
+        if (missing.isNotEmpty()) TextButton(onClick = { download(show, missing) }) {
+            Text("Download season $season (${missing.size} · ${formatSize(missing.sumOf { it.size })})", fontSize = 13.sp)
+        } else if (inSeason.isNotEmpty()) Text("Season $season is downloaded", color = TextDim, fontSize = 13.sp, modifier = Modifier.padding(12.dp))
+        if (nextMissing.isNotEmpty()) TextButton(onClick = { download(show, nextMissing) }) {
+            Text("Download next ${nextMissing.size} unwatched", fontSize = 13.sp)
+        }
+    }
 }

@@ -275,6 +275,9 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
                         }
                     }
                 }
+                if (!isTv) item {
+                    SeasonDownloadButtons(vm, show, season) { f -> state.progress[f.key]?.watched == true }
+                }
                 items(show.episodes.filter { it.season == season }, key = { it.file.key }) { ep ->
                     EpisodeRow(
                         ep, state.progress[ep.file.key], isTv,

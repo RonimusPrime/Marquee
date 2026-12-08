@@ -134,12 +134,12 @@ fun HomeScreen(vm: AppViewModel, tab: HomeTab) {
             vm.homeCached("collections", library, state) { Rows.collections(library, state) } else emptyList()
     }
     // Home follows the user's row order and hidden rows (Settings → Home rows); other tabs keep their own.
-    val arranged = remember(rows, collections, tab, genre, watch, settings.homeRowOrder, settings.homeHiddenRows) {
+    val arranged = remember(rows, collections, tab, genre, watch, settings.homeOrder, settings.homeHidden) {
         if (tab != HomeTab.HOME || genre != null || watch != WatchFilter.ALL) null else {
             val natural = com.ronimus.marquee.data.HomeLayout.natural(rows.map { it.title }, collections.isNotEmpty())
             val names = com.ronimus.marquee.data.HomeLayout.arrange(
-                natural, settings.homeRowOrder,
-                com.ronimus.marquee.data.HomeLayout.effectiveHidden(natural, settings.homeRowOrder, settings.homeHiddenRows),
+                natural, settings.homeOrder,
+                com.ronimus.marquee.data.HomeLayout.effectiveHidden(natural, settings.homeOrder, settings.homeHidden),
             )
             val byName = rows.associateBy { it.title }
             val at = names.indexOf(com.ronimus.marquee.data.HomeLayout.COLLECTIONS)

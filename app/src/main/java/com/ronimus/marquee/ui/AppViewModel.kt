@@ -989,7 +989,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setHomeLayout(order: List<String>, hidden: List<String>) =
-        c.settings.update { it.copy(homeRowOrder = order, homeHiddenRows = hidden) }
+        c.settings.update { s ->
+            if (s.activeProfile == Profile.MAIN) s.copy(homeRowOrder = order, homeHiddenRows = hidden)
+            else s.copy(profileHomeRows = s.profileHomeRows + (s.activeProfile to com.ronimus.marquee.data.HomeRowsSetting(order, hidden)))
+        }
 
     /** Plays a local extra in the built-in player; it doesn't count as watching the film or show. */
     fun playExtra(title: Title, path: String) = navigate(Screen.Player(PlayRequest(title.id, null, 0L, extraPath = path)))

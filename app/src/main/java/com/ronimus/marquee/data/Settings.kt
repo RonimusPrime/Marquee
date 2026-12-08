@@ -61,6 +61,8 @@ data class AppSettings(
     /** Home rows by name in the user's order (empty = Home's own order), and rows they've hidden. */
     val homeRowOrder: List<String> = emptyList(),
     val homeHiddenRows: List<String> = emptyList(),
+    /** Home row layouts of the other profiles (the main profile uses the two fields above). */
+    val profileHomeRows: Map<String, HomeRowsSetting> = emptyMap(),
     /** Extra profiles (the main one is implicit), the one in use, and the main profile's name. */
     val profiles: List<Profile> = emptyList(),
     val activeProfile: String = Profile.MAIN,
@@ -72,6 +74,12 @@ data class AppSettings(
 ) {
     val allProfiles: List<Profile> get() = listOf(Profile(Profile.MAIN, mainProfileName)) + profiles
     val currentProfile: Profile get() = allProfiles.firstOrNull { it.id == activeProfile } ?: allProfiles.first()
+
+    /** The current profile's Home rows; a profile that hasn't arranged its own starts from the main one's. */
+    val homeOrder: List<String> get() =
+        if (activeProfile == Profile.MAIN) homeRowOrder else profileHomeRows[activeProfile]?.order ?: homeRowOrder
+    val homeHidden: List<String> get() =
+        if (activeProfile == Profile.MAIN) homeHiddenRows else profileHomeRows[activeProfile]?.hidden ?: homeHiddenRows
 }
 
 /**
@@ -214,3 +222,6 @@ class SecretBox(private val prefs: android.content.SharedPreferences) {
         }
     }
 }
+
+@Serializable
+data class HomeRowsSetting(val order: List<String> = emptyList(), val hidden: List<String> = emptyList())

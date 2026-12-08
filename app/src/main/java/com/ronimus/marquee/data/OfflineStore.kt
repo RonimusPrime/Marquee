@@ -30,7 +30,7 @@ import kotlin.coroutines.coroutineContext
  * one at a time, resume where they stopped (also after the app is closed), and the player uses the
  * local copy whenever it's complete.
  */
-class OfflineStore(context: Context, private val fs: MediaFs, private val scope: CoroutineScope) {
+class OfflineStore(private val context: Context, private val fs: MediaFs, private val scope: CoroutineScope) {
     @Serializable
     data class Item(
         val key: String,
@@ -84,10 +84,12 @@ class OfflineStore(context: Context, private val fs: MediaFs, private val scope:
             }
         }
         // Anything unfinished when the app last closed carries on.
-        _items.value.values.filter { !it.done }.forEach { item ->
+        val unfinished = _items.value.values.filter { !it.done }
+        unfinished.forEach { item ->
             _status.update { it + (item.key to Status(progressOf(item))) }
             queue.trySend(item.key)
         }
+        if (unfinished.isNotEmpty()) DownloadService.start(context)
     }
 
     fun localVideo(key: String): File? = _items.value[key]?.takeIf { it.done }?.let { File(it.video) }?.takeIf { it.exists() }
@@ -114,6 +116,7 @@ class OfflineStore(context: Context, private val fs: MediaFs, private val scope:
         _status.update { it + (f.key to Status(progressOf(item))) }
         persist()
         queue.trySend(f.key)
+        DownloadService.start(context)
     }
 
     /** Deletes the local copy (and stops it if it's downloading). */

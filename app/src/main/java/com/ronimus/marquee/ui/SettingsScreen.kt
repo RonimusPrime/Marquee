@@ -184,8 +184,8 @@ fun SettingsScreen(vm: AppViewModel) {
             ) { organizeChooser = vm.organizeFolders() }
         }
         item {
-            val hiddenCount = settings.homeHiddenRows.size
-            SettingRow("Home rows", "Show, hide and reorder the rows on Home" + if (hiddenCount > 0) " · $hiddenCount hidden" else "") { editingRows = true }
+            val hiddenCount = settings.homeHidden.size
+            SettingRow("Home rows", "Show, hide and reorder the rows on Home for ${settings.currentProfile.name}" + if (hiddenCount > 0) " · $hiddenCount hidden" else "") { editingRows = true }
         }
         item {
             SettingRow("Screensaver", "Marquee can be your TV's screensaver, showing backdrops from your library. Opens the TV's screensaver settings: choose Marquee there.") {

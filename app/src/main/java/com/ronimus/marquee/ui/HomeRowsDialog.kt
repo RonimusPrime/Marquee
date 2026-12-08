@@ -38,8 +38,8 @@ import com.ronimus.marquee.data.HomeLayout
 fun HomeRowsDialog(vm: AppViewModel, onClose: () -> Unit) {
     val natural = remember { vm.homeRowNames() }
     val start = vm.settings.value
-    var order by remember { mutableStateOf(HomeLayout.arrange(natural, start.homeRowOrder, emptyList())) }
-    var hidden by remember { mutableStateOf(HomeLayout.effectiveHidden(natural, start.homeRowOrder, start.homeHiddenRows)) }
+    var order by remember { mutableStateOf(HomeLayout.arrange(natural, start.homeOrder, emptyList())) }
+    var hidden by remember { mutableStateOf(HomeLayout.effectiveHidden(natural, start.homeOrder, start.homeHidden)) }
     // After a move, focus follows the row that moved (same button), not the slot it left.
     var follow by remember { mutableStateOf<Pair<String, Int>?>(null) }
     val requesters = remember { HashMap<Pair<String, Int>, FocusRequester>() }
