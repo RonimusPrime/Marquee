@@ -48,7 +48,9 @@ class SmbPool(private val credentialsFor: (host: String) -> SmbCredentials) {
             // Android's stripped BouncyCastle lacks MD4 (NTLM); use the bundled bcprov instead.
             .withSecurityProvider(BCSecurityProvider())
             .withTimeout(30, TimeUnit.SECONDS)
-            .withSoTimeout(60, TimeUnit.SECONDS)
+            // smbj closes a connection when its socket has been quiet this long; 60 s meant a full
+            // reconnect (connect, sign in, open share) for nearly every action after a short pause.
+            .withSoTimeout(10, TimeUnit.MINUTES)
             .withMultiProtocolNegotiate(true)
             .build(),
     )

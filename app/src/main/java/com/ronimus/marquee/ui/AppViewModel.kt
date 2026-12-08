@@ -1147,6 +1147,40 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }.getOrElse { "Couldn't save the report: ${it.message}" }
     }
 
+    // --- IMDb / Rotten Tomatoes / Metacritic (OMDb), cached on this device for 30 days
+
+    private val ratingsFile = com.ronimus.marquee.data.JsonFile(
+        java.io.File(getApplication<Application>().filesDir, "ratings.json"),
+        kotlinx.serialization.builtins.MapSerializer(kotlinx.serialization.serializer<String>(), com.ronimus.marquee.data.OmdbRatings.serializer()),
+    )
+    private val ratingsCache: MutableMap<String, com.ronimus.marquee.data.OmdbRatings> by lazy {
+        java.util.concurrent.ConcurrentHashMap(ratingsFile.read() ?: emptyMap())
+    }
+
+    val hasOmdbKey: Boolean get() = c.settings.omdbKey.isNotBlank()
+
+    /** Scores for [t], or null without an OMDb key, a TMDB match, or an answer. Never throws. */
+    suspend fun externalRatings(t: Title): com.ronimus.marquee.data.OmdbRatings? = withContext(Dispatchers.IO) {
+        val key = c.settings.omdbKey.takeIf { it.isNotBlank() } ?: return@withContext null
+        val tmdbId = t.meta?.tmdbId?.takeIf { it > 0 } ?: return@withContext null
+        val cacheKey = (if (t is Show) "tv:" else "movie:") + tmdbId
+        ratingsCache[cacheKey]?.takeIf { System.currentTimeMillis() - it.fetchedMs < 30L * 24 * 3_600_000 }?.let { return@withContext it }
+        runCatching {
+            val imdbId = c.library.tmdbClient()?.imdbId(tmdbId, t is Show) ?: return@runCatching null
+            com.ronimus.marquee.data.Omdb(c.http, key).ratings(imdbId).also { r ->
+                ratingsCache[cacheKey] = r
+                runCatching { ratingsFile.write(HashMap(ratingsCache)) }
+            }
+        }.onFailure { android.util.Log.w("Marquee", "ratings for ${t.displayTitle}", it) }.getOrNull()
+            ?: ratingsCache[cacheKey] // an old answer beats none
+    }
+
+    fun setOmdbKey(key: String) {
+        c.settings.omdbKey = key
+        ratingsCache.clear()
+        showMessage(if (key.isBlank()) "OMDb key removed" else "OMDb key saved: scores appear on film pages")
+    }
+
     // --- stats
 
     /** [period]: 0 = this year, 1 = last year, 2 = all time. */

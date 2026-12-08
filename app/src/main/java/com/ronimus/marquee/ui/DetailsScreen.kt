@@ -116,6 +116,9 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
 
     LaunchedEffect(titleId) { vm.loadExtras(titleId) }
 
+    var scores by remember(titleId) { mutableStateOf<com.ronimus.marquee.data.OmdbRatings?>(null) }
+    LaunchedEffect(titleId) { scores = vm.externalRatings(title) }
+
     // Tint the page with the poster's colour, as Nova does.
     var tint by remember(titleId) { mutableStateOf(Color(0xFF1E1E1E)) }
     val tintAnimated by animateColorAsState(tint, tween(600), label = "tint")
@@ -138,7 +141,7 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
                         }
                         Column(Modifier.padding(start = 20.dp).weight(1f)) {
                             Text(title.displayTitle, color = Color.White, fontSize = sized(24.sp, 30.sp, 36.sp), fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            FactsLine(title, target, state)
+                            FactsLine(title, target, state, scores)
                             Badges(vm, title)
                             title.meta?.tagline?.let { Text(it, color = Color(0xFFEEEEEE), fontStyle = FontStyle.Italic, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp)) }
                             title.meta?.overview?.takeIf { it.isNotBlank() }?.let {
@@ -338,7 +341,7 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
 }
 
 @Composable
-private fun FactsLine(title: Title, target: PlayTarget, state: com.ronimus.marquee.model.UserState) {
+private fun FactsLine(title: Title, target: PlayTarget, state: com.ronimus.marquee.model.UserState, scores: com.ronimus.marquee.data.OmdbRatings?) {
     val meta = title.meta
     val context = LocalContext.current
     Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -352,6 +355,10 @@ private fun FactsLine(title: Title, target: PlayTarget, state: com.ronimus.marqu
         }
         if (title is Show) Text("${title.seasons.size} season(s) · ${title.episodes.size} episodes", color = Color.White, fontSize = 15.sp)
         meta?.rating?.let { Text("★ %.1f".format(it), color = Color.White, fontSize = 15.sp) }
+        // From OMDb, when a key is set: IMDb, Rotten Tomatoes (critics) and Metacritic.
+        scores?.imdb?.let { Chip("IMDb $it", outlined = true) }
+        scores?.rottenTomatoes?.let { Chip("RT $it", outlined = true) }
+        scores?.metacritic?.let { Chip("Metacritic $it", outlined = true) }
         meta?.certification?.let { Chip(it, outlined = true) }
         // Films: how often and when it was last watched, from the watch history.
         if (title is Movie) {

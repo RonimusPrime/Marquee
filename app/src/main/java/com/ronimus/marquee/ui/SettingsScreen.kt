@@ -57,6 +57,7 @@ import java.util.UUID
 private sealed interface SettingsDialog {
     data class EditSource(val source: Source?) : SettingsDialog
     data object TmdbKey : SettingsDialog
+    data object OmdbKey : SettingsDialog
     data object DefaultPlayer : SettingsDialog
     data object ExternalPlayer : SettingsDialog
     data object Fallback : SettingsDialog
@@ -302,6 +303,13 @@ fun SettingsScreen(vm: AppViewModel) {
             if (hidden > 0) SettingRow("Show hidden titles again", "$hidden hidden") { vm.unhideAll() }
         }
 
+        item { Header("Ratings") }
+        item {
+            SettingRow(
+                "OMDb API key (IMDb, Rotten Tomatoes, Metacritic)",
+                if (vm.hasOmdbKey) "Set: scores show on film and show pages" else "Not set. Free at omdbapi.com → API Key (1,000 lookups a day), then enter it here.",
+            ) { dialog = SettingsDialog.OmdbKey }
+        }
         item { Header("Subtitles") }
         item {
             val builtIn = com.ronimus.marquee.BuildConfig.OPENSUBTITLES_API_KEY.isNotBlank()
@@ -566,6 +574,10 @@ fun SettingsScreen(vm: AppViewModel) {
             vm.backupPassphrase(),
         ) { v ->
             if (v != null) vm.backupNow(v)
+            dialog = null
+        }
+        SettingsDialog.OmdbKey -> TextDialog("OMDb API key", "On omdbapi.com choose API Key, pick FREE, and use the key from the email (activate it with the link in that email first).", "") { v ->
+            if (v != null) vm.setOmdbKey(v)
             dialog = null
         }
         SettingsDialog.OsKey -> TextDialog("OpenSubtitles API key", "On opensubtitles.com: sign in → API consumers → New consumer, then copy its API key.", "") { v ->

@@ -114,6 +114,12 @@ class Tmdb(private val http: OkHttpClient, private val key: String) {
             .map { CollectionPart(it.id, it.title, it.releaseDate.orEmpty(), image(it.poster, "w342"), it.overview) }
             .sortedBy { it.releaseDate.ifEmpty { "9999" } }
 
+    @Serializable private data class ExternalIds(@SerialName("imdb_id") val imdbId: String? = null)
+
+    /** The IMDb id ("tt0078748") for a film or show, or null if TMDB doesn't know it. */
+    fun imdbId(tmdbId: Int, isShow: Boolean): String? =
+        get<ExternalIds>(if (isShow) "tv/$tmdbId/external_ids" else "movie/$tmdbId/external_ids").imdbId?.takeIf { it.startsWith("tt") }
+
     fun movieById(id: Int): Meta = get<Details>("movie/$id").toMeta()
     fun showById(id: Int): Meta = get<Details>("tv/$id").toMeta()
 

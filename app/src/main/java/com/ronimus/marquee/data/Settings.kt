@@ -145,6 +145,11 @@ class SettingsStore(context: Context) {
         get() = secrets.get("os_api_key").orEmpty().ifBlank { com.ronimus.marquee.BuildConfig.OPENSUBTITLES_API_KEY }
         set(value) = secrets.put("os_api_key", value.trim())
 
+    /** OMDb key for IMDb / Rotten Tomatoes / Metacritic scores: the user's own, else the one built in (may be empty). */
+    var omdbKey: String
+        get() = secrets.get("omdb_api_key").orEmpty().ifBlank { com.ronimus.marquee.BuildConfig.OMDB_API_KEY }
+        set(value) = secrets.put("omdb_api_key", value.trim())
+
     var openSubtitlesPassword: String
         get() = secrets.get("os_password").orEmpty()
         set(value) = secrets.put("os_password", value)
