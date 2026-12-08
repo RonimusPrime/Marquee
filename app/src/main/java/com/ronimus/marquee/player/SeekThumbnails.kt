@@ -1,47 +1,68 @@
 package com.ronimus.marquee.player
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.media.MediaDataSource
 import android.media.MediaMetadataRetriever
-import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
 import android.util.Log
 import android.util.LruCache
+import androidx.annotation.OptIn
+import androidx.media3.common.MediaItem
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.Presentation
+import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.transformer.ExperimentalFrameExtractor
+import com.google.common.util.concurrent.ListenableFuture
 import com.ronimus.marquee.model.VideoFile
 import com.ronimus.marquee.smb.MediaFs
 import com.ronimus.marquee.smb.RandomSource
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.android.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.ExecutionException
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /**
- * Preview frames for scrubbing, made on demand from the file itself (no pre-generated sprites). Frames
- * are taken at the nearest keyframe, which is fast, at 10-second steps, and kept in a small memory
- * cache. Only the latest request is worked on, so scrubbing quickly never builds a backlog, and nothing
- * is decoded while you aren't scrubbing (playback keeps the decoder to itself).
+ * Preview frames for scrubbing, decoded on demand with Media3's frame extractor — the same engine
+ * that plays the file, reading it through Marquee's loopback stream server. Android's own
+ * MediaMetadataRetriever can't read NAS files on the Shield (both its callback and URL routes fail),
+ * so it isn't used here. HDR is tone-mapped to SDR and frames are scaled down on the GPU, so a 4K
+ * frame never lands in memory at full size.
+ *
+ * Frames come from the nearest keyframe at 10-second steps and are kept in a small cache. Only the
+ * latest request is worked on, so fast scrubbing never builds a backlog.
  */
+@OptIn(UnstableApi::class)
 class SeekThumbnails(
-    private val fs: MediaFs,
+    context: Context,
     private val file: VideoFile,
-    /** A loopback http:// URL for the file (Marquee's local stream server), the route that works on the Shield. */
-    private val urlFor: (() -> String)? = null,
+    /** A loopback http:// URL for the file (Marquee's local stream server). */
+    private val urlFor: () -> String,
 ) : AutoCloseable {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val appContext = context.applicationContext
+    // The extractor must be used from one thread that has a Looper; this one is ours alone.
+    private val thread = HandlerThread("SeekThumbnails").apply { start() }
+    private val scope = CoroutineScope(SupervisorJob() + Handler(thread.looper).asCoroutineDispatcher())
     private val cache = LruCache<Long, Bitmap>(80)
     private val requests = Channel<Long>(Channel.CONFLATED)
     private val _latest = MutableStateFlow<Pair<Long, Bitmap>?>(null)
     /** The most recent frame made: (bucket start ms, bitmap). */
     val latest: StateFlow<Pair<Long, Bitmap>?> = _latest.asStateFlow()
 
-    @Volatile private var retriever: MediaMetadataRetriever? = null
-    @Volatile private var source: RandomSource? = null
-    @Volatile private var broken = false
-    private var emptyFrames = 0
+    private var extractor: ExperimentalFrameExtractor? = null
+    private var broken = false
+    private var failures = 0
     private val _problem = MutableStateFlow<String?>(null)
     /** Why previews aren't showing, if they can't be made for this file. */
     val problem: StateFlow<String?> = _problem.asStateFlow()
@@ -53,20 +74,23 @@ class SeekThumbnails(
                 val cached = cache.get(bucket)
                 if (cached != null) { _latest.value = bucket to cached; continue }
                 val bmp = try {
-                    frameAt(bucket)
+                    withTimeoutOrNull(FRAME_TIMEOUT_MS) { frameAt(bucket) }
+                        ?: throw IllegalStateException("timed out decoding a preview frame")
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (e: Exception) {
-                    Log.w(TAG, "thumbnail failed at $bucket for ${file.path}", e)
-                    broken = true // an unreadable file won't get better: stop trying
-                    _problem.value = "No preview: ${e.message ?: e.javaClass.simpleName}"
+                    val cause = (e as? ExecutionException)?.cause ?: e
+                    Log.w(TAG, "thumbnail failed at $bucket for ${file.path}", cause)
+                    // One slow or bad frame can be a fluke; several in a row means this file won't work.
+                    if (++failures >= 3) {
+                        broken = true
+                        _problem.value = "No preview: ${cause.message ?: cause.javaClass.simpleName}"
+                    }
+                    resetExtractor()
                     null
                 }
-                if (bmp == null) {
-                    // Android's extractor returns nothing for formats it can't decode to a picture
-                    // (often 10-bit 4K HDR on TV boxes). Give up after a few tries.
-                    if (!broken && ++emptyFrames >= 3) { broken = true; _problem.value = "No preview for this video format (often 4K HDR)" }
-                    continue
-                }
-                emptyFrames = 0
+                if (bmp == null) continue
+                failures = 0
                 cache.put(bucket, bmp)
                 _latest.value = bucket to bmp
             }
@@ -83,52 +107,54 @@ class SeekThumbnails(
 
     fun bucketOf(positionMs: Long) = (positionMs.coerceAtLeast(0) / STEP_MS) * STEP_MS
 
-    private fun frameAt(ms: Long): Bitmap? {
-        val r = retriever ?: open().also { retriever = it }
-        val us = ms * 1000
-        val scaled = if (Build.VERSION.SDK_INT >= 27) {
-            runCatching { r.getScaledFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, WIDTH, WIDTH * 9 / 16) }.getOrNull()
-        } else null
-        if (scaled != null) return scaled
-        // Second route: a full frame in RGB_565 (some decoders only manage that), scaled here.
-        val full = if (Build.VERSION.SDK_INT >= 28) {
-            val params = MediaMetadataRetriever.BitmapParams().apply { preferredConfig = Bitmap.Config.RGB_565 }
-            runCatching { r.getFrameAtTime(us, MediaMetadataRetriever.OPTION_PREVIOUS_SYNC, params) }.getOrNull()
-        } else {
-            r.getFrameAtTime(us, MediaMetadataRetriever.OPTION_PREVIOUS_SYNC)
-        } ?: return null
-        val h = (WIDTH.toFloat() * full.height / full.width).toInt().coerceAtLeast(1)
-        return Bitmap.createScaledBitmap(full, WIDTH, h, true).also { if (it !== full) full.recycle() }
+    private suspend fun frameAt(ms: Long): Bitmap {
+        val ex = extractor ?: ExperimentalFrameExtractor(
+            appContext,
+            ExperimentalFrameExtractor.Configuration.Builder()
+                .setSeekParameters(SeekParameters.CLOSEST_SYNC) // keyframes only: fast
+                .build(),
+        ).also {
+            it.setMediaItem(MediaItem.fromUri(urlFor()), listOf(Presentation.createForHeight(HEIGHT)))
+            extractor = it
+        }
+        return ex.getFrame(ms).await().bitmap
     }
 
-    private fun open(): MediaMetadataRetriever {
-        // Preferred: the loopback web server (range requests). Handing Android's retriever a
-        // MediaDataSource callback fails on the Shield ("setDataSourceCallback failed: 0x80000000").
-        urlFor?.let { url ->
-            val r = MediaMetadataRetriever()
-            val ok = runCatching { r.setDataSource(url(), emptyMap()) }
-                .onFailure { Log.w(TAG, "url source failed for ${file.path}", it) }.isSuccess
-            if (ok) return r
-            runCatching { r.release() }
-        }
-        // Fallback: read the file directly through Marquee's own file access.
-        val src = fs.open(file.host, file.share, file.path).also { source = it }
-        return MediaMetadataRetriever().apply { setDataSource(dataSourceOf(src)) }
+    private fun resetExtractor() {
+        runCatching { extractor?.release() }
+        extractor = null
     }
 
     override fun close() {
-        scope.cancel()
         requests.close()
-        runCatching { retriever?.release() }
-        runCatching { source?.close() }
-        retriever = null; source = null
+        // Release on the extractor's own thread, then let the thread finish.
+        val looperThread = thread
+        Handler(looperThread.looper).post {
+            resetExtractor()
+            looperThread.quitSafely()
+        }
+        scope.cancel()
     }
 
     companion object {
         private const val TAG = "SeekThumbnails"
         const val STEP_MS = 10_000L
-        private const val WIDTH = 320
+        private const val HEIGHT = 180
+        private const val FRAME_TIMEOUT_MS = 8_000L
     }
+}
+
+private suspend fun <T> ListenableFuture<T>.await(): T = suspendCancellableCoroutine { cont ->
+    addListener({
+        try {
+            cont.resume(get())
+        } catch (e: ExecutionException) {
+            cont.resumeWithException(e.cause ?: e)
+        } catch (e: Throwable) {
+            cont.resumeWithException(e)
+        }
+    }, Runnable::run)
+    cont.invokeOnCancellation { cancel(false) }
 }
 
 /** Lets Android's MediaMetadataRetriever read a NAS/local file through Marquee's own file access. */
