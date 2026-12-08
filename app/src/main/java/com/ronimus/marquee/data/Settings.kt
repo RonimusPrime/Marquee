@@ -66,6 +66,8 @@ data class AppSettings(
     /** Rule-based Home rows the user made (shared by this device's profiles; kids still see only their titles). */
     val customRows: List<CustomRow> = emptyList(),
     /** Folder (document tree URI) new downloads go to; "" = Marquee's private storage. And its display name. */
+    /** "auto": Dolby/DTS sent untouched to a receiver that supports it (bitstream); "decode": always decoded here to PCM. */
+    val audioOutput: String = "auto",
     val downloadFolder: String = "",
     val downloadFolderName: String = "",
     /** Extra profiles (the main one is implicit), the one in use, and the main profile's name. */

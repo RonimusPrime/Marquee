@@ -223,6 +223,13 @@ fun SettingsScreen(vm: AppViewModel) {
 
         item { Header("Playback") }
         item {
+            SettingRow(
+                "Surround sound",
+                if (settings.audioOutput == "decode") "Always decode on this device (PCM). Use if your receiver has sound problems with Dolby/DTS."
+                else "Send Dolby and DTS untouched to your receiver or TV when it supports them (bitstream); otherwise decode here. The player's Options show which is happening.",
+            ) { vm.updateSettings { it.copy(audioOutput = if (it.audioOutput == "decode") "auto" else "decode") } }
+        }
+        item {
             val label = AUDIO_LANGS.firstOrNull { it.first == settings.audioLanguage }?.second ?: settings.audioLanguage
             SettingRow("Audio language", "$label  ·  press to change. Choices you make in the player are remembered per title.") {
                 val i = AUDIO_LANGS.indexOfFirst { it.first == settings.audioLanguage }

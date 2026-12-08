@@ -124,7 +124,7 @@ private val BOOSTS = listOf("Off" to 0, "+3 dB" to 300, "+6 dB" to 600, "+9 dB" 
 private val PICTURE_STEPS = listOf(0f, 0.1f, 0.2f, 0.3f, -0.3f, -0.2f, -0.1f)
 private val SLEEP = listOf("Off" to 0, "15 min" to 15, "30 min" to 30, "45 min" to 45, "60 min" to 60, "90 min" to 90, "End of this video" to -1)
 
-private enum class Panel { MAIN, SPEED, AUDIO, SUBS, SUB_SIZE, SUB_DELAY, ASPECT, EQ, BOOST, SLEEP, SUB_SEARCH }
+private enum class Panel { MAIN, SPEED, AUDIO, SUBS, SUB_SIZE, SUB_DELAY, ASPECT, EQ, BOOST, SLEEP, SUB_SEARCH, CHAPTERS }
 
 /** State of the picture/audio adjustments, kept across items in the queue. */
 private class Tweaks {
@@ -198,7 +198,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
     var playingIndex by remember { mutableStateOf(0) }
 
     val player = remember {
-        ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true))
+        ExoPlayer.Builder(context, renderersFactory(context, decodeAudio = settings.audioOutput == "decode").setEnableDecoderFallback(true))
             .setMediaSourceFactory(DefaultMediaSourceFactory(SmbDataSource.Factory(context, container.fs)))
             .setSeekBackIncrementMs(settings.skipSeconds * 1000L)
             .setSeekForwardIncrementMs(settings.skipSeconds * 1000L)
@@ -478,6 +478,31 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
     }
     LaunchedEffect(toast) { if (toast != null) { delay(1500); toast = null } }
 
+    // What the audio is actually doing: bitstream to the receiver, or decoded here (from the audio track the player opened).
+    var audioOut by remember { mutableStateOf<String?>(null) }
+    var audioMode by remember { mutableStateOf(settings.audioOutput) }
+    DisposableEffect(player) {
+        val l = object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+            override fun onAudioTrackInitialized(
+                eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                config: androidx.media3.exoplayer.audio.AudioSink.AudioTrackConfig,
+            ) { audioOut = describeAudioOutput(config.encoding, config.channelConfig) }
+        }
+        player.addAnalyticsListener(l)
+        onDispose { player.removeAnalyticsListener(l) }
+    }
+
+    // Chapters from the MKV itself (Media3 doesn't expose them), read when each file starts.
+    var chapters by remember { mutableStateOf<List<com.ronimus.marquee.data.MkvChapters.Chapter>>(emptyList()) }
+    LaunchedEffect(playingIndex) {
+        chapters = emptyList()
+        val f = queue.getOrNull(playingIndex) ?: return@LaunchedEffect
+        if (!f.fileName.lowercase().let { it.endsWith(".mkv") || it.endsWith(".webm") }) return@LaunchedEffect
+        chapters = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { readChapters(context, container, f) }
+    }
+    var watchedAtCredits by remember { mutableIntStateOf(-1) }
+    var creditsAdvancedFor by remember { mutableIntStateOf(-1) }
+
     // "Up next" card for the last stretch of an episode when another one follows.
     var upNextSeconds by remember { mutableStateOf<Int?>(null) }
     var upNextDismissedFor by remember { mutableIntStateOf(-1) }
@@ -488,6 +513,13 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
         val f = queue.getOrNull(player.currentMediaItemIndex) ?: return null
         val ep = st.episodes.firstOrNull { it.file.key == f.key } ?: return null
         return "${st.id}|${ep.season}"
+    }
+    // Credits: an "End Credits" chapter, or for shows the season's marked credits (kept as time before the end).
+    fun creditsAt(): Long? {
+        val dur = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: return null
+        com.ronimus.marquee.data.MkvChapters.creditsStart(chapters, dur)?.let { return it }
+        val mark = introKey()?.let { vm.userState.value.intros["$it|credits"] } ?: return null
+        return (dur - mark.startMs).takeIf { it > dur / 2 }
     }
     var skipIntroTo by remember { mutableStateOf<Long?>(null) }
     var speedBoosted by remember { mutableStateOf(false) }
@@ -501,9 +533,26 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                 // A little slack before the mark: cold opens differ by a few seconds between episodes.
                 if (pos in (m.startMs - 20_000).coerceAtLeast(0)..(m.endMs - 3_000)) m.endMs else null
             }
+            val pos = player.currentPosition
+            val credits = creditsAt()
+            // A film reaching its end credits counts as watched (once), so it leaves Continue Watching.
+            if (credits != null && pos >= credits && !player.hasNextMediaItem() && title is Movie && !isExtra && watchedAtCredits != idx) {
+                watchedAtCredits = idx
+                vm.setWatched(title, true)
+            }
             upNextSeconds = if (player.hasNextMediaItem() && dur != C.TIME_UNSET && dur > 120_000 && idx != upNextDismissedFor) {
-                val left = ((dur - player.currentPosition) / 1000).toInt()
-                left.takeIf { it in 0..UP_NEXT_SECONDS }
+                if (credits != null && pos >= credits) {
+                    // Credits rolling: count down from the start of the credits, then go on.
+                    val left = ((credits + CREDITS_COUNTDOWN_MS - pos) / 1000).toInt()
+                    if (left <= 0 && creditsAdvancedFor != idx && player.isPlaying) {
+                        creditsAdvancedFor = idx
+                        player.seekToNextMediaItem()
+                    }
+                    left.coerceAtLeast(0)
+                } else {
+                    val left = ((dur - pos) / 1000).toInt()
+                    left.takeIf { it in 0..UP_NEXT_SECONDS }
+                }
             } else null
         }
     }
@@ -623,7 +672,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
         }
 
         scrubTarget?.let { target ->
-            ScrubOverlay(target, player.duration, thumbs?.second, Modifier.align(Alignment.BottomCenter).padding(horizontal = if (isTv) 48.dp else 16.dp, vertical = if (isTv) 40.dp else 20.dp))
+            ScrubOverlay(target, player.duration, thumbs?.second, com.ronimus.marquee.data.MkvChapters.at(chapters, target)?.title, chapters.map { it.startMs }, Modifier.align(Alignment.BottomCenter).padding(horizontal = if (isTv) 48.dp else 16.dp, vertical = if (isTv) 40.dp else 20.dp))
         }
 
         upNextSeconds?.let { secs ->
@@ -713,6 +762,28 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                 onTracksChosen = { audio, text -> if (!isExtra) vm.rememberTracks(request.titleId, audio, text) },
                 subOffsetMs = subOffsetMs,
                 onSubOffset = { applySubOffset(it, announce = true) },
+                audioOut = audioOut,
+                audioMode = audioMode,
+                onAudioMode = {
+                    audioMode = if (audioMode == "decode") "auto" else "decode"
+                    val next = audioMode
+                    vm.updateSettings { it.copy(audioOutput = next) }
+                    toast = "Applies from the next video you start"
+                },
+                chapters = chapters,
+                onChapter = { ms -> player.seekTo(ms); panel = null },
+                creditsMarked = introKey()?.let { k -> vm.userState.value.intros.containsKey("$k|credits") },
+                onCredits = { mark ->
+                    val k = introKey()
+                    val dur = player.duration
+                    if (k != null) {
+                        if (mark && dur != C.TIME_UNSET && dur > 0) {
+                            // Kept as time before the end, so it fits episodes of different lengths.
+                            vm.setIntro("$k|credits", dur - player.currentPosition, null)
+                            toast = "Credits marked: Up Next starts there for this season"
+                        } else if (!mark) { vm.clearIntro("$k|credits"); toast = "Credits mark cleared" }
+                    }
+                },
                 modifier = Modifier.align(Alignment.CenterEnd),
             )
         }
@@ -739,6 +810,8 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
 }
 
 private const val UP_NEXT_SECONDS = 20
+/** How long the Up Next card counts down once the credits start. */
+private const val CREDITS_COUNTDOWN_MS = 10_000L
 
 @Composable
 private fun SubtitleSearchPanel(
@@ -826,6 +899,15 @@ private fun OptionsPanel(
     onTracksChosen: (String?, String?) -> Unit,
     subOffsetMs: Long,
     onSubOffset: (Long) -> Unit,
+    /** What the audio is doing right now, and the Settings choice ("auto"/"decode"). */
+    audioOut: String?,
+    audioMode: String,
+    onAudioMode: () -> Unit,
+    chapters: List<com.ronimus.marquee.data.MkvChapters.Chapter>,
+    onChapter: (Long) -> Unit,
+    /** Shows only: mark (true) or clear (false) where this season's end credits start. */
+    creditsMarked: Boolean?,
+    onCredits: (Boolean) -> Unit,
     modifier: Modifier,
 ) {
     val first = remember(panel) { FocusRequester() }
@@ -844,6 +926,7 @@ private fun OptionsPanel(
                 Panel.SUB_SIZE -> "Subtitle size"; Panel.SUB_DELAY -> "Subtitle timing"; Panel.ASPECT -> "Aspect ratio"; Panel.EQ -> "Equalizer"; Panel.BOOST -> "Volume boost"
                 Panel.SLEEP -> "Sleep timer"
                 Panel.SUB_SEARCH -> "Download subtitles"
+                Panel.CHAPTERS -> "Chapters"
             },
             color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp),
         )
@@ -852,6 +935,13 @@ private fun OptionsPanel(
             Panel.MAIN -> {
                 OptionRow("Playback speed", "${tweaks.speed}×", Modifier.firstFocus()) { onNavigate(Panel.SPEED) }
                 OptionRow("Audio track", selectedLabel(tracks, C.TRACK_TYPE_AUDIO) ?: "Default") { onNavigate(Panel.AUDIO) }
+                // Title says the setting (tap to switch), the value says what's happening right now.
+                OptionRow(
+                    if (audioMode == "decode") "Surround: decode here" else "Surround: to receiver",
+                    audioOut ?: "…",
+                    onClick = onAudioMode,
+                )
+                if (chapters.isNotEmpty()) OptionRow("Chapters", "${chapters.size} · ${com.ronimus.marquee.data.MkvChapters.at(chapters, player.currentPosition)?.title ?: ""}") { onNavigate(Panel.CHAPTERS) }
                 OptionRow("Subtitles", selectedLabel(tracks, C.TRACK_TYPE_TEXT) ?: "Off") { onNavigate(Panel.SUBS) }
                 OptionRow("Download subtitles…", "From OpenSubtitles, saved next to the video") { onNavigate(Panel.SUB_SEARCH) }
                 OptionRow("Subtitle size", SUB_SIZES[tweaks.subSize].first) { onNavigate(Panel.SUB_SIZE) }
@@ -876,6 +966,10 @@ private fun OptionsPanel(
                     OptionRow("Intro starts here", mark?.let { "Marked at ${fmt(it.startMs)}" } ?: "Mark the start of this season's intro") { onIntro(true) }
                     OptionRow("Intro ends here", mark?.takeIf { it.endMs > 0 }?.let { "Marked at ${fmt(it.endMs)}" } ?: "Then mark the end — Skip Intro appears on every episode") { onIntro(false) }
                     if (mark != null) OptionRow("Clear this season's intro", "") { onIntro(null) }
+                }
+                if (creditsMarked != null) {
+                    OptionRow("Credits start here", if (creditsMarked) "Marked: Up Next starts when the credits do" else "Mark where this season's end credits begin") { onCredits(true) }
+                    if (creditsMarked) OptionRow("Clear this season's credits mark", "") { onCredits(false) }
                 }
                 OptionRow("Open in another player", "Continues from here", onClick = onExternal)
                 OptionRow("Exit player", "Your place is saved", onClick = onExit)
@@ -948,6 +1042,13 @@ private fun OptionsPanel(
                 OptionRow(name, if (i == tweaks.boost) "✓" else "", if (i == tweaks.boost) Modifier.firstFocus() else Modifier) { tweaks.boost = i; onNavigate(Panel.MAIN) }
             }
             Panel.SUB_SEARCH -> {} // rendered by SubtitleSearchPanel
+            Panel.CHAPTERS -> {
+                val now = com.ronimus.marquee.data.MkvChapters.at(chapters, player.currentPosition)
+                chapters.forEachIndexed { i, ch ->
+                    val here = ch == now
+                    OptionRow((if (here) "▶ " else "") + "${i + 1}. ${ch.title}", fmt(ch.startMs), if (here) Modifier.firstFocus() else Modifier) { onChapter(ch.startMs) }
+                }
+            }
             Panel.SLEEP -> SLEEP.forEach { (name, minutes) ->
                 OptionRow(name, if (minutes == tweaks.sleepMinutes) "✓" else "", if (minutes == tweaks.sleepMinutes) Modifier.firstFocus() else Modifier) {
                     tweaks.sleepMinutes = minutes
@@ -1165,7 +1266,7 @@ private fun nightModeEffect(session: Int): android.media.audiofx.DynamicsProcess
 
 /** Scrub preview: thumbnail and time above a progress bar with the target marked. */
 @Composable
-private fun ScrubOverlay(target: Long, duration: Long, thumbs: SeekThumbnails?, modifier: Modifier) {
+private fun ScrubOverlay(target: Long, duration: Long, thumbs: SeekThumbnails?, chapterTitle: String?, chapterStarts: List<Long>, modifier: Modifier) {
     val latest by (thumbs?.latest ?: kotlinx.coroutines.flow.MutableStateFlow(null)).collectAsState()
     val problem by (thumbs?.problem ?: kotlinx.coroutines.flow.MutableStateFlow(null)).collectAsState()
     val exact = thumbs?.frameFor(target)
@@ -1198,10 +1299,78 @@ private fun ScrubOverlay(target: Long, duration: Long, thumbs: SeekThumbnails?, 
                 }
                 Text(fmt(target) + (if (duration > 0) "  /  ${fmt(duration)}" else ""), color = Color.White, fontSize = 16.sp,
                     modifier = Modifier.padding(top = 6.dp).background(Color(0x99000000), RoundedCornerShape(4.dp)).padding(horizontal = 8.dp, vertical = 2.dp))
+                chapterTitle?.let {
+                    Text(it, color = Color(0xFFDDDDDD), fontSize = 13.sp, maxLines = 1,
+                        modifier = Modifier.padding(top = 2.dp).background(Color(0x99000000), RoundedCornerShape(4.dp)).padding(horizontal = 8.dp, vertical = 1.dp))
+                }
             }
-            Box(Modifier.padding(top = 10.dp).fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(Color(0x66FFFFFF))) {
+            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.padding(top = 10.dp).fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(Color(0x66FFFFFF))) {
                 Box(Modifier.fillMaxWidth(frac).fillMaxHeight().background(Color(0xFFE50914)))
+                // Chapter starts as small ticks on the bar.
+                if (duration > 0) chapterStarts.filter { it > 0 }.forEach { st ->
+                    Box(Modifier.offset(x = maxWidth * (st.toFloat() / duration).coerceIn(0f, 1f)).width(2.dp).fillMaxHeight().background(Color(0xCC000000)))
+                }
             }
         }
     }
 }
+
+/**
+ * The player's renderers. With [decodeAudio], audio is always decoded here to PCM: a sink built
+ * without a context assumes no receiver passthrough. Otherwise Media3 sends Dolby/DTS untouched to a
+ * receiver or TV that reports support for it (and decodes what it doesn't support).
+ */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+private fun renderersFactory(context: android.content.Context, decodeAudio: Boolean): DefaultRenderersFactory =
+    if (!decodeAudio) DefaultRenderersFactory(context) else object : DefaultRenderersFactory(context) {
+        @Suppress("DEPRECATION") // the context-free builder is exactly "no passthrough"
+        override fun buildAudioSink(context: android.content.Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean) =
+            androidx.media3.exoplayer.audio.DefaultAudioSink.Builder()
+                .setEnableFloatOutput(enableFloatOutput)
+                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                .build()
+    }
+
+/** "Dolby TrueHD → receiver (bitstream)" or "Decoded here · 5.1 PCM". */
+private fun describeAudioOutput(encoding: Int, channelConfig: Int): String = when (encoding) {
+    C.ENCODING_AC3 -> "Dolby Digital → receiver (bitstream)"
+    C.ENCODING_E_AC3 -> "Dolby Digital Plus → receiver (bitstream)"
+    C.ENCODING_E_AC3_JOC -> "Dolby Atmos (DD+) → receiver (bitstream)"
+    C.ENCODING_AC4 -> "Dolby AC-4 → receiver (bitstream)"
+    C.ENCODING_DOLBY_TRUEHD -> "Dolby TrueHD / Atmos → receiver (bitstream)"
+    C.ENCODING_DTS -> "DTS → receiver (bitstream)"
+    C.ENCODING_DTS_HD -> "DTS-HD → receiver (bitstream)"
+    C.ENCODING_DTS_UHD_P2 -> "DTS:X → receiver (bitstream)"
+    else -> {
+        val ch = Integer.bitCount(channelConfig)
+        val layout = when (ch) { 1 -> "mono"; 2 -> "stereo"; 6 -> "5.1"; 8 -> "7.1"; else -> "$ch ch" }
+        "Decoded here · $layout PCM"
+    }
+}
+
+/** Chapters of [f], from the downloaded copy when there is one, else from the NAS. Empty if none. */
+private fun readChapters(context: android.content.Context, container: com.ronimus.marquee.AppContainer, f: VideoFile): List<com.ronimus.marquee.data.MkvChapters.Chapter> =
+    runCatching {
+        val local = container.offline.localVideoUri(f.key)
+        if (local != null) {
+            context.contentResolver.openFileDescriptor(local, "r")!!.use { pfd ->
+                java.io.FileInputStream(pfd.fileDescriptor).channel.use { ch ->
+                    com.ronimus.marquee.data.MkvChapters.read { pos, len ->
+                        val buf = java.nio.ByteBuffer.allocate(len)
+                        val n = ch.read(buf, pos)
+                        if (n <= 0) ByteArray(0) else buf.array().copyOf(n)
+                    }
+                }
+            }
+        } else container.fs.open(f.host, f.share, f.path).use { src ->
+            com.ronimus.marquee.data.MkvChapters.read { pos, len ->
+                if (pos >= src.size) ByteArray(0) else {
+                    val want = minOf(len.toLong(), src.size - pos).toInt()
+                    val buf = ByteArray(want)
+                    var got = 0
+                    while (got < want) { val n = src.read(buf, pos + got, got, want - got); if (n <= 0) break; got += n }
+                    buf.copyOf(got)
+                }
+            }
+        }
+    }.onFailure { android.util.Log.w("Marquee", "couldn't read chapters of ${f.path}", it) }.getOrDefault(emptyList())
