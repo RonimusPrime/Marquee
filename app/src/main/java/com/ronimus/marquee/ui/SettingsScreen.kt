@@ -87,6 +87,7 @@ fun SettingsScreen(vm: AppViewModel) {
     var choosingLocation by remember { mutableStateOf(false) }
     var pickingTv by remember { mutableStateOf(false) }
     var gapsOpen by remember { mutableStateOf(false) }
+    var newEpsOpen by remember { mutableStateOf(false) }
     val folderPicker = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree(),
     ) { uri -> if (uri != null) vm.setDownloadFolder(uri) }
@@ -220,6 +221,12 @@ fun SettingsScreen(vm: AppViewModel) {
                 }.isSuccess
                 if (!opened) vm.showMessage("Open the TV's Settings → Device Preferences → Screen saver, and choose Marquee")
             }
+        }
+        item {
+            SettingRow("Your stats", "Hours watched, films and episodes finished, favourite genres, actors and decades — this year, last year or all time") { vm.navigate(Screen.Stats) }
+        }
+        item {
+            SettingRow("New episodes out", "Episodes aired in the last 4 months that aren't on the NAS yet, for every show you have") { newEpsOpen = true }
         }
         item {
             SettingRow("Missing from collections", "Films in TMDB collections you own part of (e.g. the Alien films) that aren't in your library yet, and ones still to come") { gapsOpen = true }
@@ -447,6 +454,7 @@ fun SettingsScreen(vm: AppViewModel) {
     if (editingRows) HomeRowsDialog(vm) { editingRows = false }
     if (downloadsOpen) DownloadsDialog(vm) { downloadsOpen = false }
     if (gapsOpen) CollectionGapsDialog(vm) { gapsOpen = false }
+    if (newEpsOpen) NewEpisodesDialog(vm) { newEpsOpen = false }
     if (pickingTv) TvPicker(vm, "TV remote", onReady = { d, _ -> vm.navigate(Screen.Remote(d)) }) { pickingTv = false }
     if (choosingLocation) ChoiceDialog(
         "Download location",

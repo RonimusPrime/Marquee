@@ -58,6 +58,7 @@ sealed interface Screen {
     data class Collection(val id: String) : Screen
     data class Person(val id: Int, val name: String) : Screen
     data class Player(val request: PlayRequest) : Screen
+    data object Stats : Screen
     /** The tablet as a remote for Marquee on a TV. */
     data class Remote(val device: com.ronimus.marquee.data.RemoteLink.Device) : Screen
 }
@@ -1143,6 +1144,55 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US).format(java.util.Date())
             "Saved to " + c.library.writeReport("collections-$stamp.txt", com.ronimus.marquee.data.CollectionGaps.text(_gaps.value))
         }.getOrElse { "Couldn't save the report: ${it.message}" }
+    }
+
+    // --- stats
+
+    /** [period]: 0 = this year, 1 = last year, 2 = all time. */
+    fun watchStats(period: Int): com.ronimus.marquee.data.WatchStats.Stats {
+        val cal = java.util.Calendar.getInstance()
+        val year = cal.get(java.util.Calendar.YEAR)
+        fun startOf(y: Int) = java.util.Calendar.getInstance().apply { clear(); set(y, 0, 1) }.timeInMillis
+        val (from, to) = when (period) {
+            0 -> startOf(year) to Long.MAX_VALUE
+            1 -> startOf(year - 1) to startOf(year)
+            else -> 0L to Long.MAX_VALUE
+        }
+        return com.ronimus.marquee.data.WatchStats.compute(library.value, userState.value, from, to) { ms ->
+            java.util.Calendar.getInstance().apply { timeInMillis = ms }.get(java.util.Calendar.MONTH) + 1
+        }
+    }
+
+    fun libraryTotals() = com.ronimus.marquee.data.WatchStats.totals(library.value, userState.value)
+
+    // --- new episodes across all shows
+
+    data class NewEpisodes(val show: Show, val episodes: List<MissingEpisode>)
+    private val _newEpisodes = MutableStateFlow<List<NewEpisodes>?>(null)
+    val newEpisodes: StateFlow<List<NewEpisodes>?> = _newEpisodes.asStateFlow()
+    private val _newEpisodesCheck = MutableStateFlow<Pair<Int, Int>?>(null)
+    val newEpisodesCheck: StateFlow<Pair<Int, Int>?> = _newEpisodesCheck.asStateFlow()
+
+    /** Episodes aired in the last [days] days that aren't in the library, for every matched show. */
+    fun checkNewEpisodes(days: Int = 120) {
+        if (_newEpisodesCheck.value != null) return
+        val shows = library.value.shows.filter { (it.meta?.tmdbId ?: 0) > 0 }
+        val since = java.time.LocalDate.now().minusDays(days.toLong()).toString()
+        viewModelScope.launch {
+            _newEpisodesCheck.value = 0 to shows.size
+            val out = mutableListOf<NewEpisodes>()
+            try {
+                shows.forEachIndexed { i, sh ->
+                    runCatching { missingEpisodes(sh) }.getOrNull()
+                        ?.filter { (it.airDate ?: "") >= since && it.season > 0 }
+                        ?.takeIf { it.isNotEmpty() }?.let { out += NewEpisodes(sh, it) }
+                    _newEpisodesCheck.value = (i + 1) to shows.size
+                }
+            } finally {
+                _newEpisodes.value = out.sortedByDescending { n -> n.episodes.maxOf { it.airDate ?: "" } }
+                _newEpisodesCheck.value = null
+            }
+        }
     }
 
     // --- custom rows
