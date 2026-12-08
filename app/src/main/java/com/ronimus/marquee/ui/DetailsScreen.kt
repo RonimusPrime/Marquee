@@ -108,9 +108,7 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
     var deleteStage by remember { mutableIntStateOf(0) }
     var deleteError by remember { mutableStateOf<String?>(null) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val collection = remember(title, library, state) {
-        (title as? Movie)?.meta?.collectionId?.let { cid -> Rows.collections(library, state).firstOrNull { it.id == "tmdb:$cid" } }
-    }
+    val collection = remember(title, library, state) { Rows.collectionOf(title, library, state) }
     val show = title as? Show
     var season by remember(titleId) { mutableIntStateOf(target.episode?.season ?: show?.seasons?.firstOrNull() ?: 1) }
 
@@ -150,11 +148,7 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
                         }
                     }
                     // Next film in its collection by year, preferring one you haven't watched.
-                    val nextInSeries = remember(collection, title, state) {
-                        val y = title.displayYear ?: 0
-                        collection?.titles?.filter { it.id != title.id && (it.displayYear ?: 0) > y }?.sortedBy { it.displayYear ?: 0 }
-                            ?.let { later -> later.firstOrNull { !isWatched(it, state) } ?: later.firstOrNull() }
-                    }
+                    val nextInSeries = remember(collection, title, state) { Rows.nextInCollection(title, collection, state) }
                     ActionStrip(vm, title, target, settings.defaultPlayer(), settings.externalOption(), state, playFocus, context,
                         nextInSeries = nextInSeries,
                         onMissing = { missingOpen = true },
@@ -444,6 +438,7 @@ private fun ActionStrip(
                 vm.showMessage("Removed from Continue Watching. Playing it again brings it back.")
             })
         }
+        if (title is Show && title.episodes.size > 2) item { ActionButton("Shuffle", null, { vm.shuffle(title) }) }
         if (nextInSeries != null) item {
             ActionButton("Next: ${nextInSeries.displayTitle}" + (nextInSeries.displayYear?.let { " ($it)" } ?: ""), null,
                 { vm.navigate(Screen.Details(nextInSeries.id)) })

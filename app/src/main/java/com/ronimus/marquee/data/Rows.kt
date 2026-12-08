@@ -258,6 +258,24 @@ object Rows {
         return show.episodes.getOrNull(idx + 1) ?: show.episodes.first()
     }
 
+    /** The TMDB collection a film belongs to, when the library has 2+ of its films. */
+    fun collectionOf(title: Title, library: Library, state: UserState): MovieCollection? =
+        (title as? Movie)?.meta?.collectionId?.let { cid -> collections(library, state).firstOrNull { it.id == "tmdb:$cid" } }
+
+    /**
+     * The film to watch after [title] in its collection: the first later film (by year) not yet watched,
+     * or the very next one when all later films are watched. Null at the end of the series.
+     */
+    fun nextInCollection(title: Title, collection: MovieCollection?, state: UserState): Title? {
+        val y = title.displayYear ?: 0
+        val later = collection?.titles?.filter { it.id != title.id && (it.displayYear ?: 0) > y }?.sortedBy { it.displayYear ?: 0 }
+            ?: return null
+        return later.firstOrNull { !watched(it, state) } ?: later.firstOrNull()
+    }
+
+    /** Every episode in a random order that differs each time, for Shuffle. [seed] keeps it stable for one session. */
+    fun shuffled(show: Show, seed: Long): List<Episode> = show.episodes.shuffled(java.util.Random(seed))
+
     /** The episodes from [from] to the end of the show, for auto-advance. */
     fun queueFrom(show: Show, from: Episode): List<Episode> {
         val idx = show.episodes.indexOf(from).coerceAtLeast(0)

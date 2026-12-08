@@ -95,6 +95,7 @@ import com.ronimus.marquee.data.FilenameParser
 import com.ronimus.marquee.data.Rows
 import com.ronimus.marquee.model.Movie
 import com.ronimus.marquee.model.Show
+import com.ronimus.marquee.model.Title
 import com.ronimus.marquee.model.VideoFile
 import com.ronimus.marquee.smb.SmbDataSource
 import com.ronimus.marquee.smb.SmbUri
@@ -194,7 +195,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
         }
         when (title) {
             is Movie -> listOf(title.fileFor(request.episodeKey))
-            is Show -> {
+            is Show -> if (request.shuffleSeed != null) Rows.shuffled(title, request.shuffleSeed).map { it.file } else {
                 val start = title.episodes.firstOrNull { it.file.key == request.episodeKey } ?: title.episodes.first()
                 Rows.queueFrom(title, start).map { it.file }
             }
@@ -212,6 +213,14 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
 
     // An extra is not the film: it records no progress, no Trakt scrobble and no track choices.
     val isExtra = extraPath != null
+
+    // Marathon: the film that follows this one in its collection, if the setting is on.
+    val nextFilm: Title? = remember(request) {
+        if (isExtra || title !is Movie || !settings.collectionAutoplay) null
+        else Rows.nextInCollection(title, Rows.collectionOf(title, vm.library.value, vm.userState.value), vm.userState.value)
+    }
+    var nextFilmDismissed by remember { mutableStateOf(false) }
+    var handedOver by remember { mutableStateOf(false) }
     fun recordProgress(fileKey: String, positionMs: Long, durationMs: Long) { if (!isExtra) vm.recordProgress(fileKey, positionMs, durationMs) }
     fun scrobble(action: String, titleId: String, fileKey: String, progress: Float) { if (!isExtra) vm.scrobble(action, titleId, fileKey, progress) }
 
@@ -488,7 +497,8 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                         recordProgress(it.key, 1, 1)
                         scrobble("stop", request.titleId, it.key, 100f)
                     }
-                    vm.back()
+                    if (nextFilm != null && !nextFilmDismissed && !handedOver) { handedOver = true; vm.continueWithFilm(nextFilm) }
+                    else if (!handedOver) vm.back()
                 }
             }
 
@@ -609,7 +619,18 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                 watchedAtCredits = idx
                 vm.setWatched(title, true)
             }
-            upNextSeconds = if (player.hasNextMediaItem() && dur != C.TIME_UNSET && dur > 120_000 && idx != upNextDismissedFor) {
+            val filmNext = nextFilm != null && !nextFilmDismissed && !player.hasNextMediaItem()
+            upNextSeconds = if (filmNext && dur != C.TIME_UNSET && dur > 20 * 60_000L) {
+                if (credits != null && pos >= credits) {
+                    val left = ((credits + CREDITS_COUNTDOWN_MS - pos) / 1000).toInt()
+                    if (left <= 0 && !handedOver && player.isPlaying) {
+                        handedOver = true
+                        saveProgress()
+                        vm.continueWithFilm(nextFilm!!)
+                    }
+                    left.coerceAtLeast(0)
+                } else ((dur - pos) / 1000).toInt().takeIf { it in 0..UP_NEXT_SECONDS } // the end itself hands over (STATE_ENDED)
+            } else if (player.hasNextMediaItem() && dur != C.TIME_UNSET && dur > 120_000 && idx != upNextDismissedFor) {
                 if (credits != null && pos >= credits) {
                     // Credits rolling: count down from the start of the credits, then go on.
                     val left = ((credits + CREDITS_COUNTDOWN_MS - pos) / 1000).toInt()
@@ -745,8 +766,23 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
         }
 
         upNextSeconds?.let { secs ->
-            val next = labels.getOrNull(player.currentMediaItemIndex + 1)
-            if (next != null && panel == null) {
+            val film = nextFilm?.takeIf { !nextFilmDismissed && !player.hasNextMediaItem() }
+            val next = film?.let { it.displayTitle + (it.displayYear?.let { y -> " ($y)" } ?: "") }
+                ?: labels.getOrNull(player.currentMediaItemIndex + 1)
+            if (film != null && panel == null) {
+                UpNextCard(
+                    nextLabel = next!!, seconds = secs,
+                    onPlayNow = {
+                        if (!handedOver) {
+                            handedOver = true
+                            saveProgress()
+                            vm.continueWithFilm(film)
+                        }
+                    },
+                    onCancel = { nextFilmDismissed = true },
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(32.dp),
+                )
+            } else if (next != null && panel == null) {
                 UpNextCard(
                     nextLabel = next, seconds = secs,
                     onPlayNow = { player.seekToNextMediaItem() },

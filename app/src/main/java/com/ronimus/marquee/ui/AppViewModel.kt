@@ -67,7 +67,11 @@ sealed interface Screen {
 
 /** A request to play [titleId] starting at [episodeKey] (shows) from [startMs]. */
 /** [extraPath], when set, plays that local extra (trailer, featurette…) of the film instead of the film. */
-data class PlayRequest(val titleId: String, val episodeKey: String?, val startMs: Long, val extraPath: String? = null)
+data class PlayRequest(
+    val titleId: String, val episodeKey: String?, val startMs: Long, val extraPath: String? = null,
+    /** Shows: play every episode in a random order. Built-in player only. */
+    val shuffleSeed: Long? = null,
+)
 
 /** Shown when the user must pick a player ("Ask every time", or built-in can't decode). */
 data class PlayerPrompt(val request: PlayRequest, val reason: String?, val includeBuiltIn: Boolean)
@@ -1360,6 +1364,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
 
     /** Plays a local extra in the built-in player; it doesn't count as watching the film or show. */
+    /** Every episode of [show] in a random order, in Marquee's own player (other players can't shuffle). */
+    fun shuffle(show: Show) = navigate(Screen.Player(PlayRequest(show.id, null, 0L, shuffleSeed = System.nanoTime())))
+
+    /** Marathon: the player hands over to the next film in the collection, replacing itself so Back still goes to where you were. */
+    fun continueWithFilm(next: Title) {
+        val start = Rows.playTarget(next, userState.value).startMs
+        if (_backStack.value.lastOrNull() is Screen.Player) replaceTop(Screen.Player(PlayRequest(next.id, null, start)))
+        else navigate(Screen.Player(PlayRequest(next.id, null, start)))
+    }
+
     fun playExtra(title: Title, path: String) = navigate(Screen.Player(PlayRequest(title.id, null, 0L, extraPath = path)))
 
     data class VersionPrompt(val movie: Movie, val fromStart: Boolean, val option: PlayerOption?)

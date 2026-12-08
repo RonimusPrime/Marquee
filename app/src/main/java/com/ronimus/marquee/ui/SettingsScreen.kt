@@ -296,6 +296,11 @@ fun SettingsScreen(vm: AppViewModel) {
             }
         }
         item { SettingRow("Skip forward/back", "${settings.skipSeconds} seconds") { dialog = SettingsDialog.Skip } }
+        item {
+            SettingRow("Next film in a collection", if (settings.collectionAutoplay) "On: at the credits, Up Next counts down to the next film (Alien → Aliens)" else "Off: films stop at the end") {
+                vm.updateSettings { it.copy(collectionAutoplay = !it.collectionAutoplay) }
+            }
+        }
 
         item {
             val state by vm.userState.collectAsState()

@@ -36,6 +36,8 @@ data class AppSettings(
     val fallback: FallbackMode = FallbackMode.ASK,
     val syncViaNas: Boolean = true,
     val skipSeconds: Int = 10,
+    /** At the end of a film in a collection (Alien → Aliens), count down to the next one. */
+    val collectionAutoplay: Boolean = true,
     val viewMode: ViewMode = ViewMode.ROWS,
     val sortOrder: SortOrder = SortOrder.ADDED,
     val watchFilter: WatchFilter = WatchFilter.ALL,
