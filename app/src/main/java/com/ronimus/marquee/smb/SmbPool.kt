@@ -140,8 +140,24 @@ class SmbPool(private val credentialsFor: (host: String) -> SmbCredentials) {
     fun readAll(host: String, share: String, path: String): ByteArray =
         openRead(host, share, path).use { f -> f.inputStream.use { it.readBytes() } }
 
-    /** Writes via a temp file and rename so a reader never sees a half-written file. */
-    fun writeAtomically(host: String, share: String, path: String, bytes: ByteArray) {
+    /**
+     * A share that has just been used successfully. A NAS drops idle sessions while smbj may still
+     * think they're up, so the first real request after a pause can time out; reconnect once if so.
+     * For operations that mustn't be repeated (rename, delete), this is checked before the operation.
+     */
+    private fun liveShare(host: String, shareName: String): DiskShare = retrying(host) {
+        share(host, shareName).also { it.folderExists("") }
+    }
+
+    /**
+     * Writes via a temp file and rename so a reader never sees a half-written file. Safe to repeat
+     * (the temp file is overwritten and the rename replaces), so it retries once on a fresh connection.
+     */
+    fun writeAtomically(host: String, share: String, path: String, bytes: ByteArray) = retrying(host) {
+        writeOnce(host, share, path, bytes)
+    }
+
+    private fun writeOnce(host: String, share: String, path: String, bytes: ByteArray) {
         val disk = share(host, share)
         val target = toSmb(path)
         val dir = target.substringBeforeLast('\\', "")
@@ -163,20 +179,24 @@ class SmbPool(private val credentialsFor: (host: String) -> SmbCredentials) {
 
     fun folderExists(host: String, share: String, path: String): Boolean = retrying(host) { share(host, share).folderExists(toSmb(path)) }
 
-    fun mkdir(host: String, share: String, path: String) = share(host, share).mkdir(toSmb(path))
+    fun mkdir(host: String, share: String, path: String) = retrying(host) {
+        val disk = share(host, share)
+        // A retry after a dropped connection may find the first attempt's folder already there.
+        if (!disk.folderExists(toSmb(path))) disk.mkdir(toSmb(path))
+    }
 
     /** Deletes one file. Only ever called with paths the user confirmed on screen. */
-    fun deleteFile(host: String, share: String, path: String) = share(host, share).rm(toSmb(path))
+    fun deleteFile(host: String, share: String, path: String) = liveShare(host, share).rm(toSmb(path))
 
     /** Removes an empty folder (non-recursive, so it can never delete media). */
-    fun rmdir(host: String, share: String, path: String) = share(host, share).rmdir(toSmb(path), false)
+    fun rmdir(host: String, share: String, path: String) = liveShare(host, share).rmdir(toSmb(path), false)
 
     /**
      * Renames or moves a file or folder within one share. Never overwrites: fails if [to] exists,
      * so a bad plan can't destroy another file.
      */
     fun rename(host: String, share: String, from: String, to: String) {
-        val disk = share(host, share)
+        val disk = liveShare(host, share)
         disk.open(
             toSmb(from),
             EnumSet.of(AccessMask.DELETE, AccessMask.FILE_READ_ATTRIBUTES),
