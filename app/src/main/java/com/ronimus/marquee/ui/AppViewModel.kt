@@ -741,12 +741,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return listOfNotNull(ed, quality).joinToString(" · ").ifEmpty { "Standard" }
     }
 
-    /** Reads each version's resolution (header only) if not known yet, then labels them. */
+    /** Saves a file's video size; wide (scope) films count by width, so a 3840×1600 film is 4K. */
+    fun rememberVideoSize(fileKey: String, width: Int, height: Int) {
+        if (width <= 0 || height <= 0) return
+        val h = maxOf(height, width * 9 / 16)
+        if (trackPrefs.getInt("h:$fileKey", 0) != h) trackPrefs.edit().putInt("h:$fileKey", h).apply()
+    }
+
+    /**
+     * Reads each version's resolution if not known yet (Media3's own extractors through Marquee's file
+     * access, the same path playback uses; header only), then labels them.
+     */
     suspend fun versionLabels(m: Movie): List<String> = withContext(Dispatchers.IO) {
+        val ctx = getApplication<Application>()
         m.allFiles.forEach { f ->
             if (trackPrefs.getInt("h:${f.key}", 0) == 0) {
-                runCatching { com.ronimus.marquee.player.probeVideoHeight(c.fs, f) }.getOrNull()?.takeIf { it > 0 }
-                    ?.let { trackPrefs.edit().putInt("h:${f.key}", it).apply() }
+                runCatching {
+                    val groups = androidx.media3.exoplayer.MetadataRetriever.retrieveMetadata(
+                        androidx.media3.exoplayer.source.DefaultMediaSourceFactory(com.ronimus.marquee.smb.SmbDataSource.Factory(ctx, c.fs)),
+                        androidx.media3.common.MediaItem.fromUri(com.ronimus.marquee.smb.SmbUri.build(f.host, f.share, f.path)),
+                    ).get(15, java.util.concurrent.TimeUnit.SECONDS)
+                    (0 until groups.length).map { groups[it] }.flatMap { g -> (0 until g.length).map { g.getFormat(it) } }
+                        .filter { androidx.media3.common.MimeTypes.isVideo(it.sampleMimeType) && it.height > 0 }
+                        .maxByOrNull { it.height }?.let { rememberVideoSize(f.key, it.width, it.height) }
+                }.onFailure { android.util.Log.w("Marquee", "resolution probe failed for ${f.path}", it) }
             }
         }
         m.allFiles.map { cachedVersionLabel(it) }

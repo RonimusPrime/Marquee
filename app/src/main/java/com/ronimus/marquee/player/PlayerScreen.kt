@@ -369,6 +369,12 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
             }
 
             override fun onTracksChanged(tracks: Tracks) {
+                // The player knows the real resolution: remember it for the version labels.
+                tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }?.let { g ->
+                    (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let(g::getTrackFormat)?.let { fmt ->
+                        queue.getOrNull(player.currentMediaItemIndex)?.let { f -> vm.rememberVideoSize(f.key, fmt.width, fmt.height) }
+                    }
+                }
                 if (settings.matchFrameRate) {
                     val video = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }
                     val fmt = video?.let { g -> (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let(g::getTrackFormat) }
