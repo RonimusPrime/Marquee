@@ -179,11 +179,29 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
     var controllerVisible by remember { mutableStateOf(false) }
     val audioSession = remember { Util.generateAudioSessionIdV21(context) }
     var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
+    var playingIndex by remember { mutableStateOf(0) }
+
+    val player = remember {
+        ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(SmbDataSource.Factory(context, container.fs)))
+            .setSeekBackIncrementMs(settings.skipSeconds * 1000L)
+            .setSeekForwardIncrementMs(settings.skipSeconds * 1000L)
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
+            .setHandleAudioBecomingNoisy(true)
+            .build()
+            .apply {
+                setAudioSessionId(audioSession)
+                trackSelectionParameters = preferredTracks(trackSelectionParameters, settings, vm.trackMemory(request.titleId))
+                setMediaItems(queue.mapIndexed { i, f -> mediaItem(f, labels[i]) }, 0, request.startMs)
+                prepare()
+                playWhenReady = true
+            }
+    }
+
     val playerScope = androidx.compose.runtime.rememberCoroutineScope()
 
     // Scrubbing (Left/Right with the controls hidden): presses move a preview marker with a thumbnail;
     // the seek happens ~0.8 s after the last press, or at once on OK. A run of presses speeds up.
-    var playingIndex by remember { mutableStateOf(0) }
     var scrubTarget by remember { mutableStateOf<Long?>(null) }
     var scrubCommit by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var scrubStreak by remember { mutableStateOf(0) }
@@ -268,23 +286,6 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
         subOffsetMs = 0L
         val saved = vm.subtitleOffset(f.key)
         if (saved != 0L) { kotlinx.coroutines.delay(400); applySubOffset(saved, announce = false) }
-    }
-
-    val player = remember {
-        ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true))
-            .setMediaSourceFactory(DefaultMediaSourceFactory(SmbDataSource.Factory(context, container.fs)))
-            .setSeekBackIncrementMs(settings.skipSeconds * 1000L)
-            .setSeekForwardIncrementMs(settings.skipSeconds * 1000L)
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
-            .setHandleAudioBecomingNoisy(true)
-            .build()
-            .apply {
-                setAudioSessionId(audioSession)
-                trackSelectionParameters = preferredTracks(trackSelectionParameters, settings, vm.trackMemory(request.titleId))
-                setMediaItems(queue.mapIndexed { i, f -> mediaItem(f, labels[i]) }, 0, request.startMs)
-                prepare()
-                playWhenReady = true
-            }
     }
 
     fun currentRequest(): PlayRequest {
