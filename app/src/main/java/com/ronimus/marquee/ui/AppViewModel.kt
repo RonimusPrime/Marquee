@@ -2,6 +2,8 @@ package com.ronimus.marquee.ui
 
 import android.app.Application
 import android.content.Intent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ronimus.marquee.MarqueeApp
@@ -39,6 +41,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.stateIn
+import com.ronimus.marquee.data.forProfile
+import com.ronimus.marquee.data.Profile
+import com.ronimus.marquee.data.Pin
 import kotlinx.coroutines.launch
 
 sealed interface Screen {
@@ -61,7 +69,14 @@ data class PlayerPrompt(val request: PlayRequest, val reason: String?, val inclu
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val c = (app as MarqueeApp).container
     val settings: StateFlow<AppSettings> = c.settings.settings
-    val library = c.library.library
+    /** The library as the current profile sees it (a kids profile sees only what its rating allows). */
+    val library: StateFlow<com.ronimus.marquee.model.Library> =
+        kotlinx.coroutines.flow.combine(
+            c.library.library,
+            c.settings.settings.map { it.currentProfile }.distinctUntilChanged(),
+        ) { lib, p -> lib.forProfile(p) }
+            .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly,
+                c.library.library.value.forProfile(c.settings.current.currentProfile))
     val scan = c.library.scan
     val userState = c.userState.state
     val syncError = c.userState.lastSyncError
@@ -255,6 +270,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val trakt = c.trakt
 
     init {
+        // Whatever changes the active profile (switching, or restoring a backup), progress follows it.
+        viewModelScope.launch {
+            settings.map { it.activeProfile }.distinctUntilChanged().collect { id -> c.userState.switchTo(id) }
+        }
         c.trakt.syncIfDue()
         if (c.settings.githubToken.isNotBlank()) checkForUpdates(manual = false)
         val stale = System.currentTimeMillis() - library.value.scannedAtMs > 6 * 3_600_000L
@@ -651,7 +670,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Opens a random film you haven't watched (any film if you've seen them all). */
     fun surpriseMe() {
         val st = userState.value
-        val movies = c.library.library.value.movies
+        val movies = library.value.movies // the profile's library: kids get kids films
         val unseen = movies.filter { m -> m.allFiles.none { st.progress[it.key]?.watched == true } && !st.isHidden(m.id) }
         val pick = (unseen.ifEmpty { movies }).randomOrNull() ?: run { _message.value = "No films in the library yet"; return }
         navigate(Screen.Details(pick.id))
@@ -703,7 +722,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val tmdb = c.library.tmdbClient() ?: throw IllegalStateException("Add a TMDB key in Settings")
         val pid = id.takeIf { it > 0 } ?: tmdb.findPerson(name) ?: throw IllegalStateException("Couldn't find $name on TMDB")
         val credits = tmdb.person(pid)
-        val lib = c.library.library.value
+        val lib = library.value
         val owned: List<Title> = lib.movies.filter { (it.meta?.tmdbId ?: 0) in credits.movieIds } +
             lib.shows.filter { (it.meta?.tmdbId ?: 0) in credits.tvIds }
         PersonPage(credits, owned.sortedByDescending { it.displayYear ?: 0 })
@@ -874,6 +893,72 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val key = ep?.file?.key ?: (version ?: target.movieFile)?.key
         start(PlayRequest(title.id, key, start), option ?: settings.value.defaultPlayer(), reason = null)
     }
+
+    // --- profiles
+
+    /** "Who's watching?" is showing. */
+    private val _profilePicker = MutableStateFlow(
+        c.settings.current.let { it.askProfileAtStart && it.allProfiles.size > 1 },
+    )
+    val profilePicker: StateFlow<Boolean> = _profilePicker.asStateFlow()
+    fun openProfilePicker() { _profilePicker.value = true }
+    fun closeProfilePicker() { _profilePicker.value = false }
+
+    /** Settings opened with the PIN in a kids profile, until the profile changes. */
+    var settingsUnlocked by androidx.compose.runtime.mutableStateOf(false)
+        private set
+
+    fun settingsLocked(s: com.ronimus.marquee.data.AppSettings = settings.value) =
+        s.currentProfile.kids && s.pinHash.isNotBlank() && !settingsUnlocked
+
+    fun checkPin(pin: String): Boolean = settings.value.pinHash.isNotBlank() && Pin.hash(pin) == settings.value.pinHash
+
+    fun unlockSettings(pin: String): Boolean = checkPin(pin).also { if (it) settingsUnlocked = true }
+
+    /** Leaving a kids profile for a grown-up one needs the PIN (when one is set). */
+    fun switchNeedsPin(to: Profile): Boolean {
+        val s = settings.value
+        return s.currentProfile.kids && !to.kids && s.pinHash.isNotBlank()
+    }
+
+    /** Makes [p] the current profile: its own progress and My List load, and Home starts fresh. */
+    fun switchProfile(p: Profile) {
+        settingsUnlocked = false
+        _profilePicker.value = false
+        if (p.id != settings.value.activeProfile) c.settings.update { it.copy(activeProfile = p.id) }
+        _backStack.value = listOf(Screen.Home(com.ronimus.marquee.data.HomeTab.HOME))
+    }
+
+    fun addProfile(name: String, kids: Boolean): Profile? {
+        val s = settings.value
+        val clean = name.trim().take(24)
+        if (clean.isEmpty()) return null
+        var id = Profile.idFor(clean)
+        if (s.allProfiles.any { it.id == id }) {
+            var n = 2
+            while (s.allProfiles.any { it.id == "$id-$n" }) n++
+            id = "$id-$n"
+        }
+        val p = Profile(id, clean, kids = kids, color = Profile.COLORS[s.allProfiles.size % Profile.COLORS.size])
+        c.settings.update { it.copy(profiles = it.profiles + p) }
+        return p
+    }
+
+    /** Main is renamed through its own setting; others are edited in place (the id, and so the saved state, stays). */
+    fun updateProfile(p: Profile) = c.settings.update { s ->
+        if (p.id == Profile.MAIN) s.copy(mainProfileName = p.name.trim().ifEmpty { "Main" })
+        else s.copy(profiles = s.profiles.map { if (it.id == p.id) p else it })
+    }
+
+    /** Removes a profile from this device. Its progress stays on the NAS, so adding the same name brings it back. */
+    fun deleteProfile(p: Profile) {
+        if (p.id == Profile.MAIN || p.id == settings.value.activeProfile) return
+        c.settings.update { s -> s.copy(profiles = s.profiles.filterNot { it.id == p.id }) }
+    }
+
+    fun setPin(pin: String?) = c.settings.update { it.copy(pinHash = pin?.let(Pin::hash) ?: "") }
+
+    fun setAskProfileAtStart(on: Boolean) = c.settings.update { it.copy(askProfileAtStart = on) }
 
     /** Home's rows in its own order (Collections included), for the Home rows editor. */
     fun homeRowNames(): List<String> {

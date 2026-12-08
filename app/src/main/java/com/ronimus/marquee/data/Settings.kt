@@ -61,7 +61,18 @@ data class AppSettings(
     /** Home rows by name in the user's order (empty = Home's own order), and rows they've hidden. */
     val homeRowOrder: List<String> = emptyList(),
     val homeHiddenRows: List<String> = emptyList(),
-)
+    /** Extra profiles (the main one is implicit), the one in use, and the main profile's name. */
+    val profiles: List<Profile> = emptyList(),
+    val activeProfile: String = Profile.MAIN,
+    val mainProfileName: String = "Main",
+    /** Show "Who's watching?" when Marquee starts (only when there's more than one profile). */
+    val askProfileAtStart: Boolean = true,
+    /** SHA-256 of the parental PIN ("" = none). Needed to leave a kids profile or open Settings in one. */
+    val pinHash: String = "",
+) {
+    val allProfiles: List<Profile> get() = listOf(Profile(Profile.MAIN, mainProfileName)) + profiles
+    val currentProfile: Profile get() = allProfiles.firstOrNull { it.id == activeProfile } ?: allProfiles.first()
+}
 
 /**
  * Settings in SharedPreferences as one JSON blob, exposed as a StateFlow. NAS passwords are

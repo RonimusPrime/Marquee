@@ -260,13 +260,15 @@ class MainActivity : ComponentActivity() {
                             is Screen.Home -> HomeScreen(vm, screen.tab)
                             is Screen.Details -> DetailsScreen(vm, screen.titleId)
                             Screen.Search -> SearchScreen(vm)
-                            Screen.Settings -> SettingsScreen(vm)
+                            Screen.Settings -> if (vm.settingsLocked()) com.ronimus.marquee.ui.SettingsPinGate(vm) else SettingsScreen(vm)
                             is Screen.Collection -> com.ronimus.marquee.ui.CollectionScreen(vm, screen.id)
                             is Screen.Person -> com.ronimus.marquee.ui.PersonScreen(vm, screen.id, screen.name)
                             is Screen.Player -> PlayerScreen(vm, screen.request)
                         }
                         if (stack.last() !is Screen.Player) ScanBanner(vm)
                     }
+                    val picking by vm.profilePicker.collectAsState()
+                    if (picking && stack.last() !is Screen.Player) com.ronimus.marquee.ui.ProfilePickerDialog(vm)
 
                     prompt?.let { p ->
                         val players = remember(p) { vm.playerOptions(includeBuiltIn = p.includeBuiltIn, includeAsk = false) }

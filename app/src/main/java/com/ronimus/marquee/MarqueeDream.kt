@@ -20,6 +20,7 @@ import android.widget.TextView
 import coil.imageLoader
 import coil.request.Disposable
 import coil.request.ImageRequest
+import com.ronimus.marquee.data.forProfile
 import com.ronimus.marquee.model.Title
 
 /**
@@ -88,7 +89,8 @@ class MarqueeDream : DreamService() {
         super.onDreamingStarted()
         val container = (application as MarqueeApp).container
         val hidden = container.userState.state.value
-        queue = container.library.library.value.titles
+        // A kids profile's screensaver shows only what that profile may watch.
+        queue = container.library.library.value.forProfile(container.settings.current.currentProfile).titles
             .filter { !hidden.isHidden(it.id) && landscape(it) != null }
             .shuffled()
         next = 0

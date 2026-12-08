@@ -453,7 +453,7 @@ private fun TvNavRail(vm: AppViewModel, tab: HomeTab) {
     // Size the icons from the real height so all of them fit on any TV (adding Surprise me pushed
     // Settings off the bottom of a 1080p screen); scrolling is only a backstop.
     BoxWithConstraints(Modifier.fillMaxHeight().width(84.dp).background(Color(0xFF0B0B0B))) {
-        val icons = 8
+        val icons = 9
         val fixed = TV_SAFE_V * 2 + 44.dp // safe margins + the "M"
         val gap = 8.dp
         val size = ((maxHeight - fixed - gap * (icons + 1)) / icons).coerceIn(36.dp, 48.dp)
@@ -464,6 +464,12 @@ private fun TvNavRail(vm: AppViewModel, tab: HomeTab) {
             verticalArrangement = Arrangement.spacedBy(gap),
         ) {
             Text("M", color = Accent, fontSize = 28.sp, fontWeight = FontWeight.Black)
+            val settings by vm.settings.collectAsState()
+            Focusable(onClick = { vm.openProfilePicker() }, shape = RoundedCornerShape(10.dp), focusScale = 1.1f) { focused ->
+                Box(Modifier.size(size).background(if (focused) Color.White else Color.Transparent), contentAlignment = Alignment.Center) {
+                    ProfileAvatar(settings.currentProfile, size * 0.8f)
+                }
+            }
             RailIcon(Icons.Filled.Search, "Search", false, size) { vm.navigate(Screen.Search) }
             RailIcon(Icons.Filled.Home, "Home", tab == HomeTab.HOME, size) { vm.setTab(HomeTab.HOME) }
             RailIcon(Icons.Filled.PlayArrow, "Movies", tab == HomeTab.MOVIES, size) { vm.setTab(HomeTab.MOVIES) }
@@ -495,6 +501,10 @@ private fun PhoneTopBar(vm: AppViewModel, tab: HomeTab) {
     Column(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("MARQUEE", color = Accent, fontSize = 22.sp, fontWeight = FontWeight.Black, modifier = Modifier.weight(1f))
+            val settings by vm.settings.collectAsState()
+            Focusable(onClick = { vm.openProfilePicker() }, shape = RoundedCornerShape(8.dp)) {
+                ProfileAvatar(settings.currentProfile, 32.dp, Modifier.padding(4.dp))
+            }
             Focusable(onClick = { vm.surpriseMe() }) { Icon(ShuffleIcon, "Surprise me", tint = Color.White, modifier = Modifier.padding(8.dp)) }
             Focusable(onClick = { vm.navigate(Screen.Search) }) { Icon(Icons.Filled.Search, "Search", tint = Color.White, modifier = Modifier.padding(8.dp)) }
             Focusable(onClick = { vm.navigate(Screen.Settings) }) { Icon(Icons.Filled.Settings, "Settings", tint = Color.White, modifier = Modifier.padding(8.dp)) }

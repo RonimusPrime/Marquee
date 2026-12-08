@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -78,6 +79,10 @@ fun SettingsScreen(vm: AppViewModel) {
     val cleanupUi by vm.cleanupUi.collectAsState()
     var reviewing by remember { mutableStateOf(false) }
     var editingRows by remember { mutableStateOf(false) }
+    var editingProfile by remember { mutableStateOf<com.ronimus.marquee.data.Profile?>(null) }
+    var addingProfile by remember { mutableStateOf(false) }
+    var settingPin by remember { mutableStateOf(false) }
+    var pinMenu by remember { mutableStateOf(false) }
     var qualityOpen by remember { mutableStateOf(false) }
     var organizeChooser by remember { mutableStateOf<List<Pair<String, Int>>?>(null) }
     val syncError by vm.syncError.collectAsState()
@@ -111,6 +116,27 @@ fun SettingsScreen(vm: AppViewModel) {
         item {
             SettingRow("Add a folder", "An SMB share and folder holding movies or TV shows",
                 modifier = if (settings.sources.isEmpty()) Modifier.focusRequester(first) else Modifier) { dialog = SettingsDialog.EditSource(null) }
+        }
+
+        item { Header("Profiles") }
+        items(settings.allProfiles, key = { "profile:" + it.id }) { p ->
+            val detail = listOfNotNull(
+                if (p.id == settings.activeProfile) "In use" else null,
+                if (p.kids) "Kids · up to ${p.kidsLevel}" else null,
+                "Own progress, My List and collections",
+            ).joinToString(" · ")
+            SettingRow(p.name, detail) { editingProfile = p }
+        }
+        item { SettingRow("Add a profile", "Each person gets their own Continue Watching and My List. Kids profiles only see titles for their age.") { addingProfile = true } }
+        item {
+            SettingRow("Parental PIN", if (settings.pinHash.isBlank()) "Not set. Needed to leave a kids profile or open Settings in one." else "Set · change or remove") {
+                if (settings.pinHash.isBlank()) settingPin = true else pinMenu = true
+            }
+        }
+        if (settings.allProfiles.size > 1) item {
+            SettingRow("Ask who's watching at start", if (settings.askProfileAtStart) "On" else "Off: Marquee opens in the last profile used") {
+                vm.setAskProfileAtStart(!settings.askProfileAtStart)
+            }
         }
 
         item { Header("Library") }
@@ -374,6 +400,16 @@ fun SettingsScreen(vm: AppViewModel) {
     OrganizeDialogs(vm, organizeUi)
     if (reviewing) ReviewMatchesDialog(vm) { reviewing = false }
     if (editingRows) HomeRowsDialog(vm) { editingRows = false }
+    editingProfile?.let { p -> ProfileEditDialog(vm, p) { editingProfile = null } }
+    if (addingProfile) AddProfileDialog(vm) { p -> addingProfile = false; editingProfile = p }
+    if (settingPin) PinSetupDialog { pin -> settingPin = false; if (pin != null) { vm.setPin(pin); vm.showMessage("Parental PIN set") } }
+    if (pinMenu) ChoiceDialog("Parental PIN", listOf("Change PIN", "Remove PIN"), null, { it }) { choice ->
+        pinMenu = false
+        when (choice) {
+            "Change PIN" -> settingPin = true
+            "Remove PIN" -> { vm.setPin(null); vm.showMessage("Parental PIN removed") }
+        }
+    }
     if (qualityOpen) QualityReportDialog(vm) { qualityOpen = false }
     CleanupDialogs(vm, cleanupUi)
     organizeChooser?.let { folders ->

@@ -156,7 +156,9 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
                         nextInSeries = nextInSeries,
                         onMissing = { missingOpen = true },
                         onCollect = { collecting = true },
-                        onDelete = if (title is Movie) ({
+                        // Kids profiles can play and add to My List, but not change or delete anything.
+                        kids = settings.currentProfile.kids,
+                        onDelete = if (title is Movie && !settings.currentProfile.kids) ({
                             scope.launch {
                                 deleteError = null
                                 runCatching { vm.filesToDelete(title) }.onSuccess { deleteFiles = it; deleteStage = 1 }.onFailure { vm.showMessage(it.message) }
@@ -397,6 +399,7 @@ private fun ActionStrip(
     onMissing: () -> Unit = {},
     onCollect: () -> Unit = {},
     onDelete: (() -> Unit)? = null,
+    kids: Boolean = false,
     onFix: () -> Unit,
 ) {
     val ep = target.episode
@@ -436,7 +439,7 @@ private fun ActionStrip(
         }
         if (title is Show) item { ActionButton("Missing episodes", null, onMissing) }
         item { ActionButton("Add to collection…", null, onCollect) }
-        item { ActionButton("Fix Info", null, onFix) }
+        if (!kids) item { ActionButton("Fix Info", null, onFix) }
         if (onDelete != null) item { ActionButton("Delete…", null, onDelete) }
         item {
             ActionButton("Hide", null, {

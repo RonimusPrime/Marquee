@@ -127,13 +127,13 @@ class TraktSync(
     // --- scrobbling (built-in player)
 
     fun scrobble(action: String, item: TraktItem?, progress: Float) {
-        if (!signedIn || item == null || !settings.current.traktScrobble) return
+        if (!signedIn || item == null || !settings.current.traktScrobble || !onMainProfile) return
         scope.launch(Dispatchers.IO) { runCatching { client()?.scrobble(action, item, progress) }.onFailure { Log.w(TAG, "scrobble $action failed", it) } }
     }
 
     /** Mark watched / unwatched in Marquee (or an external player finished). */
     fun pushWatched(keys: Collection<String>, watched: Boolean) {
-        if (!signedIn || !settings.current.traktSyncWatched) return
+        if (!signedIn || !settings.current.traktSyncWatched || !onMainProfile) return
         scope.launch(Dispatchers.IO) {
             val items = itemsForKeys(keys, library.library.value)
             if (items.isEmpty()) return@launch
@@ -151,6 +151,7 @@ class TraktSync(
     suspend fun syncNow(): String = withContext(Dispatchers.IO) {
         val c = client() ?: return@withContext "Trakt isn't set up"
         if (!signedIn) return@withContext "Not signed in"
+        if (!onMainProfile) return@withContext "Trakt syncs the main profile only"
         try {
             val lib = library.library.value
             val st = userState.state.value
@@ -199,8 +200,11 @@ class TraktSync(
     }
 
     /** On launch: sync if signed in and it's been a while. */
+    /** Trakt is one account: only the main profile's watching is sent to it or filled from it. */
+    private val onMainProfile: Boolean get() = settings.current.activeProfile == Profile.MAIN
+
     fun syncIfDue() {
-        if (!signedIn) return
+        if (!signedIn || !onMainProfile) return
         if (System.currentTimeMillis() - settings.lastTraktSyncMs < 3 * 3_600_000L) return
         scope.launch { delay(15_000); syncNow() }
     }

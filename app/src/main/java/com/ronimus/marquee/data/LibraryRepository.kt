@@ -433,6 +433,15 @@ class LibraryRepository(
                     .onFailure { if (it is TmdbAuthException) throw it }
                 if ((n + 1) % 25 == 0) publish(lib.copy(movies = movies, shows = shows))
             }
+            // Shows too: kids profiles need their TV rating, and Details reads cast and creator from here.
+            val showDetails = shows.indices.filter { shows[it].meta?.let { m -> m.tmdbId > 0 && !m.extrasLoaded } == true }
+            showDetails.forEach { i ->
+                coroutineContext.ensureActive()
+                val m = shows[i].meta!!
+                runCatching { tmdb.extras(m, isShow = true) }
+                    .onSuccess { shows[i] = shows[i].copy(meta = it.copy(userPoster = m.userPoster, userBackdrop = m.userBackdrop)) }
+                    .onFailure { if (it is TmdbAuthException) throw it }
+            }
         } catch (e: TmdbAuthException) {
             warnings += "TMDB rejected the API key; library kept without new posters."
         }

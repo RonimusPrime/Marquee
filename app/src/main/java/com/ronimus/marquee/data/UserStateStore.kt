@@ -31,8 +31,32 @@ class UserStateStore(
     private val settings: SettingsStore,
     private val scope: CoroutineScope,
 ) {
-    private val local = JsonFile(File(dir, "state.json"), UserState.serializer())
+    private val dir = dir
+    /** The profile whose state this is; see [switchTo]. */
+    @Volatile var profileId: String = settings.current.activeProfile
+        private set
+    @Volatile private var local = localFile(profileId)
     private val _state = MutableStateFlow(local.read() ?: UserState())
+
+    private fun localFile(id: String) = JsonFile(File(dir, if (id == Profile.MAIN) "state.json" else "state-$id.json"), UserState.serializer())
+    private fun remotePath(id: String) = if (id == Profile.MAIN) REMOTE_PATH else ".marquee/state-$id.json"
+
+    /**
+     * Changes whose progress and My List this is. The old profile is saved and synced first; the new
+     * one is loaded from this device, then merged with the NAS copy in the background.
+     */
+    suspend fun switchTo(id: String) {
+        if (id == profileId) return
+        pendingSync?.cancel()
+        syncNow()
+        syncLock.withLock {
+            local.write(_state.value)
+            profileId = id
+            local = localFile(id)
+            _state.value = local.read() ?: UserState()
+        }
+        scope.launch(Dispatchers.IO) { syncNow() }
+    }
     val state: StateFlow<UserState> = _state.asStateFlow()
 
     private val syncLock = Mutex()
@@ -144,7 +168,9 @@ class UserStateStore(
 
     private fun mutate(f: (UserState) -> UserState) {
         _state.update(f)
-        scope.launch(Dispatchers.IO) { local.write(_state.value) }
+        val file = local
+        // Write the latest state, but never into a profile we've since switched away from.
+        scope.launch(Dispatchers.IO) { if (local === file) file.write(_state.value) }
         scheduleSync()
     }
 
@@ -159,12 +185,13 @@ class UserStateStore(
 
     suspend fun syncNow() = syncLock.withLock {
         val s = settings.current
+        val remotePath = remotePath(profileId)
         val target = s.sources.firstOrNull { it.type == com.ronimus.marquee.model.SourceType.SMB }
         if (!s.syncViaNas || target == null) return@withLock
         try {
-            val remote = if (pool.exists(target.host, target.share, REMOTE_PATH)) {
+            val remote = if (pool.exists(target.host, target.share, remotePath)) {
                 runCatching {
-                    JsonFile.JSON.decodeFromString(UserState.serializer(), pool.readAll(target.host, target.share, REMOTE_PATH).decodeToString())
+                    JsonFile.JSON.decodeFromString(UserState.serializer(), pool.readAll(target.host, target.share, remotePath).decodeToString())
                 }.getOrNull()
             } else null
             val merged = if (remote == null) _state.value else StateMerge.merge(_state.value, remote)
@@ -173,7 +200,7 @@ class UserStateStore(
             local.write(_state.value)
             if (_state.value != remote) {
                 val bytes = JsonFile.JSON.encodeToString(UserState.serializer(), _state.value).encodeToByteArray()
-                pool.writeAtomically(target.host, target.share, REMOTE_PATH, bytes)
+                pool.writeAtomically(target.host, target.share, remotePath, bytes)
             }
             _lastSyncError.value = null
         } catch (e: Exception) {
