@@ -724,6 +724,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Subtitle timing per video file (ms, positive = later), kept on this device. */
+    fun subtitleOffset(fileKey: String): Long = trackPrefs.getLong("sub:$fileKey", 0L)
+    fun saveSubtitleOffset(fileKey: String, ms: Long) {
+        trackPrefs.edit().apply { if (ms == 0L) remove("sub:$fileKey") else putLong("sub:$fileKey", ms) }.apply()
+    }
+
     fun stopOrganize() { organizeStop = true }
     fun dismissOrganize() { if (organizeJob?.isActive != true) _organizeUi.value = OrganizeUi.Idle }
 

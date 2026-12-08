@@ -2,6 +2,11 @@
 
 package com.ronimus.marquee.player
 
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.graphics.asImageBitmap
 import android.app.Activity
 import android.content.ContentValues
 import android.content.Context
@@ -117,7 +122,7 @@ private val BOOSTS = listOf("Off" to 0, "+3 dB" to 300, "+6 dB" to 600, "+9 dB" 
 private val PICTURE_STEPS = listOf(0f, 0.1f, 0.2f, 0.3f, -0.3f, -0.2f, -0.1f)
 private val SLEEP = listOf("Off" to 0, "15 min" to 15, "30 min" to 30, "45 min" to 45, "60 min" to 60, "90 min" to 90, "End of this video" to -1)
 
-private enum class Panel { MAIN, SPEED, AUDIO, SUBS, SUB_SIZE, ASPECT, EQ, BOOST, SLEEP, SUB_SEARCH }
+private enum class Panel { MAIN, SPEED, AUDIO, SUBS, SUB_SIZE, SUB_DELAY, ASPECT, EQ, BOOST, SLEEP, SUB_SEARCH }
 
 /** State of the picture/audio adjustments, kept across items in the queue. */
 private class Tweaks {
@@ -174,6 +179,96 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
     var controllerVisible by remember { mutableStateOf(false) }
     val audioSession = remember { Util.generateAudioSessionIdV21(context) }
     var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
+    val playerScope = androidx.compose.runtime.rememberCoroutineScope()
+
+    // Scrubbing (Left/Right with the controls hidden): presses move a preview marker with a thumbnail;
+    // the seek happens ~0.8 s after the last press, or at once on OK. A run of presses speeds up.
+    var playingIndex by remember { mutableStateOf(0) }
+    var scrubTarget by remember { mutableStateOf<Long?>(null) }
+    var scrubCommit by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var scrubStreak by remember { mutableStateOf(0) }
+    var scrubLastMs by remember { mutableStateOf(0L) }
+    var scrubDir by remember { mutableStateOf(0) }
+    var thumbs by remember { mutableStateOf<Pair<String, SeekThumbnails>?>(null) }
+    DisposableEffect(Unit) { onDispose { thumbs?.second?.close() } }
+
+    fun thumbsForCurrent(): SeekThumbnails? {
+        val f = queue.getOrNull(player.currentMediaItemIndex) ?: return null
+        thumbs?.takeIf { it.first == f.key }?.let { return it.second }
+        thumbs?.second?.close()
+        return SeekThumbnails(container.fs, f).also { thumbs = f.key to it }
+    }
+
+    fun commitScrub() {
+        scrubCommit?.cancel(); scrubCommit = null
+        scrubTarget?.let { player.seekTo(it) }
+        scrubTarget = null
+    }
+
+    fun scrub(dir: Int) {
+        val dur = player.duration
+        if (dur == C.TIME_UNSET || dur <= 0) {
+            if (dir > 0) player.seekForward() else player.seekBack()
+            toast = "${if (dir > 0) "+" else "−"}${settings.skipSeconds}s  ${fmt(player.currentPosition)}"
+            return
+        }
+        val now = android.os.SystemClock.uptimeMillis()
+        scrubStreak = if (now - scrubLastMs < 900 && dir == scrubDir) scrubStreak + 1 else 1
+        scrubLastMs = now; scrubDir = dir
+        val mult = when { scrubStreak < 4 -> 1; scrubStreak < 8 -> 3; scrubStreak < 14 -> 6; else -> 12 }
+        val base = scrubTarget ?: player.currentPosition
+        scrubTarget = (base + dir * settings.skipSeconds * 1000L * mult).coerceIn(0L, dur - 1000L)
+        thumbsForCurrent()
+        scrubCommit?.cancel()
+        scrubCommit = playerScope.launch { kotlinx.coroutines.delay(800); commitScrub() }
+    }
+
+    // Subtitle timing: the player plays shifted copies of the subtitle files beside the video.
+    var subOffsetMs by remember { mutableStateOf(0L) }
+    fun applySubOffset(offset: Long, announce: Boolean) {
+        val idx = player.currentMediaItemIndex
+        val f = queue.getOrNull(idx) ?: return
+        val shiftable = f.subtitles.filter { com.ronimus.marquee.data.SubtitleShift.supports(it) }
+        if (shiftable.isEmpty()) { if (announce) toast = "Timing works for subtitle files beside the video, not ones inside it"; return }
+        subOffsetMs = offset
+        vm.saveSubtitleOffset(f.key, offset)
+        playerScope.launch {
+            val shifted = try {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    if (offset == 0L) null else {
+                        val dir = java.io.File(context.cacheDir, "subs-shifted").apply { mkdirs() }
+                        shiftable.associateWith { path ->
+                            val text = container.fs.readAll(f.host, f.share, path).decodeToString()
+                            val out = java.io.File(dir, "${f.key.hashCode().toUInt()}-${path.hashCode().toUInt()}-$offset.${FilenameParser.extension(path)}")
+                            out.writeText(com.ronimus.marquee.data.SubtitleShift.shift(text, path, offset))
+                            android.net.Uri.fromFile(out)
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                toast = "Couldn't shift subtitles: ${e.message ?: e.javaClass.simpleName}"; return@launch
+            }
+            if (player.currentMediaItemIndex != idx) return@launch
+            val pos = player.currentPosition
+            val wasPlaying = player.playWhenReady
+            val textLang = player.currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
+                ?.let { g -> (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it).language } }
+            player.replaceMediaItem(idx, mediaItem(f, labels[idx], shifted))
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT).setPreferredTextLanguage(textLang).build()
+            player.seekTo(idx, pos)
+            player.playWhenReady = wasPlaying
+            if (announce) toast = if (offset == 0L) "Subtitle timing reset" else "Subtitles ${if (offset > 0) "later" else "earlier"} by %.2fs".format(kotlin.math.abs(offset) / 1000.0)
+        }
+    }
+
+    // A timing saved for this file is applied when it starts (including the next episode).
+    LaunchedEffect(playingIndex) {
+        val f = queue.getOrNull(playingIndex) ?: return@LaunchedEffect
+        subOffsetMs = 0L
+        val saved = vm.subtitleOffset(f.key)
+        if (saved != 0L) { kotlinx.coroutines.delay(400); applySubOffset(saved, announce = false) }
+    }
 
     val player = remember {
         ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true))
@@ -295,6 +390,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                playingIndex = player.currentMediaItemIndex
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
                     queue.getOrNull(lastIndex)?.let {
                         vm.recordProgress(it.key, 1, 1) // finished → watched
@@ -398,6 +494,15 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
     DisposableEffect(player) {
         activity.keyInterceptor = handler@{ event ->
             // Back/Stop always leave the player in one press (the Options panel handles its own Back).
+            // While scrubbing, Back cancels the preview and OK jumps to it.
+            if (scrubTarget != null && event.keyCode == KeyEvent.KEYCODE_BACK) {
+                if (event.action == KeyEvent.ACTION_UP) { scrubCommit?.cancel(); scrubTarget = null }
+                return@handler true
+            }
+            if (scrubTarget != null && (event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER)) {
+                if (event.action == KeyEvent.ACTION_DOWN) commitScrub()
+                return@handler true
+            }
             if (panel == null && event.keyCode in setOf(KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_MEDIA_STOP, KeyEvent.KEYCODE_ESCAPE)) {
                 if (event.action == KeyEvent.ACTION_UP) exitPlayer()
                 return@handler true
@@ -414,10 +519,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                         speedBoosted = false
                         player.setPlaybackSpeed(tweaks.speed)
                     }
-                    event.action == KeyEvent.ACTION_UP -> {
-                        player.seekForward()
-                        toast = "+${settings.skipSeconds}s  ${fmt(player.currentPosition)}"
-                    }
+                    event.action == KeyEvent.ACTION_UP -> scrub(+1)
                 }
                 return@handler true
             }
@@ -438,8 +540,8 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                 KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { player.seekForward(); true }
                 KeyEvent.KEYCODE_MEDIA_REWIND -> { player.seekBack(); true }
                 else -> if (view.isControllerFullyVisible) false else when (event.keyCode) {
-                    KeyEvent.KEYCODE_DPAD_LEFT -> { player.seekBack(); toast = "−${settings.skipSeconds}s  ${fmt(player.currentPosition)}"; true }
-                    KeyEvent.KEYCODE_DPAD_RIGHT -> { player.seekForward(); toast = "+${settings.skipSeconds}s  ${fmt(player.currentPosition)}"; true }
+                    KeyEvent.KEYCODE_DPAD_LEFT -> { scrub(-1); true }
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> { scrub(+1); true }
                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
                         if (player.isPlaying) { player.pause(); view.showController() } else player.play()
                         true
@@ -483,6 +585,10 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                 }
                 Text(labels.getOrElse(player.currentMediaItemIndex) { "" }, color = Color.White, fontSize = 16.sp, modifier = Modifier.padding(start = 14.dp))
             }
+        }
+
+        scrubTarget?.let { target ->
+            ScrubOverlay(target, player.duration, thumbs?.second, Modifier.align(Alignment.BottomCenter).padding(horizontal = if (isTv) 48.dp else 16.dp, vertical = if (isTv) 40.dp else 20.dp))
         }
 
         upNextSeconds?.let { secs ->
@@ -570,6 +676,8 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                     }
                 },
                 onTracksChosen = { audio, text -> vm.rememberTracks(request.titleId, audio, text) },
+                subOffsetMs = subOffsetMs,
+                onSubOffset = { applySubOffset(it, announce = true) },
                 modifier = Modifier.align(Alignment.CenterEnd),
             )
         }
@@ -681,6 +789,8 @@ private fun OptionsPanel(
     onIntro: (Boolean?) -> Unit,
     /** The viewer picked a track: (audio language, subtitle language or "off"); null = unchanged. */
     onTracksChosen: (String?, String?) -> Unit,
+    subOffsetMs: Long,
+    onSubOffset: (Long) -> Unit,
     modifier: Modifier,
 ) {
     val first = remember(panel) { FocusRequester() }
@@ -696,7 +806,7 @@ private fun OptionsPanel(
         Text(
             when (panel) {
                 Panel.MAIN -> "Options"; Panel.SPEED -> "Playback speed"; Panel.AUDIO -> "Audio track"; Panel.SUBS -> "Subtitles"
-                Panel.SUB_SIZE -> "Subtitle size"; Panel.ASPECT -> "Aspect ratio"; Panel.EQ -> "Equalizer"; Panel.BOOST -> "Volume boost"
+                Panel.SUB_SIZE -> "Subtitle size"; Panel.SUB_DELAY -> "Subtitle timing"; Panel.ASPECT -> "Aspect ratio"; Panel.EQ -> "Equalizer"; Panel.BOOST -> "Volume boost"
                 Panel.SLEEP -> "Sleep timer"
                 Panel.SUB_SEARCH -> "Download subtitles"
             },
@@ -710,6 +820,7 @@ private fun OptionsPanel(
                 OptionRow("Subtitles", selectedLabel(tracks, C.TRACK_TYPE_TEXT) ?: "Off") { onNavigate(Panel.SUBS) }
                 OptionRow("Download subtitles…", "From OpenSubtitles, saved next to the video") { onNavigate(Panel.SUB_SEARCH) }
                 OptionRow("Subtitle size", SUB_SIZES[tweaks.subSize].first) { onNavigate(Panel.SUB_SIZE) }
+                OptionRow("Subtitle timing", if (subOffsetMs == 0L) "In sync" else "%+.2fs".format(subOffsetMs / 1000.0)) { onNavigate(Panel.SUB_DELAY) }
                 OptionRow("Aspect ratio", ASPECTS[tweaks.aspect].first) { onNavigate(Panel.ASPECT) }
                 if (equalizer != null) OptionRow("Equalizer", if (tweaks.eqPreset < 0) "Off" else equalizer.getPresetName(tweaks.eqPreset.toShort())) { onNavigate(Panel.EQ) }
                 if (hasLoudness) OptionRow("Volume boost", BOOSTS[tweaks.boost].first) { onNavigate(Panel.BOOST) }
@@ -774,6 +885,16 @@ private fun OptionsPanel(
                         }
                     }
                 }
+            }
+            Panel.SUB_DELAY -> {
+                Text("Now: " + if (subOffsetMs == 0L) "in sync" else "%+.2fs (%s)".format(subOffsetMs / 1000.0, if (subOffsetMs > 0) "later" else "earlier"),
+                    color = Color.White, modifier = Modifier.padding(bottom = 6.dp))
+                OptionRow("Earlier by 0.25s", "Words appear too late", Modifier.firstFocus()) { onSubOffset(subOffsetMs - 250) }
+                OptionRow("Later by 0.25s", "Words appear too early") { onSubOffset(subOffsetMs + 250) }
+                OptionRow("Earlier by 1s", "") { onSubOffset(subOffsetMs - 1000) }
+                OptionRow("Later by 1s", "") { onSubOffset(subOffsetMs + 1000) }
+                OptionRow("Reset", "Back to the file's own timing") { onSubOffset(0L) }
+                Text("Remembered for this file. Works for subtitle files beside the video.", color = TextDim, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
             }
             Panel.SUB_SIZE -> SUB_SIZES.forEachIndexed { i, (name, _) ->
                 OptionRow(name, if (i == tweaks.subSize) "✓" else "", if (i == tweaks.subSize) Modifier.firstFocus() else Modifier) { tweaks.subSize = i; onNavigate(Panel.MAIN) }
@@ -888,7 +1009,7 @@ private fun preferredTracks(
     return b.build()
 }
 
-private fun mediaItem(f: VideoFile, label: String): MediaItem {
+private fun mediaItem(f: VideoFile, label: String, shifted: Map<String, android.net.Uri>? = null): MediaItem {
     val subs = f.subtitles.mapNotNull { path ->
         val mime = when (FilenameParser.extension(path)) {
             "srt" -> MimeTypes.APPLICATION_SUBRIP
@@ -899,7 +1020,7 @@ private fun mediaItem(f: VideoFile, label: String): MediaItem {
         // "Movie.en.forced.srt" → language "en", label "en forced"
         val tags = path.substringAfterLast('/').removePrefix(f.fileName.substringBeforeLast('.')).substringBeforeLast('.').trim('.', ' ', '_', '-')
         val lang = tags.split('.', '_', '-', ' ').firstOrNull { it.length in 2..3 && it.all(Char::isLetter) }
-        MediaItem.SubtitleConfiguration.Builder(SmbUri.build(f.host, f.share, path))
+        MediaItem.SubtitleConfiguration.Builder(shifted?.get(path) ?: SmbUri.build(f.host, f.share, path))
             .setMimeType(mime)
             .setLanguage(lang)
             .setLabel(tags.ifEmpty { "External" })
@@ -999,4 +1120,34 @@ private fun nightModeEffect(session: Int): android.media.audiofx.DynamicsProcess
         true, true, 0, 1f, 60f, 10f, -3f, 0f,
     ))
     return android.media.audiofx.DynamicsProcessing(0, session, config).apply { setEnabled(false) }
+}
+
+/** Scrub preview: thumbnail and time above a progress bar with the target marked. */
+@Composable
+private fun ScrubOverlay(target: Long, duration: Long, thumbs: SeekThumbnails?, modifier: Modifier) {
+    val latest by (thumbs?.latest ?: kotlinx.coroutines.flow.MutableStateFlow(null)).collectAsState()
+    val exact = thumbs?.frameFor(target)
+    // Show the exact frame when ready, else the last one made (dimmed) so the box doesn't flash empty.
+    val shown = exact ?: latest?.second
+    val isExact = exact != null || (latest?.first == thumbs?.bucketOf(target))
+    val frac = if (duration > 0) (target.toFloat() / duration).coerceIn(0f, 1f) else 0f
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxWidth()) {
+        val boxW = 240.dp
+        val x = ((maxWidth - boxW) * frac).coerceAtLeast(0.dp)
+        Column(Modifier.fillMaxWidth()) {
+            Column(Modifier.offset(x = x).width(boxW), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.width(boxW).height(boxW * 9 / 16).clip(RoundedCornerShape(6.dp)).background(Color(0xCC000000))) {
+                    if (shown != null) androidx.compose.foundation.Image(
+                        shown.asImageBitmap(), null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(), alpha = if (isExact) 1f else 0.45f,
+                    )
+                }
+                Text(fmt(target) + (if (duration > 0) "  /  ${fmt(duration)}" else ""), color = Color.White, fontSize = 16.sp,
+                    modifier = Modifier.padding(top = 6.dp).background(Color(0x99000000), RoundedCornerShape(4.dp)).padding(horizontal = 8.dp, vertical = 2.dp))
+            }
+            Box(Modifier.padding(top = 10.dp).fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(Color(0x66FFFFFF))) {
+                Box(Modifier.fillMaxWidth(frac).fillMaxHeight().background(Color(0xFFE50914)))
+            }
+        }
+    }
 }
