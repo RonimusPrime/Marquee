@@ -43,6 +43,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.stateIn
 import com.ronimus.marquee.data.forProfile
 import com.ronimus.marquee.data.Profile
@@ -1005,10 +1006,57 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun homeRowNames(): List<String> {
         val lib = library.value; val st = userState.value
         return com.ronimus.marquee.data.HomeLayout.natural(
-            Rows.build(lib, st, com.ronimus.marquee.data.HomeTab.HOME, ::hasUhdCopy, settings.value.customRows).map { it.title },
+            Rows.build(lib, st, com.ronimus.marquee.data.HomeTab.HOME, ::hasUhdCopy, settings.value.customRows,
+                becauseRows(lib, st, recommendations.value)).map { it.title },
             Rows.collections(lib, st).isNotEmpty(),
         )
     }
+
+    // --- "Because you watched …"
+
+    /** TMDB recommendations per seed (Recommendations.key → TMDB ids), kept on disk for a week. */
+    @kotlinx.serialization.Serializable
+    private data class RecCache(val ids: List<Int>, val fetchedMs: Long)
+    private val recFile = com.ronimus.marquee.data.JsonFile(
+        java.io.File(getApplication<Application>().filesDir, "recommendations.json"),
+        kotlinx.serialization.builtins.MapSerializer(kotlinx.serialization.serializer<String>(), RecCache.serializer()),
+    )
+    private val _recs = MutableStateFlow<Map<String, List<Int>>>(emptyMap())
+    val recommendations: StateFlow<Map<String, List<Int>>> = _recs.asStateFlow()
+
+    @OptIn(kotlinx.coroutines.FlowPreview::class)
+    private fun watchRecommendations() = viewModelScope.launch(Dispatchers.IO) {
+        val cache = (recFile.read() ?: emptyMap()).toMutableMap()
+        _recs.value = cache.mapValues { it.value.ids }
+        kotlinx.coroutines.flow.combine(library, userState) { lib, st -> com.ronimus.marquee.data.Recommendations.seeds(lib.titles, st) }
+            .distinctUntilChanged()
+            .debounce(2_000)
+            .collect { seeds ->
+                val tmdb = c.library.tmdbClient() ?: return@collect
+                val week = 7 * 24 * 3_600_000L
+                var changed = false
+                for (seed in seeds) {
+                    val k = com.ronimus.marquee.data.Recommendations.key(seed)
+                    if (cache[k]?.let { System.currentTimeMillis() - it.fetchedMs < week } == true) continue
+                    val ids = runCatching { tmdb.recommendations(seed.meta!!.tmdbId, seed is Show) }.getOrNull() ?: continue
+                    cache[k] = RecCache(ids, System.currentTimeMillis())
+                    changed = true
+                }
+                if (changed) {
+                    // Keep the file small: only the 30 most recently fetched seeds.
+                    val keep = cache.entries.sortedByDescending { it.value.fetchedMs }.take(30).associate { it.key to it.value }
+                    cache.clear(); cache.putAll(keep)
+                    runCatching { recFile.write(keep) }
+                    _recs.value = keep.mapValues { it.value.ids }
+                }
+            }
+    }
+
+    init { watchRecommendations() }
+
+    /** The "Because you watched …" rows for Home, from the profile's library and progress. */
+    fun becauseRows(lib: com.ronimus.marquee.model.Library, st: com.ronimus.marquee.model.UserState, recs: Map<String, List<Int>>) =
+        com.ronimus.marquee.data.Recommendations.rows(com.ronimus.marquee.data.Recommendations.seeds(lib.titles, st), recs, lib.titles, st)
 
     // --- custom rows
 

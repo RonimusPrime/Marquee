@@ -55,6 +55,8 @@ object Rows {
         library: Library, state: UserState, tab: HomeTab, isUhd: (Movie) -> Boolean = { false },
         /** The user's own rule-based rows (Home only). */
         custom: List<CustomRow> = emptyList(),
+        /** "Because you watched …" rows, already built (Home only). */
+        because: List<Row> = emptyList(),
     ): List<Row> {
         val pool: List<Title> = when (tab) {
             HomeTab.HOME, HomeTab.MY_LIST -> library.titles
@@ -79,6 +81,7 @@ object Rows {
             if (shows.isNotEmpty()) rows += Row("TV Shows · New Episodes", shows.sortedByDescending { it.addedMs }.take(ROW_LIMIT))
             topRated(movies)?.let { rows += Row("Top Rated Movies", it) }
             topRated(shows)?.let { rows += Row("Top Rated TV", it) }
+            rows += because
             // Smart rows: off until switched on in Settings → Home rows (see HomeLayout.isOptIn).
             fun byRating(list: List<Title>) = list.sortedWith(compareByDescending<Title> { it.meta?.rating ?: 0.0 }.thenBy { sortKey(it.displayTitle) })
             movies.filter { m -> m.allFiles.none { state.progress[it.key] != null } }

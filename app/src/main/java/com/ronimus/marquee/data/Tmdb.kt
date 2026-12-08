@@ -93,6 +93,19 @@ class Tmdb(private val http: OkHttpClient, private val key: String) {
             .sortedByDescending { scoreHit(it.name, it.firstAir, it.votes, query, year, it.language) }
             .map { Candidate(it.id, it.name, it.firstAir?.take(4)?.toIntOrNull(), image(it.poster, "w185"), it.overview) }
 
+    /**
+     * TMDB ids recommended for a film or show: its "recommendations" (two pages), then "similar" to
+     * fill out. Most relevant first.
+     */
+    fun recommendations(id: Int, isShow: Boolean): List<Int> {
+        val base = if (isShow) "tv" else "movie"
+        fun page(kind: String, p: Int): List<Int> = runCatching {
+            if (isShow) get<Page<TvHit>>("$base/$id/$kind", "page" to p.toString()).results.map { it.id }
+            else get<Page<MovieHit>>("$base/$id/$kind", "page" to p.toString()).results.map { it.id }
+        }.getOrDefault(emptyList())
+        return (page("recommendations", 1) + page("recommendations", 2) + page("similar", 1)).distinct()
+    }
+
     fun movieById(id: Int): Meta = get<Details>("movie/$id").toMeta()
     fun showById(id: Int): Meta = get<Details>("tv/$id").toMeta()
 
