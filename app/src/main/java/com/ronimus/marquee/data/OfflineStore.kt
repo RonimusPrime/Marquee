@@ -207,6 +207,28 @@ class OfflineStore(
 
     fun removeAll() = _items.value.keys.toList().forEach(::remove)
 
+    /**
+     * The NAS share was renamed: file keys ("share/path") and the source of each download follow,
+     * so finished copies keep playing and unfinished ones resume from the new share.
+     */
+    fun migrateShare(oldShare: String, newShare: String) {
+        val from = oldShare.lowercase() + "/"
+        val to = newShare.lowercase() + "/"
+        if (from == to) return
+        _items.update { m ->
+            m.values.associate { i ->
+                if (i.key.startsWith(from) && i.share.equals(oldShare, true)) {
+                    val moved = i.copy(key = to + i.key.removePrefix(from), share = newShare)
+                    moved.key to moved
+                } else i.key to i
+            }
+        }
+        _status.update { st -> st.mapKeys { (k, _) -> if (k.startsWith(from)) to + k.removePrefix(from) else k } }
+        persist()
+        // A download under way stops when its old key disappears; queue the unfinished ones again (they resume).
+        _items.value.values.filter { !it.done && it.key.startsWith(to) }.forEach { queue.trySend(it.key) }
+    }
+
     // --- the work
 
     private suspend fun download(start: Item) {

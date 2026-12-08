@@ -146,6 +146,16 @@ fun SettingsScreen(vm: AppViewModel) {
             }
         }
 
+        if (onTv) {
+            item { Header("Phones and tablets") }
+            item {
+                SettingRow(
+                    "Control from a phone or tablet",
+                    "On the tablet: Settings → TV remote, or Play on TV on any film. " +
+                        (vm.tvAddress()?.let { "If it can't find this TV, type its address: $it" } ?: "This TV's address isn't available (not on a network?)."),
+                ) {}
+            }
+        }
         if (!onTv) {
             item { Header("TV") }
             item { SettingRow("TV remote", "Control Marquee on your TV from here. Pair once with a code shown on the TV.") { pickingTv = true } }

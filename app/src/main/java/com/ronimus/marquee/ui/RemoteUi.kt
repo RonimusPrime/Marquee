@@ -50,6 +50,8 @@ fun TvPicker(vm: AppViewModel, title: String, onReady: suspend (RemoteLink.Devic
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var pairing by remember { mutableStateOf<RemoteLink.Device?>(null) }
+    var typing by remember { mutableStateOf(false) }
+    var address by remember { mutableStateOf("") }
 
     fun use(d: RemoteLink.Device) = scope.launch {
         busy = true; error = null
@@ -71,7 +73,25 @@ fun TvPicker(vm: AppViewModel, title: String, onReady: suspend (RemoteLink.Devic
         }
     }
 
-    if (pairing == null) AlertDialog(
+    if (typing) AlertDialog(
+        onDismissRequest = { typing = false },
+        title = { Text("TV's address") },
+        text = {
+            Column {
+                Text("On the TV, open Marquee → Settings → TV and read the address shown there, for example 192.168.50.20:${RemoteLink.PORT}.", color = TextDim, fontSize = 13.sp)
+                androidx.compose.material3.TextField(address, { address = it.trim().take(40) }, singleLine = true, placeholder = { Text("192.168.50.20:${RemoteLink.PORT}") },
+                    modifier = Modifier.padding(top = 10.dp))
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val host = address.substringBefore(':')
+                val port = address.substringAfter(':', "").toIntOrNull() ?: RemoteLink.PORT
+                if (host.isNotBlank()) { typing = false; use(RemoteLink.Device("TV at $host", host, port)) }
+            }) { Text("Connect") }
+        },
+        dismissButton = { TextButton(onClick = { typing = false }) { Text("Cancel") } },
+    ) else if (pairing == null) AlertDialog(
         onDismissRequest = onClose,
         title = { Text(title) },
         text = {
@@ -87,6 +107,9 @@ fun TvPicker(vm: AppViewModel, title: String, onReady: suspend (RemoteLink.Devic
                     TextButton(onClick = { if (!busy) use(d) }, modifier = Modifier.fillMaxWidth()) {
                         Text("📺  ${d.name}", modifier = Modifier.fillMaxWidth(), fontSize = 16.sp)
                     }
+                }
+                TextButton(onClick = { typing = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Type the TV's address instead…", modifier = Modifier.fillMaxWidth(), fontSize = 14.sp, color = TextDim)
                 }
                 if (busy) Text("Connecting…", color = TextDim, fontSize = 13.sp)
                 error?.let { Text(it, color = Color(0xFFFF8A80), fontSize = 13.sp) }
@@ -186,7 +209,13 @@ fun RemoteScreen(vm: AppViewModel, device: RemoteLink.Device) {
                 RemoteKey("+5 min") { send("seekBy", 300_000) }
             }
             Spacer(Modifier.height(18.dp))
-            TextButton(onClick = { send("stop") }) { Text("Stop on TV", color = Color(0xFFFF8A80)) }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                TextButton(onClick = {
+                    val t = token ?: return@TextButton
+                    scope.launch { runCatching { vm.continueHere(device, t, n) }.onFailure { error = it.message } }
+                }) { Text("Watch here instead") }
+                TextButton(onClick = { send("stop") }) { Text("Stop on TV", color = Color(0xFFFF8A80)) }
+            }
         }
         error?.let { Text(it, color = Color(0xFFFF8A80), fontSize = 13.sp, modifier = Modifier.padding(top = 12.dp), textAlign = TextAlign.Center) }
         Spacer(Modifier.weight(1f))

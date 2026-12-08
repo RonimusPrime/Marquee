@@ -69,6 +69,18 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: bash .github/smoke.sh out/marquee-${{ env.MARQUEE_VERSION_NAME }}.apk
 
+      # The same on an Android TV 11 emulator, since the Shield is the main device (TV layout, the
+      # remote-control server and the screensaver only start there).
+      - name: Launch smoke test (Android TV)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          arch: x86
+          target: android-tv
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash .github/smoke.sh out/marquee-${{ env.MARQUEE_VERSION_NAME }}.apk
+
       - uses: actions/upload-artifact@v4
         with:
           name: marquee-apk

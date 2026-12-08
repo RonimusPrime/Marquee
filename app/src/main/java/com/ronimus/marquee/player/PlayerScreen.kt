@@ -512,6 +512,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
             container.remote.nowPlaying.value = com.ronimus.marquee.data.RemoteLink.NowPlaying(
                 active = true, titleId = request.titleId, label = labels.getOrElse(player.currentMediaItemIndex) { title.displayTitle },
                 positionMs = player.currentPosition, durationMs = player.duration.takeIf { it > 0 } ?: 0, playing = player.isPlaying,
+                fileKey = queue.getOrNull(player.currentMediaItemIndex)?.key.orEmpty(), isEpisode = title is Show && !isExtra,
             )
             delay(1_000)
         }

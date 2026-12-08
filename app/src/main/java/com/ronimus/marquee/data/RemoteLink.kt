@@ -53,6 +53,8 @@ class RemoteLink(
     @Serializable data class NowPlaying(
         val active: Boolean = false, val titleId: String = "", val label: String = "",
         val positionMs: Long = 0, val durationMs: Long = 0, val playing: Boolean = false,
+        /** The file playing (for shows: which episode), so a tablet can carry on from the same spot. */
+        val fileKey: String = "", val isEpisode: Boolean = false,
     )
     @Serializable private data class Reply(val ok: Boolean, val message: String = "")
 
@@ -84,6 +86,15 @@ class RemoteLink(
 
     fun cancelPairing() { _pairPrompt.value = null }
 
+    /** This TV's address on the home network ("192.168.50.20:47800"), for typing into a tablet; null if unknown. */
+    fun address(): String? {
+        val port = server?.localPort ?: return null
+        val cm = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return null
+        val ip = cm.getLinkProperties(cm.activeNetwork)?.linkAddresses
+            ?.map { it.address }?.firstOrNull { it is java.net.Inet4Address && !it.isLoopbackAddress }?.hostAddress ?: return null
+        return "$ip:$port"
+    }
+
     @Volatile private var server: ServerSocket? = null
     private var registration: NsdManager.RegistrationListener? = null
     private val random = SecureRandom()
@@ -92,7 +103,9 @@ class RemoteLink(
     fun startServer() {
         if (server != null) return
         scope.launch(Dispatchers.IO) {
-            val s = runCatching { ServerSocket(0) }.getOrElse { Log.w(TAG, "no server socket", it); return@launch }
+            // A fixed port, so the TV's address can be typed in when discovery is blocked; any port if it's taken.
+            val s = runCatching { ServerSocket(PORT) }.recoverCatching { ServerSocket(0) }
+                .getOrElse { Log.w(TAG, "no server socket", it); return@launch }
             server = s
             advertise(s.localPort)
             while (!s.isClosed) {
@@ -326,6 +339,7 @@ class RemoteLink(
         private const val TAG = "RemoteLink"
         private const val SERVICE_TYPE = "_marquee._tcp."
         private const val PAIR_WINDOW_MS = 120_000L
+        const val PORT = 47800
 
         fun hash(token: String): String =
             MessageDigest.getInstance("SHA-256").digest(token.toByteArray()).joinToString("") { "%02x".format(it) }

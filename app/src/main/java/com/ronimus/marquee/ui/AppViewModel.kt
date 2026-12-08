@@ -936,6 +936,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun removeDownload(key: String) = c.offline.remove(key)
+
+    /** TV side: this TV's address for typing into a tablet. */
+    fun tvAddress(): String? = c.remote.address()
     fun removeAllDownloads() = c.offline.removeAll()
 
     // --- profiles
@@ -1074,6 +1077,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun playOnTv(d: com.ronimus.marquee.data.RemoteLink.Device, token: String, title: Title) {
         c.remote.play(d, token, com.ronimus.marquee.data.RemoteLink.Play(title.id))
         navigate(Screen.Remote(d))
+    }
+
+    /** Stops [now] on the TV and carries on here from the same spot, in the built-in player. */
+    suspend fun continueHere(d: com.ronimus.marquee.data.RemoteLink.Device, token: String, now: com.ronimus.marquee.data.RemoteLink.NowPlaying) {
+        if (library.value.find(now.titleId) == null) { showMessage("This profile doesn't have that title"); return }
+        runCatching { c.remote.control(d, token, com.ronimus.marquee.data.RemoteLink.Control("stop")) }
+        back()
+        start(
+            PlayRequest(now.titleId, now.fileKey.takeIf { now.isEpisode && it.isNotEmpty() }, (now.positionMs - 3_000).coerceAtLeast(0)),
+            PlayerOption(PlayerChoice.BUILT_IN), reason = null,
+        )
     }
 
     /** TV side: a paired tablet asked to play something. Same as choosing it here. */
@@ -1241,6 +1255,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (before != null && before.type == SourceType.SMB && before.host.equals(source.host, true) && !before.share.equals(source.share, true) &&
             settings.value.sources.none { it.id != source.id && it.share.equals(before.share, true) }) {
             c.userState.migrateShare(before.share, source.share)
+            c.offline.migrateShare(before.share, source.share)
         }
         c.settings.update { s ->
             val others = s.sources.filterNot { it.id == source.id }
@@ -1282,6 +1297,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val old = fix.source.share
         val host = fix.source.host
         c.userState.migrateShare(old, newShare)
+        c.offline.migrateShare(old, newShare)
         c.settings.update { s ->
             s.copy(sources = s.sources.map {
                 if (it.type == SourceType.SMB && it.host.equals(host, true) && it.share.equals(old, true)) it.copy(share = newShare) else it
