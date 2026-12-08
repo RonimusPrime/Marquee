@@ -41,11 +41,15 @@ class SeekThumbnails(private val fs: MediaFs, private val file: VideoFile) : Aut
         scope.launch {
             for (bucket in requests) {
                 if (broken) continue
-                cache.get(bucket)?.let { _latest.value = bucket to it; continue }
-                val bmp = runCatching { frameAt(bucket) }.onFailure {
-                    Log.w(TAG, "thumbnail failed at $bucket for ${file.path}", it)
+                val cached = cache.get(bucket)
+                if (cached != null) { _latest.value = bucket to cached; continue }
+                val bmp = try {
+                    frameAt(bucket)
+                } catch (e: Exception) {
+                    Log.w(TAG, "thumbnail failed at $bucket for ${file.path}", e)
                     broken = true // an unreadable file won't get better: stop trying
-                }.getOrNull() ?: continue
+                    null
+                } ?: continue
                 cache.put(bucket, bmp)
                 _latest.value = bucket to bmp
             }
