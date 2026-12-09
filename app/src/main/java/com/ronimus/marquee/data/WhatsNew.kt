@@ -8,6 +8,9 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(116, listOf(
+            "If the NAS doesn't answer (asleep, off, or you're away from home), Home shows a banner saying so, and it clears by itself once the NAS is back. Check now looks again straight away.",
+        )),
         Entry(115, listOf(
             "What's new: this screen appears once after each update, listing what changed since the version you had. Settings → About → What's new shows it again.",
         )),

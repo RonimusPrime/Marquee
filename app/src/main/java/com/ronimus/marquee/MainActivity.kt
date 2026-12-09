@@ -187,6 +187,7 @@ class MainActivity : ComponentActivity() {
                         container.watcher.stopAll()
                     }
                 }
+                launch { vm.monitorNas() }
                 launch {
                     try {
                         remote.commands.collect { cmd ->

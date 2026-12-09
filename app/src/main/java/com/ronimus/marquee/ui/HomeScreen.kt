@@ -167,6 +167,8 @@ fun HomeScreen(vm: AppViewModel, tab: HomeTab) {
     @Composable
     fun Body() {
         Column(Modifier.fillMaxSize()) {
+            val down by vm.nasDown.collectAsState()
+            if (down.isNotEmpty()) NasDownBanner(down, hasDownloads = !isTv) { vm.recheckNas() }
             if (tab != HomeTab.HOME) {
                 LibraryToolbar(
                     mode = mode, genre = genre, sort = sort, watch = watch, count = titles.size,
@@ -639,6 +641,29 @@ private fun TvHeroTextContent(title: Title?, state: UserState, height: androidx.
             title.meta?.overview?.takeIf { it.isNotBlank() }?.let {
                 Text(it, color = Color.White, fontSize = 14.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
             }
+        }
+    }
+}
+
+
+/** Shown while the NAS doesn't answer: why films won't play, and a way to check again. */
+@Composable
+private fun NasDownBanner(hosts: List<String>, hasDownloads: Boolean, onRetry: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp).background(Color(0xFF5A1A1A), RoundedCornerShape(8.dp)).padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("Can't reach your NAS (${hosts.joinToString()})", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            Text(
+                "It may be asleep, off, or this device is off the home network. Films on it won't play until it's back" +
+                    (if (hasDownloads) "; downloaded ones still will." else ". Checking again every few seconds."),
+                color = Color(0xFFEEDDDD), fontSize = 12.sp,
+            )
+        }
+        Focusable(onClick = onRetry, shape = RoundedCornerShape(16.dp), focusScale = 1.05f) { focused ->
+            Text("Check now", color = if (focused) Color.Black else Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.background(if (focused) Color.White else Color(0x33FFFFFF)).padding(horizontal = 12.dp, vertical = 6.dp))
         }
     }
 }

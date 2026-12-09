@@ -607,6 +607,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         tidyPrefs.edit().putStringSet("handled", (tidyHandled() + ids).toSet()).apply()
     }
 
+    // --- NAS reachability: a quick TCP check of port 445 while Marquee is on screen, so a NAS that's
+    // asleep or off shows as a banner instead of every film failing after a long timeout.
+    private val _nasDown = MutableStateFlow<List<String>>(emptyList())
+    val nasDown: StateFlow<List<String>> = _nasDown.asStateFlow()
+    private val nasRecheck = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+
+    private fun nasHosts(): List<String> =
+        settings.value.sources.filter { it.type == com.ronimus.marquee.model.SourceType.SMB }.map { it.host }.filter { it.isNotBlank() }.distinct()
+
+    private suspend fun probeNas(): List<String> = withContext(Dispatchers.IO) {
+        nasHosts().filter { host ->
+            // Two tries: one dropped SYN on Wi-Fi shouldn't raise the banner.
+            (1..2).none {
+                runCatching { java.net.Socket().use { s -> s.connect(java.net.InetSocketAddress(host, 445), 2_500) } }.isSuccess
+            }
+        }
+    }
+
+    /** Runs while the app is on screen (called from MainActivity's started scope). */
+    suspend fun monitorNas() {
+        while (true) {
+            _nasDown.value = probeNas()
+            // Down: look again soon so the banner clears quickly once it wakes up.
+            kotlinx.coroutines.withTimeoutOrNull(if (_nasDown.value.isEmpty()) 60_000L else 10_000L) { nasRecheck.receive() }
+        }
+    }
+
+    fun recheckNas() { nasRecheck.trySend(Unit) }
+
     // --- What's new after an update (shown once), and from Settings → About.
     private val _whatsNew = MutableStateFlow<List<com.ronimus.marquee.data.WhatsNew.Entry>>(emptyList())
     val whatsNew: StateFlow<List<com.ronimus.marquee.data.WhatsNew.Entry>> = _whatsNew.asStateFlow()
