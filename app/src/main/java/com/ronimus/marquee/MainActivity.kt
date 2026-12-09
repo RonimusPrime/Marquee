@@ -430,8 +430,12 @@ class MainActivity : ComponentActivity() {
 
     private fun handleDeepLink(intent: android.content.Intent?) {
         val data = intent?.data ?: return
-        if (data.scheme == "marquee" && data.host == "play") {
-            vm.openFromLauncher(data)
+        if (data.scheme == "marquee" && data.host in setOf("play", "details", "home")) {
+            when (data.host) {
+                "play" -> vm.openFromLauncher(data)
+                "details" -> vm.openDetailsFromLauncher(data)
+                else -> vm.goHome()
+            }
             intent.data = null // don't replay on configuration changes
         }
     }

@@ -159,6 +159,14 @@ fun SettingsScreen(vm: AppViewModel) {
                 ) {}
             }
         }
+        if (onTv) {
+            item { Header("TV home screen") }
+            item {
+                SettingRow("Marquee row on the home screen", if (settings.homeChannel) "On: \"Marquee · Recently added\" with your 20 newest titles. Move or hide it with the home screen's own Customize channels." else "Off") {
+                    vm.updateSettings { it.copy(homeChannel = !it.homeChannel) }
+                }
+            }
+        }
         if (!onTv) {
             item { Header("TV") }
             item { SettingRow("TV remote", "Control Marquee on your TV from here. Pair once with a code shown on the TV.") { pickingTv = true } }

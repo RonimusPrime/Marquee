@@ -66,6 +66,7 @@ class MarqueeApp : Application(), ImageLoaderFactory {
         container = AppContainer(this)
         ArtworkWarmer(this, container).start()
         com.ronimus.marquee.data.WatchNext(this, container.library, container.userState).start(container.scope)
+        com.ronimus.marquee.data.HomeChannel(this, container.library, container.userState, container.settings).start(container.scope)
     }
 
     /**

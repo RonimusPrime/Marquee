@@ -1461,6 +1461,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun dismissPrompt() { _prompt.value = null }
 
+    /** marquee://details?title=… from the "Recently added" row on the TV home screen. */
+    fun openDetailsFromLauncher(uri: android.net.Uri) {
+        val titleId = uri.getQueryParameter("title") ?: return
+        val t = library.value.find(titleId)
+        _backStack.value = if (t != null) listOf(Screen.Home(), Screen.Details(t.id)) else listOf(Screen.Home())
+    }
+
     /** marquee://play?title=…&key=… from the TV home screen: resume that title (or episode) directly. */
     fun openFromLauncher(uri: android.net.Uri) {
         val titleId = uri.getQueryParameter("title") ?: return

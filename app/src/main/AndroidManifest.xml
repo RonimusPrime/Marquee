@@ -75,6 +75,8 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="marquee" android:host="play" />
+                <data android:scheme="marquee" android:host="details" />
+                <data android:scheme="marquee" android:host="home" />
             </intent-filter>
         </activity>
 
