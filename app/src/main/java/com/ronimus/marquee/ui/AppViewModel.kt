@@ -375,6 +375,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun toggleFavorite(titleId: String) = c.userState.toggleFavorite(titleId)
 
+    /** The quick-actions menu (hold OK on a poster). */
+    private val _titleMenu = MutableStateFlow<Title?>(null)
+    val titleMenu: StateFlow<Title?> = _titleMenu.asStateFlow()
+    fun openTitleMenu(t: Title) { _titleMenu.value = t }
+    fun closeTitleMenu() { _titleMenu.value = null }
+
     fun createCollection(name: String, firstTitleId: String?) = c.userState.createCollection(name, firstTitleId)
     fun toggleInCollection(collectionId: String, titleId: String) = c.userState.toggleInCollection(collectionId, titleId)
     fun renameCollection(collectionId: String, name: String) = c.userState.renameCollection(collectionId, name)

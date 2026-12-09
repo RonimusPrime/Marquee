@@ -233,6 +233,7 @@ class MainActivity : ComponentActivity() {
                 CompositionLocalProvider(
                     LocalIsTv provides isTv,
                     com.ronimus.marquee.ui.LocalFirstSeen provides firstSeen,
+                    com.ronimus.marquee.ui.LocalTitleMenu provides vm::openTitleMenu,
                     androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides
                         (if (isTv) com.ronimus.marquee.ui.SmoothBringIntoView else androidx.compose.foundation.gestures.LocalBringIntoViewSpec.current),
                 ) {
@@ -342,6 +343,8 @@ class MainActivity : ComponentActivity() {
                             dismissButton = { androidx.compose.material3.TextButton(onClick = { vm.dismissShareFix() }) { androidx.compose.material3.Text("Not now") } },
                         )
                     }
+                    val titleMenu by vm.titleMenu.collectAsState()
+                    titleMenu?.let { t -> com.ronimus.marquee.ui.TitleMenu(vm, t) }
                     val picking by vm.profilePicker.collectAsState()
                     if (picking && stack.last() !is Screen.Player) com.ronimus.marquee.ui.ProfilePickerDialog(vm)
 

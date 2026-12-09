@@ -4,6 +4,10 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Box
@@ -98,6 +102,9 @@ val LocalIsTv = staticCompositionLocalOf { false }
 /** First-seen time per file key (see LibraryRepository.firstSeen), for the NEW badge. */
 val LocalFirstSeen = androidx.compose.runtime.compositionLocalOf<Map<String, Long>> { emptyMap() }
 
+/** Opens the quick-actions menu for a title (hold OK on the remote, or long-press on touch). Null = none. */
+val LocalTitleMenu = androidx.compose.runtime.staticCompositionLocalOf<((Title) -> Unit)?> { null }
+
 /** Unwatched and added to the library in the last 7 days. */
 fun isNewTitle(t: Title, seen: Map<String, Long>, watched: Boolean): Boolean {
     if (watched) return false
@@ -136,9 +143,26 @@ fun Focusable(
     shape: RoundedCornerShape = RoundedCornerShape(8.dp),
     focusScale: Float = 1.06f,
     onFocused: (() -> Unit)? = null,
+    /** Hold OK on the remote, or long-press on touch. */
+    onLongClick: (() -> Unit)? = null,
     content: @Composable (focused: Boolean) -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
+    // Remote: OK held past its first auto-repeat is a long press; the release that follows mustn't click.
+    var longPressed by remember { mutableStateOf(false) }
+    val keyLongPress = if (onLongClick == null) Modifier else Modifier.onPreviewKeyEvent { e ->
+        val ok = e.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER || e.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_ENTER
+        if (!ok) return@onPreviewKeyEvent false
+        when (e.nativeKeyEvent.action) {
+            android.view.KeyEvent.ACTION_DOWN -> when {
+                e.nativeKeyEvent.repeatCount == 0 -> { longPressed = false; false }
+                !longPressed -> { longPressed = true; onLongClick(); true }
+                else -> true
+            }
+            android.view.KeyEvent.ACTION_UP -> if (longPressed) { longPressed = false; true } else false
+            else -> false
+        }
+    }
     val focused by interaction.collectIsFocusedAsState()
     val scale by animateFloatAsState(if (focused) focusScale else 1f,
         androidx.compose.animation.core.spring(dampingRatio = 0.85f, stiffness = 500f), label = "focusScale")
@@ -148,7 +172,11 @@ fun Focusable(
             .clip(shape)
             .then(if (focused) Modifier.border(3.dp, Color.White, shape) else Modifier)
             .onFocusChanged { if (it.isFocused) onFocused?.invoke() }
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+            .then(keyLongPress)
+            .then(
+                if (onLongClick == null) Modifier.clickable(interactionSource = interaction, indication = null, onClick = onClick)
+                else Modifier.combinedClickable(interactionSource = interaction, indication = null, onClick = onClick, onLongClick = onLongClick),
+            ),
     ) { content(focused) }
 }
 
@@ -163,7 +191,8 @@ fun PosterCard(
     watched: Boolean = false,
 ) {
     Column(modifier.width(width)) {
-        Focusable(onClick = onClick, onFocused = onFocused, modifier = Modifier.width(width).height(width * 1.5f)) {
+        val menu = LocalTitleMenu.current
+        Focusable(onClick = onClick, onFocused = onFocused, onLongClick = menu?.let { m -> { m(title) } }, modifier = Modifier.width(width).height(width * 1.5f)) {
             Box(Modifier.fillMaxSize().background(SurfaceRaised)) {
                 // Cards are small: TMDB's w342 loads ~2× faster than the stored w500.
                 val poster = title.posterUrl?.let(com.ronimus.marquee.ArtworkWarmer::cardUrl)
