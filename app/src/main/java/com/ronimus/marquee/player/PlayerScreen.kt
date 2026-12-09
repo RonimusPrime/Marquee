@@ -842,7 +842,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                 player, stats, audioOut,
                 source = f?.let { if (container.offline.localVideoUri(it.key) != null) "Downloaded copy" else "NAS · ${it.share}" } ?: "",
                 fileName = f?.fileName ?: "", fileSize = f?.size ?: 0L,
-                @Suppress("DEPRECATION") display = { activity.windowManager.defaultDisplay?.mode },
+                display = { displayMode(activity) },
                 modifier = Modifier.align(Alignment.TopStart).padding(if (isTv) 32.dp else 12.dp),
             )
         }
@@ -1604,3 +1604,7 @@ private fun playbackInfoLines(
     add("Buffer: %.1f s ahead".format(player.totalBufferedDuration / 1000.0) + " · read ${mbps(stats.lastReadBps)} · estimate ${mbps(stats.bandwidth)}")
     mode?.let { add("Display: ${it.physicalWidth}×${it.physicalHeight} @ %.3f Hz".format(it.refreshRate)) }
 }
+
+/** The display's current mode; Activity.getDisplay needs API 30, so this uses the older call. */
+@Suppress("DEPRECATION")
+private fun displayMode(activity: android.app.Activity): android.view.Display.Mode? = activity.windowManager.defaultDisplay?.mode
