@@ -1,0 +1,37 @@
+# Baseline profile: code ART compiles ahead of time when Marquee is installed, instead of
+# interpreting it until a background compile days later. Every update starts that over, so with
+# frequent updates this is what keeps start-up, Home scrolling and playback start quick.
+# Library profiles (Compose, etc.) are merged in by AGP; these rules add Marquee's own code and the
+# libraries on its hot paths. Wildcards: ** matches any classes/methods; H = hot, S = startup, P = post-startup.
+
+# Marquee itself: screens, view model, library, rows, player.
+HSPLcom/ronimus/marquee/**->**(**)**
+Lcom/ronimus/marquee/**;
+
+# Playback: ExoPlayer core, common types and the UI around it.
+HSPLandroidx/media3/exoplayer/**->**(**)**
+Landroidx/media3/exoplayer/**;
+HSPLandroidx/media3/common/**->**(**)**
+Landroidx/media3/common/**;
+HSPLandroidx/media3/ui/**->**(**)**
+Landroidx/media3/ui/**;
+
+# Reading from the NAS (SMB) on every play and scan.
+HSPLcom/hierynomus/smbj/**->**(**)**
+Lcom/hierynomus/smbj/**;
+HSPLcom/hierynomus/mssmb2/**->**(**)**
+Lcom/hierynomus/mssmb2/**;
+
+# Coroutines, JSON (library and state files), images.
+HSPLkotlinx/coroutines/**->**(**)**
+Lkotlinx/coroutines/**;
+HSPLkotlinx/serialization/**->**(**)**
+Lkotlinx/serialization/**;
+HSPLcoil/**->**(**)**
+Lcoil/**;
+
+# Compose: the library ships its own profile; these make sure lists and focus are fully covered.
+HSPLandroidx/compose/foundation/lazy/**->**(**)**
+Landroidx/compose/foundation/lazy/**;
+HSPLandroidx/compose/ui/focus/**->**(**)**
+Landroidx/compose/ui/focus/**;
