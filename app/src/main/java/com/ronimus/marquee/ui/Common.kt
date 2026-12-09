@@ -102,6 +102,22 @@ val LocalIsTv = staticCompositionLocalOf { false }
 /** First-seen time per file key (see LibraryRepository.firstSeen), for the NEW badge. */
 val LocalFirstSeen = androidx.compose.runtime.compositionLocalOf<Map<String, Long>> { emptyMap() }
 
+/**
+ * For menus opened by holding OK: the held button's repeats and release reach the menu too. This
+ * ignores OK until a fresh press, so it can't "click" the first option.
+ */
+@Composable
+fun Modifier.ignoreHeldOk(): Modifier {
+    var armed by remember { mutableStateOf(false) }
+    return this.onPreviewKeyEvent { e ->
+        val k = e.nativeKeyEvent
+        val ok = k.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER || k.keyCode == android.view.KeyEvent.KEYCODE_ENTER
+        if (!ok || armed) false
+        else if (k.action == android.view.KeyEvent.ACTION_DOWN && k.repeatCount == 0) { armed = true; false }
+        else true
+    }
+}
+
 /** Opens the quick-actions menu for a title (hold OK on the remote, or long-press on touch). Null = none. */
 val LocalTitleMenu = androidx.compose.runtime.staticCompositionLocalOf<((Title) -> Unit)?> { null }
 

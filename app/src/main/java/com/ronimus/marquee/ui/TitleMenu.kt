@@ -40,17 +40,8 @@ fun TitleMenu(vm: AppViewModel, title: Title) {
     val first = remember { FocusRequester() }
     fun close() = vm.closeTitleMenu()
 
-    // The OK button that opened this menu is usually still held: its repeats and its release arrive
-    // here. Ignore OK until a fresh press, or the held button would "click" the first option.
-    var armed by remember { mutableStateOf(false) }
     Dialog(onDismissRequest = ::close) {
-        Column(Modifier.onPreviewKeyEvent { e ->
-            val k = e.nativeKeyEvent
-            val ok = k.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER || k.keyCode == android.view.KeyEvent.KEYCODE_ENTER
-            if (!ok || armed) false
-            else if (k.action == android.view.KeyEvent.ACTION_DOWN && k.repeatCount == 0) { armed = true; false }
-            else true
-        }.width(420.dp).background(Color(0xFF1C1C1C), RoundedCornerShape(12.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.ignoreHeldOk().width(420.dp).background(Color(0xFF1C1C1C), RoundedCornerShape(12.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(title.displayTitle + (title.displayYear?.let { " ($it)" } ?: ""), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 6.dp))
             val playLabel = when {
                 title is Show && target.episode != null -> (if (target.startMs > 0) "Resume " else "Play ") + target.episode.code
@@ -58,6 +49,7 @@ fun TitleMenu(vm: AppViewModel, title: Title) {
                 else -> "Play"
             }
             SettingRow(playLabel, "", Modifier.focusRequester(first)) { close(); vm.play(title) }
+            if (target.startMs > 0) SettingRow("Play from the beginning", "") { close(); vm.play(title, episode = target.episode, fromStart = true) }
             SettingRow("Details", "") { close(); vm.navigate(Screen.Details(title.id)) }
             SettingRow(if (watched) "Mark unwatched" else "Mark watched", if (title is Show) "Every episode" else "") { close(); vm.setWatched(title, !watched) }
             SettingRow(if (state.isFavorite(title.id)) "Remove from My List" else "Add to My List", "") { close(); vm.toggleFavorite(title.id) }

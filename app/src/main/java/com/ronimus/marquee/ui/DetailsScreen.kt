@@ -111,6 +111,7 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val collection = remember(title, library, state) { Rows.collectionOf(title, library, state) }
     val show = title as? Show
+    var episodeMenu by remember(titleId) { mutableStateOf<Episode?>(null) }
     var catchUp by remember(titleId) { mutableStateOf<Pair<Episode, List<Episode>>?>(null) }
     var season by remember(titleId) { mutableIntStateOf(target.episode?.season ?: show?.seasons?.firstOrNull() ?: 1) }
 
@@ -312,6 +313,7 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
                             }
                         },
                         download = if (isTv) null else ({ EpisodeDownloadButton(vm, show, ep.file) }),
+                        onMenu = { episodeMenu = ep },
                     )
                 }
             }
@@ -333,6 +335,25 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
     if (fixing) FixMatchDialog(vm, title) { fixing = false }
     if (collecting) AddToCollectionDialog(vm, title.id, state) { collecting = false }
     if (missingOpen && title is Show) MissingEpisodesDialog(vm, title) { missingOpen = false }
+    val menuShow = title as? Show
+    if (menuShow != null) episodeMenu?.let { ep ->
+        val p = state.progress[ep.file.key]
+        val idx = menuShow.episodes.indexOf(ep)
+        val upTo = menuShow.episodes.take(idx + 1).filter { it.season > 0 || it == ep }
+        val fromHere = menuShow.episodes.drop(idx)
+        androidx.compose.ui.window.Dialog(onDismissRequest = { episodeMenu = null }) {
+            val menuFirst = remember { FocusRequester() }
+            Column(Modifier.ignoreHeldOk().width(440.dp).background(Color(0xFF1C1C1C), RoundedCornerShape(12.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("${ep.code}" + (ep.name?.let { " · $it" } ?: ""), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 6.dp))
+                SettingRow(if (p?.inProgress == true) "Resume" else "Play", "", Modifier.focusRequester(menuFirst)) { episodeMenu = null; vm.play(menuShow, episode = ep) }
+                if (p?.inProgress == true) SettingRow("Play from the beginning", "") { episodeMenu = null; vm.play(menuShow, episode = ep, fromStart = true) }
+                SettingRow(if (p?.watched == true) "Mark unwatched" else "Mark watched", "Just this episode") { episodeMenu = null; vm.setEpisodeWatched(ep, p?.watched != true) }
+                if (idx > 0) SettingRow("Watched up to here", "Marks this and the ${upTo.size - 1} before it watched") { episodeMenu = null; vm.setEpisodesWatched(upTo, true) }
+                if (idx < menuShow.episodes.lastIndex) SettingRow("Unwatched from here", "Marks this and the ${fromHere.size - 1} after it unwatched") { episodeMenu = null; vm.setEpisodesWatched(fromHere, false) }
+            }
+            LaunchedEffect(Unit) { kotlinx.coroutines.delay(50); runCatching { menuFirst.requestFocus() } }
+        }
+    }
     catchUp?.let { (ep, earlier) ->
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { catchUp = null },
@@ -537,11 +558,13 @@ private fun InfoLine(label: String, value: String) {
 @Composable
 private fun EpisodeRow(
     ep: Episode, progress: Progress?, isTv: Boolean, onPlay: () -> Unit, onToggleWatched: () -> Unit,
+    /** Hold OK (or long-press): the episode's own menu. */
+    onMenu: (() -> Unit)? = null,
     /** Phones and tablets: a download button for this episode. */
     download: (@Composable () -> Unit)? = null,
 ) {
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Focusable(onClick = onPlay, focusScale = 1.02f, modifier = Modifier.weight(1f)) { focused ->
+        Focusable(onClick = onPlay, focusScale = 1.02f, onLongClick = onMenu, modifier = Modifier.weight(1f)) { focused ->
             Row(Modifier.fillMaxWidth().background(if (focused) Color(0x33FFFFFF) else Color.Transparent).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.width(sized(120.dp, 180.dp, 200.dp)).height(sized(68.dp, 101.dp, 112.dp)).background(SurfaceRaised)) {
                     ep.still?.let { AsyncImage(it, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
