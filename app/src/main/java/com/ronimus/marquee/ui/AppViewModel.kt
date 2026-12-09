@@ -103,6 +103,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     val searchQuery = MutableStateFlow("")
 
+    /** The last searches that led somewhere (a title opened), newest first; kept on this device. */
+    private val searchPrefs by lazy { getApplication<Application>().getSharedPreferences("searches", android.content.Context.MODE_PRIVATE) }
+    private val _recentSearches by lazy { MutableStateFlow(searchPrefs.getString("recent", "").orEmpty().split('\n').filter { it.isNotBlank() }) }
+    val recentSearches: StateFlow<List<String>> get() = _recentSearches
+    fun rememberSearch(query: String) {
+        val q = query.trim().takeIf { it.length >= 2 } ?: return
+        val list = (listOf(q) + _recentSearches.value.filterNot { it.equals(q, ignoreCase = true) }).take(8)
+        _recentSearches.value = list
+        searchPrefs.edit().putString("recent", list.joinToString("\n")).apply()
+    }
+    fun clearRecentSearches() { _recentSearches.value = emptyList(); searchPrefs.edit().remove("recent").apply() }
+
     private val _voiceRequests = Channel<Unit>(Channel.CONFLATED)
     val voiceRequests = _voiceRequests.receiveAsFlow()
 

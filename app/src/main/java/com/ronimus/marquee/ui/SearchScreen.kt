@@ -53,7 +53,24 @@ fun SearchScreen(vm: AppViewModel) {
     val card = if (isTv) 130.dp else 105.dp
 
     val grid: @Composable (Modifier) -> Unit = { mod ->
-        if (query.isNotBlank() && results.isEmpty() && outside.isEmpty()) {
+        val recent by vm.recentSearches.collectAsState()
+        if (query.isBlank() && recent.isNotEmpty()) {
+            androidx.compose.foundation.lazy.LazyColumn(mod, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                item {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Recent searches", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        androidx.compose.material3.TextButton(onClick = { vm.clearRecentSearches() }) { Text("Clear") }
+                    }
+                }
+                items(recent.size) { i ->
+                    val q = recent[i]
+                    Focusable(onClick = { vm.searchQuery.value = q }, focusScale = 1.02f, shape = RoundedCornerShape(6.dp)) { focused ->
+                        Text(q, color = if (focused) Color.Black else Color.White, fontSize = 16.sp,
+                            modifier = Modifier.background(if (focused) Color.White else SurfaceRaised).padding(horizontal = 16.dp, vertical = 10.dp))
+                    }
+                }
+            }
+        } else if (query.isNotBlank() && results.isEmpty() && outside.isEmpty()) {
             Box(mod, contentAlignment = Alignment.Center) { Text("No matches for \"$query\"", color = TextDim) }
         } else {
             LazyVerticalGrid(
@@ -62,7 +79,7 @@ fun SearchScreen(vm: AppViewModel) {
                 horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 items(results, key = { it.id }) { t ->
-                    PosterCard(t, card, progressFor(t, state), onClick = { vm.navigate(Screen.Details(t.id)) })
+                    PosterCard(t, card, progressFor(t, state), onClick = { vm.rememberSearch(query); vm.navigate(Screen.Details(t.id)) })
                 }
                 if (outside.isNotEmpty()) {
                     item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {

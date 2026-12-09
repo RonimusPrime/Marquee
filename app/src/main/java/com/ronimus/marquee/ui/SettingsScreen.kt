@@ -316,6 +316,11 @@ fun SettingsScreen(vm: AppViewModel) {
         }
         item { SettingRow("Skip forward/back", "${settings.skipSeconds} seconds") { dialog = SettingsDialog.Skip } }
         item {
+            SettingRow("Skip intros automatically", if (settings.autoSkipIntro) "On: episodes jump past the season's marked intro (mark it once with Options → Intro starts/ends here)" else "Off: a Skip Intro button appears instead") {
+                vm.updateSettings { it.copy(autoSkipIntro = !it.autoSkipIntro) }
+            }
+        }
+        item {
             SettingRow("Next film in a collection", if (settings.collectionAutoplay) "On: at the credits, Up Next counts down to the next film (Alien → Aliens)" else "Off: films stop at the end") {
                 vm.updateSettings { it.copy(collectionAutoplay = !it.collectionAutoplay) }
             }

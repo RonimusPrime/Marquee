@@ -661,6 +661,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
         return (dur - mark.startMs).takeIf { it > dur / 2 }
     }
     var skipIntroTo by remember { mutableStateOf<Long?>(null) }
+    var introAutoSkippedFor by remember { mutableIntStateOf(-1) }
     var speedBoosted by remember { mutableStateOf(false) }
     LaunchedEffect(player) {
         while (true) {
@@ -671,6 +672,18 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                 val pos = player.currentPosition
                 // A little slack before the mark: cold opens differ by a few seconds between episodes.
                 if (pos in (m.startMs - 20_000).coerceAtLeast(0)..(m.endMs - 3_000)) m.endMs else null
+            }
+            // Skip intros automatically (setting): once per episode, only once the marked intro itself
+            // starts (not in the slack before it), so a cold open still plays.
+            if (settings.autoSkipIntro && introAutoSkippedFor != idx && player.isPlaying) {
+                introKey()?.let { k -> vm.userState.value.intros[k] }?.takeIf { it.endMs > it.startMs }?.let { m ->
+                    val pos = player.currentPosition
+                    if (pos in (m.startMs - 1_000).coerceAtLeast(0)..(m.endMs - 3_000)) {
+                        introAutoSkippedFor = idx
+                        player.seekTo(m.endMs)
+                        toast = "Intro skipped"
+                    }
+                }
             }
             val pos = player.currentPosition
             val credits = creditsAt()
