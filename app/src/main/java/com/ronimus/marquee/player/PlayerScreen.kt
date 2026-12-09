@@ -533,12 +533,40 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
     // What the audio is actually doing: bitstream to the receiver, or decoded here (from the audio track the player opened).
     var audioOut by remember { mutableStateOf<String?>(null) }
     var audioMode by remember { mutableStateOf(settings.audioOutput) }
+    // Playback info overlay (Options → Playback info): what the decoders, network and display are doing.
+    var statsOn by remember { mutableStateOf(false) }
+    val stats = remember { PlaybackStats() }
     DisposableEffect(player) {
         val l = object : androidx.media3.exoplayer.analytics.AnalyticsListener {
             override fun onAudioTrackInitialized(
                 eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
                 config: androidx.media3.exoplayer.audio.AudioSink.AudioTrackConfig,
             ) { audioOut = describeAudioOutput(config.encoding, config.channelConfig) }
+            override fun onVideoDecoderInitialized(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
+                stats.videoDecoder = decoderName
+            }
+            override fun onAudioDecoderInitialized(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
+                stats.audioDecoder = decoderName
+            }
+            override fun onDroppedVideoFrames(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
+                stats.droppedFrames += droppedFrames
+            }
+            override fun onBandwidthEstimate(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, totalLoadTimeMs: Int, totalBytesLoaded: Long, bitrateEstimate: Long) {
+                stats.bandwidth = bitrateEstimate
+            }
+            override fun onLoadCompleted(
+                eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                loadEventInfo: androidx.media3.exoplayer.source.LoadEventInfo,
+                mediaLoadData: androidx.media3.exoplayer.source.MediaLoadData,
+            ) {
+                // Read speed of the last chunk from the NAS (or the downloaded copy).
+                if (loadEventInfo.loadDurationMs > 0 && loadEventInfo.bytesLoaded > 64_000) {
+                    stats.lastReadBps = loadEventInfo.bytesLoaded * 8_000 / loadEventInfo.loadDurationMs
+                }
+            }
+            override fun onMediaItemTransition(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+                stats.droppedFrames = 0
+            }
         }
         player.addAnalyticsListener(l)
         onDispose { player.removeAnalyticsListener(l) }
@@ -555,6 +583,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                 "seekBy" -> player.seekTo((player.currentPosition + c.ms).coerceIn(0, player.duration.takeIf { it > 0 } ?: Long.MAX_VALUE))
                 "seekTo" -> player.seekTo(c.ms.coerceAtLeast(0))
                 "next" -> if (player.hasNextMediaItem()) player.seekToNextMediaItem()
+                    else nextFilm?.takeIf { !handedOver }?.let { handedOver = true; saveProgress(); vm.continueWithFilm(it) }
                 "stop" -> exitPlayer()
             }
         }
@@ -807,6 +836,17 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
             }
         }
 
+        if (statsOn) {
+            val f = queue.getOrNull(playingIndex)
+            PlaybackInfoOverlay(
+                player, stats, audioOut,
+                source = f?.let { if (container.offline.localVideoUri(it.key) != null) "Downloaded copy" else "NAS · ${it.share}" } ?: "",
+                fileName = f?.fileName ?: "", fileSize = f?.size ?: 0L,
+                @Suppress("DEPRECATION") display = { activity.windowManager.defaultDisplay?.mode },
+                modifier = Modifier.align(Alignment.TopStart).padding(if (isTv) 32.dp else 12.dp),
+            )
+        }
+
         toast?.let {
             Text(it, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.align(Alignment.Center).background(Color(0x99000000), RoundedCornerShape(8.dp)).padding(horizontal = 20.dp, vertical = 10.dp))
@@ -889,6 +929,8 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                         } else if (!mark) { vm.clearIntro("$k|credits"); toast = "Credits mark cleared" }
                     }
                 },
+                statsOn = statsOn,
+                onStats = { statsOn = !statsOn; panel = null },
                 subStyle = SubStyle(subColor, subEdge, subPos, subFileStyles) { st ->
                     subColor = st.color; subEdge = st.edge; subPos = st.position; subFileStyles = st.fileStyles
                 },
@@ -1016,6 +1058,8 @@ private fun OptionsPanel(
     /** Shows only: mark (true) or clear (false) where this season's end credits start. */
     creditsMarked: Boolean?,
     onCredits: (Boolean) -> Unit,
+    statsOn: Boolean,
+    onStats: () -> Unit,
     subStyle: SubStyle,
     modifier: Modifier,
 ) {
@@ -1071,6 +1115,7 @@ private fun OptionsPanel(
                     OptionRow("Reset picture", "") { tweaks.brightness = 0f; tweaks.contrast = 0f; tweaks.saturation = 0f }
                 }
                 OptionRow("Sleep timer", sleepLabel(tweaks)) { onNavigate(Panel.SLEEP) }
+                OptionRow("Playback info", if (statsOn) "Shown: codecs, bitrate, buffer, dropped frames, display mode" else "Off", onClick = onStats)
                 OptionRow("Screenshot", "Saved to Pictures/Marquee", onClick = onScreenshot)
                 if (introKey != null) {
                     val mark = introMark
@@ -1503,3 +1548,59 @@ private fun readChapters(context: android.content.Context, container: com.ronimu
             }
         }
     }.onFailure { android.util.Log.w("Marquee", "couldn't read chapters of ${f.path}", it) }.getOrDefault(emptyList())
+
+
+/** Counters for the Playback info overlay, filled in by the player's analytics listener. */
+private class PlaybackStats {
+    var videoDecoder: String? = null
+    var audioDecoder: String? = null
+    var droppedFrames: Int = 0
+    var bandwidth: Long = 0
+    var lastReadBps: Long = 0
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+private fun PlaybackInfoOverlay(
+    player: ExoPlayer, stats: PlaybackStats, audioOut: String?, source: String, fileName: String, fileSize: Long,
+    display: () -> android.view.Display.Mode?, modifier: Modifier,
+) {
+    var lines by remember { mutableStateOf(emptyList<String>()) }
+    LaunchedEffect(player) {
+        while (true) {
+            lines = playbackInfoLines(player, stats, audioOut, source, fileName, fileSize, display())
+            delay(1_000)
+        }
+    }
+    Column(modifier.background(Color(0xCC000000), RoundedCornerShape(8.dp)).padding(12.dp)) {
+        lines.forEach { Text(it, color = Color.White, fontSize = 12.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace) }
+    }
+}
+
+@OptIn(UnstableApi::class)
+private fun playbackInfoLines(
+    player: ExoPlayer, stats: PlaybackStats, audioOut: String?, source: String, fileName: String, fileSize: Long, mode: android.view.Display.Mode?,
+): List<String> = buildList {
+    fun mbps(bps: Long) = if (bps <= 0) "–" else "%.1f Mbit/s".format(bps / 1_000_000.0)
+    add(fileName.ifEmpty { "–" })
+    val dur = player.duration.takeIf { it != C.TIME_UNSET && it > 0 }
+    add("Source: $source" + (if (fileSize > 0) " · %.2f GB".format(fileSize / 1e9) else "") +
+        (if (fileSize > 0 && dur != null) " · avg ${mbps(fileSize * 8_000 / dur)}" else ""))
+    player.videoFormat?.let { v ->
+        val hdr = when (v.colorInfo?.colorTransfer) {
+            C.COLOR_TRANSFER_ST2084 -> " · HDR10 (PQ)"
+            C.COLOR_TRANSFER_HLG -> " · HLG"
+            else -> ""
+        }
+        val dv = if (v.sampleMimeType == androidx.media3.common.MimeTypes.VIDEO_DOLBY_VISION) " · Dolby Vision" else ""
+        val fps = if (v.frameRate > 0) " · %.3f fps".format(v.frameRate) else ""
+        add("Video: ${v.codecs ?: v.sampleMimeType} · ${v.width}×${v.height}$fps$hdr$dv" + (if (v.bitrate > 0) " · ${mbps(v.bitrate.toLong())}" else ""))
+        add("  decoder ${stats.videoDecoder ?: "–"} · dropped ${stats.droppedFrames}")
+    }
+    player.audioFormat?.let { a ->
+        add("Audio: ${a.codecs ?: a.sampleMimeType} · ${a.channelCount} ch · ${a.sampleRate} Hz" + (a.language?.let { " · $it" } ?: ""))
+        add("  ${audioOut ?: "starting…"}" + (stats.audioDecoder?.let { " · $it" } ?: ""))
+    }
+    add("Buffer: %.1f s ahead".format(player.totalBufferedDuration / 1000.0) + " · read ${mbps(stats.lastReadBps)} · estimate ${mbps(stats.bandwidth)}")
+    mode?.let { add("Display: ${it.physicalWidth}×${it.physicalHeight} @ %.3f Hz".format(it.refreshRate)) }
+}
