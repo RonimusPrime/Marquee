@@ -460,6 +460,7 @@ fun SettingsScreen(vm: AppViewModel) {
         }
 
         section("About")
+        item { SettingRow("What's new", "Changes in recent builds") { vm.showWhatsNew() } }
         item { SettingRow("Marquee ${BuildConfig.VERSION_NAME}", "Installed players: " + (installed.joinToString { it.label }.ifEmpty { "none" })) {} }
         }
     }

@@ -607,6 +607,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         tidyPrefs.edit().putStringSet("handled", (tidyHandled() + ids).toSet()).apply()
     }
 
+    // --- What's new after an update (shown once), and from Settings → About.
+    private val _whatsNew = MutableStateFlow<List<com.ronimus.marquee.data.WhatsNew.Entry>>(emptyList())
+    val whatsNew: StateFlow<List<com.ronimus.marquee.data.WhatsNew.Entry>> = _whatsNew.asStateFlow()
+    private fun checkWhatsNew() {
+        val prefs = getApplication<Application>().getSharedPreferences("whats_new", android.content.Context.MODE_PRIVATE)
+        val current = com.ronimus.marquee.BuildConfig.VERSION_CODE - 100
+        val last = prefs.getInt("seen", -1).takeIf { it >= 0 }
+        _whatsNew.value = com.ronimus.marquee.data.WhatsNew.since(last, current)
+        prefs.edit().putInt("seen", current).apply()
+    }
+    fun showWhatsNew() { _whatsNew.value = com.ronimus.marquee.data.WhatsNew.entries.take(8) }
+    fun closeWhatsNew() { _whatsNew.value = emptyList() }
+    init { checkWhatsNew() }
+
     /** "Review & organize": the Organize preview with only the new titles. */
     fun reviewTidy() {
         val p = _tidyPrompt.value ?: return

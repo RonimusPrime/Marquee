@@ -344,6 +344,20 @@ class MainActivity : ComponentActivity() {
                             dismissButton = { androidx.compose.material3.TextButton(onClick = { vm.dismissShareFix() }) { androidx.compose.material3.Text("Not now") } },
                         )
                     }
+                    val news by vm.whatsNew.collectAsState()
+                    if (news.isNotEmpty() && stack.last() !is Screen.Player) AlertDialog(
+                        onDismissRequest = { vm.closeWhatsNew() },
+                        title = { androidx.compose.material3.Text("What's new in Marquee") },
+                        text = {
+                            androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                                news.forEach { e ->
+                                    item { androidx.compose.material3.Text("Build ${e.build}", fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, modifier = Modifier.padding(top = 8.dp)) }
+                                    e.lines.forEach { l -> item { androidx.compose.material3.Text("• $l", modifier = Modifier.padding(top = 2.dp)) } }
+                                }
+                            }
+                        },
+                        confirmButton = { androidx.compose.material3.TextButton(onClick = { vm.closeWhatsNew() }) { androidx.compose.material3.Text("OK") } },
+                    )
                     val tidy by vm.tidyPrompt.collectAsState()
                     tidy?.let { t ->
                         if (stack.last() !is Screen.Player) AlertDialog(
