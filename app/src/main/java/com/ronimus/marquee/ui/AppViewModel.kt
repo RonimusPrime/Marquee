@@ -552,14 +552,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             .groupingBy { topFolder(it) }.eachCount().toList().sortedBy { it.first.lowercase() }
     }
 
-    /** Plans every title (or only those under one top-level [folder]) without touching anything, for the preview. */
-    fun planOrganize(folder: String? = null) {
+    /**
+     * Plans every title (or only those under one top-level [folder], or only [onlyIds]) without
+     * touching anything, for the preview.
+     */
+    fun planOrganize(folder: String? = null, onlyIds: Set<String>? = null) {
         if (organizeJob?.isActive == true) return
         organizeJob = viewModelScope.launch(Dispatchers.IO) {
             val lib = c.library.library.value
             val titles: List<Title> = (lib.movies + lib.shows.filter { it.episodes.isNotEmpty() }).filter { t ->
                 val f = t.firstFile()
-                f.host != com.ronimus.marquee.smb.LocalFs.HOST && (folder == null || topFolder(f) == folder)
+                f.host != com.ronimus.marquee.smb.LocalFs.HOST && (folder == null || topFolder(f) == folder) && (onlyIds == null || t.id in onlyIds)
             }.sortedBy { it.displayTitle.lowercase() }
             val items = mutableListOf<OrganizeItem>()
             val already = mutableListOf<String>()
@@ -589,6 +592,63 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _organizeUi.value = OrganizeUi.Preview(items, already, skipped, errors)
         }
     }
+
+    // --- New arrivals that aren't named like the rest of the library: ask once, then open the usual
+    // Organize preview for just those. Never moves anything by itself.
+
+    data class TidyPrompt(val ids: Set<String>, val labels: List<String>)
+    private val _tidyPrompt = MutableStateFlow<TidyPrompt?>(null)
+    val tidyPrompt: StateFlow<TidyPrompt?> = _tidyPrompt.asStateFlow()
+    private val tidyPrefs by lazy { getApplication<Application>().getSharedPreferences("tidy", android.content.Context.MODE_PRIVATE) }
+    /** Titles already asked about (or already tidy): never asked again. */
+    private fun tidyHandled(): Set<String> = tidyPrefs.getStringSet("handled", emptySet()).orEmpty()
+    private fun markTidyHandled(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        tidyPrefs.edit().putStringSet("handled", (tidyHandled() + ids).toSet()).apply()
+    }
+
+    /** "Review & organize": the Organize preview with only the new titles. */
+    fun reviewTidy() {
+        val p = _tidyPrompt.value ?: return
+        _tidyPrompt.value = null
+        markTidyHandled(p.ids)
+        navigate(Screen.Settings)
+        planOrganize(onlyIds = p.ids)
+    }
+
+    fun dismissTidy() {
+        _tidyPrompt.value?.let { markTidyHandled(it.ids) }
+        _tidyPrompt.value = null
+    }
+
+    @OptIn(kotlinx.coroutines.FlowPreview::class)
+    private fun watchArrivalsForTidy() = viewModelScope.launch(Dispatchers.IO) {
+        kotlinx.coroutines.flow.combine(c.library.library, c.library.firstSeen) { lib, seen -> lib to seen }
+            .debounce(30_000)
+            .collect { (lib, seen) ->
+                if (organizeJob?.isActive == true || _tidyPrompt.value != null || settings.value.currentProfile.kids) return@collect
+                val now = System.currentTimeMillis()
+                val handled = tidyHandled()
+                // New in the last week, on the NAS, matched for certain, and settled for 3 minutes
+                // (a film still being copied is seen before the copy ends).
+                val fresh = (lib.movies + lib.shows.filter { it.episodes.isNotEmpty() }).filter { t ->
+                    val keys = if (t is Movie) t.allFiles.map { it.key } else (t as Show).episodes.map { it.file.key }
+                    val first = keys.mapNotNull { seen[it] }.filter { it > 0 }.maxOrNull() ?: return@filter false
+                    t.id !in handled && first > now - 7 * 86_400_000L && first < now - 180_000L &&
+                        t.firstFile().host != com.ronimus.marquee.smb.LocalFs.HOST &&
+                        (t.meta?.tmdbId ?: 0) > 0 && c.library.isConfidentMatch(t)
+                }
+                if (fresh.isEmpty()) return@collect
+                val untidy = fresh.filter { t ->
+                    runCatching { if (t is Movie) !c.library.planRename(t, ownFolder = true).isNoOp else !c.library.planShowRename(t as Show).isNoOp }
+                        .getOrDefault(false)
+                }
+                markTidyHandled((fresh - untidy.toSet()).map { it.id }) // already named properly
+                if (untidy.isNotEmpty()) _tidyPrompt.value = TidyPrompt(untidy.map { it.id }.toSet(), untidy.map { t -> t.displayTitle + (t.displayYear?.let { " ($it)" } ?: "") })
+            }
+    }
+
+    init { watchArrivalsForTidy() }
 
     /**
      * Moves one title at a time, each re-planned against a fresh folder listing first. A failure undoes

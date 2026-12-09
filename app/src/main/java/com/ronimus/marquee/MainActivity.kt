@@ -344,6 +344,22 @@ class MainActivity : ComponentActivity() {
                             dismissButton = { androidx.compose.material3.TextButton(onClick = { vm.dismissShareFix() }) { androidx.compose.material3.Text("Not now") } },
                         )
                     }
+                    val tidy by vm.tidyPrompt.collectAsState()
+                    tidy?.let { t ->
+                        if (stack.last() !is Screen.Player) AlertDialog(
+                            onDismissRequest = { vm.dismissTidy() },
+                            title = { androidx.compose.material3.Text(if (t.labels.size == 1) "New on the NAS: tidy it up?" else "${t.labels.size} new titles: tidy them up?") },
+                            text = {
+                                androidx.compose.material3.Text(
+                                    t.labels.take(5).joinToString("\n") + (if (t.labels.size > 5) "\n…and ${t.labels.size - 5} more" else "") +
+                                        "\n\n" + (if (t.labels.size == 1) "Its file isn't" else "Their files aren't") +
+                                        " named and foldered like the rest of your library. Review shows exactly what would be renamed and moved; nothing changes until you confirm.",
+                                )
+                            },
+                            confirmButton = { androidx.compose.material3.TextButton(onClick = { vm.reviewTidy() }) { androidx.compose.material3.Text("Review & organize") } },
+                            dismissButton = { androidx.compose.material3.TextButton(onClick = { vm.dismissTidy() }) { androidx.compose.material3.Text("Leave as is") } },
+                        )
+                    }
                     val titleMenu by vm.titleMenu.collectAsState()
                     titleMenu?.let { t -> com.ronimus.marquee.ui.TitleMenu(vm, t) }
                     val picking by vm.profilePicker.collectAsState()
