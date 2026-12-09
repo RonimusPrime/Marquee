@@ -136,6 +136,7 @@ fun MarqueeTheme(content: @Composable () -> Unit) {
  * The one focus/click surface used everywhere: scales and outlines on D-pad focus, plain tap on
  * touch screens. [onFocused] lets rows drive the hero banner.
  */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun Focusable(
     onClick: () -> Unit,
