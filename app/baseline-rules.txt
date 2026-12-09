@@ -1,4 +1,4 @@
-# Baseline profile: code ART compiles ahead of time when Marquee is installed, instead of
+# Baseline profile rules (expanded by .github/expand_profile.py in CI): code ART compiles ahead of time when Marquee is installed, instead of
 # interpreting it until a background compile days later. Every update starts that over, so with
 # frequent updates this is what keeps start-up, Home scrolling and playback start quick.
 # Library profiles (Compose, etc.) are merged in by AGP; these rules add Marquee's own code and the

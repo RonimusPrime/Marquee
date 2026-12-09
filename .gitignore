@@ -9,3 +9,4 @@ captures/
 *.keystore
 keystore.properties
 !signing/marquee-shared.jks
+app/src/main/baseline-prof.txt

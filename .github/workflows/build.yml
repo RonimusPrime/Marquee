@@ -50,6 +50,10 @@ jobs:
           TRAKT_CLIENT_SECRET: ${{ secrets.TRAKT_CLIENT_SECRET }}
         run: |
           gradle :app:assembleRelease --stacktrace
+          # Baseline profile: expand app/baseline-rules.txt against this build's own classes, then
+          # package again so the APK carries it (see .github/expand_profile.py for why two passes).
+          python3 -I .github/expand_profile.py app/baseline-rules.txt app/build/outputs/apk/release/app-release.apk app/src/main/baseline-prof.txt
+          gradle :app:assembleRelease --stacktrace
           mkdir -p out
           cp app/build/outputs/apk/release/*.apk "out/marquee-${MARQUEE_VERSION_NAME}.apk"
 
