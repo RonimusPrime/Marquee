@@ -47,6 +47,8 @@ fun CollectionGapsDialog(vm: AppViewModel, onClose: () -> Unit) {
                 }
                 if (check == null) TextButton(onClick = { vm.checkCollections() }) { Text("Check again") }
                 TextButton(onClick = { vm.saveGapsReport() }, enabled = gaps.isNotEmpty()) { Text("Save to NAS") }
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                if (Printing.available(ctx)) TextButton(onClick = { Printing.printText(ctx, "Missing from collections", vm.gapsReportText()) }, enabled = gaps.isNotEmpty()) { Text("Print") }
                 TextButton(onClick = onClose) { Text("Done") }
             }
             check?.let { (done, total) ->

@@ -1,5 +1,6 @@
 package com.ronimus.marquee.ui
 
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -61,6 +62,9 @@ fun QualityReportDialog(vm: AppViewModel, onClose: () -> Unit) {
                     }
                 }
                 TextButton(onClick = { vm.saveQualityReport() }) { Text("Save to NAS") }
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                val printScope = androidx.compose.runtime.rememberCoroutineScope()
+                if (Printing.available(ctx)) TextButton(onClick = { printScope.launch { Printing.printText(ctx, "Quality & duplicates", vm.qualityReportText()) } }) { Text("Print") }
                 TextButton(onClick = onClose, modifier = if (report.unchecked == 0 && check == null) Modifier.focusRequester(first) else Modifier) { Text("Done") }
             }
             check?.let { (done, total) ->

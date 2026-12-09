@@ -892,6 +892,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun stopResolutionCheck() { qualityJob?.cancel() }
 
+    /** Report texts, for printing (the same text Save to NAS writes). */
+    suspend fun qualityReportText(): String = withContext(Dispatchers.Default) { com.ronimus.marquee.data.QualityReport.text(qualityReport(), ::formatSize) }
+    fun gapsReportText(): String = com.ronimus.marquee.data.CollectionGaps.text(_gaps.value)
+    fun wantedListText(): String {
+        val today = java.time.LocalDate.now().toString()
+        return com.ronimus.marquee.data.WantedList.text(com.ronimus.marquee.data.WantedList.active(userState.value, today), today)
+    }
+
     /** Writes the report to .marquee/quality-<time>.txt on the NAS. */
     fun saveQualityReport() = viewModelScope.launch {
         _message.value = runCatching {

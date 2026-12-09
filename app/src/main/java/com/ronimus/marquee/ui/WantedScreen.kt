@@ -60,6 +60,8 @@ fun WantedScreen(vm: AppViewModel) {
                 )
                 Row(Modifier.padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     ActionButton("Save list to NAS", null, { vm.saveWantedList() }, modifier = Modifier.focusRequester(first))
+                    val ctx = androidx.compose.ui.platform.LocalContext.current
+                    if (Printing.available(ctx)) ActionButton("Print", null, { Printing.printText(ctx, "Wanted list", vm.wantedListText()) })
                     ActionButton("Search for a film", null, { vm.navigate(Screen.Search) })
                 }
             }
