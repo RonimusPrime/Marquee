@@ -101,15 +101,23 @@ fun SettingsScreen(vm: AppViewModel) {
     val installed = remember { ExternalPlayers.installed(context) }
     val first = remember { FocusRequester() }
     val onTv = LocalIsTv.current
+    // Settings opens on a list of sections; picking one shows just that section. Back returns to the list.
+    var section by remember { mutableStateOf<String?>(null) }
+    var lastSection by remember { mutableStateOf<String?>(null) }
+    androidx.activity.compose.BackHandler(enabled = section != null) { section = null }
 
     LazyColumn(
         Modifier.fillMaxSize().background(Surface).statusBarsPadding(),
         contentPadding = if (LocalIsTv.current) PaddingValues(horizontal = TV_SAFE_H, vertical = TV_SAFE_V) else PaddingValues(horizontal = 32.dp, vertical = 24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        item { TopNav(vm, "Settings") }
+        item { TopNav(vm, section?.let { "Settings · $it" } ?: "Settings") }
+        if (section != null) item(key = "all") {
+            SettingRow("‹ All settings", "", Modifier.focusRequester(first)) { section = null }
+        }
+        with(SettingsGate(this, section, lastSection, first) { lastSection = it; section = it }) {
 
-        item { Header("Media folders") }
+        section("Media folders")
         settings.sources.forEachIndexed { i, src ->
             item(key = src.id) {
                 SettingRow(
@@ -119,16 +127,14 @@ fun SettingsScreen(vm: AppViewModel) {
                         src.username.isBlank() -> "Guest access"
                         else -> "Signed in as ${src.username}"
                     },
-                    modifier = if (i == 0) Modifier.focusRequester(first) else Modifier,
                 ) { dialog = SettingsDialog.EditSource(src) }
             }
         }
         item {
-            SettingRow("Add a folder", "An SMB share and folder holding movies or TV shows",
-                modifier = if (settings.sources.isEmpty()) Modifier.focusRequester(first) else Modifier) { dialog = SettingsDialog.EditSource(null) }
+            SettingRow("Add a folder", "An SMB share and folder holding movies or TV shows") { dialog = SettingsDialog.EditSource(null) }
         }
 
-        item { Header("Profiles") }
+        section("Profiles")
         items(settings.allProfiles, key = { "profile:" + it.id }) { p ->
             val detail = listOfNotNull(
                 if (p.id == settings.activeProfile) "In use" else null,
@@ -150,7 +156,7 @@ fun SettingsScreen(vm: AppViewModel) {
         }
 
         if (onTv) {
-            item { Header("Phones and tablets") }
+            section("Phones and tablets")
             item {
                 SettingRow(
                     "Control from a phone or tablet",
@@ -160,7 +166,7 @@ fun SettingsScreen(vm: AppViewModel) {
             }
         }
         if (onTv) {
-            item { Header("TV home screen") }
+            section("TV home screen")
             item {
                 SettingRow("Marquee row on the home screen", if (settings.homeChannel) "On: \"Marquee · Recently added\" with your 20 newest titles. Move or hide it with the home screen's own Customize channels." else "Off") {
                     vm.updateSettings { it.copy(homeChannel = !it.homeChannel) }
@@ -168,9 +174,9 @@ fun SettingsScreen(vm: AppViewModel) {
             }
         }
         if (!onTv) {
-            item { Header("TV") }
+            section("TV")
             item { SettingRow("TV remote", "Control Marquee on your TV from here. Pair once with a code shown on the TV.") { pickingTv = true } }
-            item { Header("Downloads") }
+            section("Downloads")
             item {
                 val offline by vm.offlineItems.collectAsState()
                 SettingRow("Downloads on this device", "${offline.size} · ${formatSize(vm.offlineUsedBytes)} used · ${formatSize(vm.offlineFreeBytes)} free. Watch them away from home; remove them here.") { downloadsOpen = true }
@@ -184,7 +190,7 @@ fun SettingsScreen(vm: AppViewModel) {
             }
         }
 
-        item { Header("Library") }
+        section("Library")
         item {
             SettingRow(
                 "Spot new files on the NAS",
@@ -269,7 +275,7 @@ fun SettingsScreen(vm: AppViewModel) {
             SettingRow("Audit NAS folders", st ?: "Writes a report of every folder and file, with problems listed first, to .marquee on the NAS") { vm.writeAudit() }
         }
 
-        item { Header("Playback") }
+        section("Playback")
         item {
             SettingRow(
                 "Surround sound",
@@ -321,7 +327,7 @@ fun SettingsScreen(vm: AppViewModel) {
             if (hidden > 0) SettingRow("Show hidden titles again", "$hidden hidden") { vm.unhideAll() }
         }
 
-        item { Header("Ratings") }
+        section("Ratings")
         item {
             val scoreMap by vm.scores.collectAsState()
             val (done, total) = remember(scoreMap) { vm.scoreCoverage() }
@@ -330,7 +336,7 @@ fun SettingsScreen(vm: AppViewModel) {
                 if (vm.hasOmdbKey) "Set · scores looked up for $done of $total titles (the rest fill in over the next days)" else "Not set. Free at omdbapi.com → API Key (1,000 lookups a day), then enter it here.",
             ) { dialog = SettingsDialog.OmdbKey }
         }
-        item { Header("Subtitles") }
+        section("Subtitles")
         item {
             SettingRow("Fetch missing subtitles automatically",
                 if (settings.autoSubtitles) "On: when a film's audio isn't in your subtitle languages and it has no subtitles in them, the best match is downloaded from OpenSubtitles and saved next to it" else "Off") {
@@ -358,7 +364,7 @@ fun SettingsScreen(vm: AppViewModel) {
         }
         item { SettingRow("Subtitle languages", settings.subtitleLanguages + "  ·  e.g. en or en,es") { dialog = SettingsDialog.SubLangs } }
 
-        item { Header("Trakt") }
+        section("Trakt")
         item {
             val ts by vm.trakt.state.collectAsState()
             when (val t = ts) {
@@ -390,7 +396,7 @@ fun SettingsScreen(vm: AppViewModel) {
             }
         }
 
-        item { Header("Sync") }
+        section("Sync")
         item {
             SettingRow(
                 "Sync progress and My List through the NAS",
@@ -398,7 +404,7 @@ fun SettingsScreen(vm: AppViewModel) {
             ) { vm.updateSettings { it.copy(syncViaNas = !it.syncViaNas) } }
         }
 
-        item { Header("Backup") }
+        section("Backup")
         item {
             val last = vm.lastBackupMs()
             val ui by vm.backupUi.collectAsState()
@@ -422,7 +428,7 @@ fun SettingsScreen(vm: AppViewModel) {
             ) { vm.startRestore() }
         }
 
-        item { Header("Updates") }
+        section("Updates")
         item {
             val up by vm.update.collectAsState()
             val status = when (val u = up) {
@@ -448,10 +454,11 @@ fun SettingsScreen(vm: AppViewModel) {
             ) { dialog = SettingsDialog.GithubToken }
         }
 
-        item { Header("About") }
+        section("About")
         item { SettingRow("Marquee ${BuildConfig.VERSION_NAME}", "Installed players: " + (installed.joinToString { it.label }.ifEmpty { "none" })) {} }
+        }
     }
-    LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+    LaunchedEffect(section) { kotlinx.coroutines.delay(30); runCatching { first.requestFocus() } }
 
     val traktState by vm.trakt.state.collectAsState()
     (traktState as? com.ronimus.marquee.data.TraktState.Activating)?.let { a ->
@@ -918,3 +925,64 @@ private val AUDIO_LANGS = listOf(
     "" to "File's default", "en" to "English", "es" to "Spanish", "fr" to "French", "de" to "German", "it" to "Italian",
     "pt" to "Portuguese", "ja" to "Japanese", "ko" to "Korean", "zh" to "Chinese",
 )
+
+
+/** What each section holds, for the list Settings opens on. */
+private val SECTION_HINTS = mapOf(
+    "Media folders" to "NAS shares and local folders Marquee reads",
+    "Profiles" to "Who's watching, kids profiles, parental PIN",
+    "Phones and tablets" to "Controlling this TV from a tablet",
+    "TV home screen" to "The Marquee row on the Shield home screen",
+    "TV" to "Pair with your TV to use this as a remote",
+    "Downloads" to "Copies on this device and where they're kept",
+    "Library" to "Scanning, Home rows, organizing, reports, Wanted list, stats",
+    "Playback" to "Players, surround sound, frame rate, skipping, next film",
+    "Ratings" to "IMDb, Rotten Tomatoes and Metacritic scores",
+    "Subtitles" to "OpenSubtitles, languages, style, automatic downloads",
+    "Trakt" to "Sign in, sync and scrobbling",
+    "Sync" to "Sharing progress between devices through the NAS",
+    "Backup" to "Save and restore Marquee's settings",
+    "Updates" to "New versions of Marquee",
+    "About" to "Version and installed players",
+)
+
+/**
+ * Runs the Settings list's items but only shows the open section's; with no section open it shows
+ * one row per section instead. Sections are marked by [section] calls in the list.
+ */
+private class SettingsGate(
+    private val real: androidx.compose.foundation.lazy.LazyListScope,
+    private val open: String?,
+    private val focusOn: String?,
+    private val first: FocusRequester,
+    private val onOpen: (String) -> Unit,
+) : androidx.compose.foundation.lazy.LazyListScope by real {
+    private var current: String? = null
+    private var listed = 0
+
+    fun section(name: String) {
+        current = name
+        if (open == null) {
+            val focus = name == focusOn || (focusOn == null && listed == 0)
+            listed++
+            real.item(key = "section:$name") {
+                SettingRow(name, SECTION_HINTS[name] ?: "", if (focus) Modifier.focusRequester(first) else Modifier) { onOpen(name) }
+            }
+        } else if (open == name) real.item(key = "header:$name") { Header(name) }
+    }
+
+    private val visible: Boolean get() = open != null && current == open
+
+    override fun item(key: Any?, contentType: Any?, content: @Composable androidx.compose.foundation.lazy.LazyItemScope.() -> Unit) {
+        if (visible) real.item(key, contentType, content)
+    }
+
+    override fun items(
+        count: Int,
+        key: ((index: Int) -> Any)?,
+        contentType: (index: Int) -> Any?,
+        itemContent: @Composable androidx.compose.foundation.lazy.LazyItemScope.(index: Int) -> Unit,
+    ) {
+        if (visible) real.items(count, key, contentType, itemContent)
+    }
+}
