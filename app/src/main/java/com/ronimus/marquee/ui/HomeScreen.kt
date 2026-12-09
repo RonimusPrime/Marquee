@@ -43,6 +43,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -139,6 +140,7 @@ fun HomeScreen(vm: AppViewModel, tab: HomeTab) {
     }
 
     val open: (Title) -> Unit = { vm.navigate(Screen.Details(it.id)) }
+    val memory = vm.homeMemory("$tab|$mode|$genre|$watch")
     val collections = remember(library, state, tab, genre, watch) {
         if ((tab == HomeTab.HOME || tab == HomeTab.MOVIES) && genre == null && watch == WatchFilter.ALL)
             vm.homeCached("collections", library, state) { Rows.collections(library, state) } else emptyList()
@@ -177,25 +179,39 @@ fun HomeScreen(vm: AppViewModel, tab: HomeTab) {
                     vm.updateSettings { it.copy(watchFilter = WatchFilter.ALL) }
                 }
                 tab == HomeTab.MY_LIST && titles.isEmpty() -> EmptyState("Your list is empty", "Add titles with \"My List\" on any details page.", null) {}
-                mode == ViewMode.GRID -> LazyVerticalGrid(
-                    GridCells.Adaptive(cardWidth.dp), Modifier.fillMaxSize(),
+                mode == ViewMode.GRID -> {
+                val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState(memory.listIndex, memory.listOffset)
+                val restore = remember { FocusRequester() }
+                DisposableEffect(gridState) { onDispose { memory.listIndex = gridState.firstVisibleItemIndex; memory.listOffset = gridState.firstVisibleItemScrollOffset } }
+                LaunchedEffect(titles.isNotEmpty()) {
+                    if (titles.any { it.id == memory.focusId }) { kotlinx.coroutines.delay(60); runCatching { restore.requestFocus() } }
+                }
+                LazyVerticalGrid(
+                    GridCells.Adaptive(cardWidth.dp), Modifier.fillMaxSize(), state = gridState,
                     contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 48.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
                     gridItems(titles, key = { it.id }) { t ->
                         Column {
-                            PosterCard(t, cardWidth.dp, progressFor(t, state), onClick = { open(t) }, watched = isWatched(t, state))
+                            PosterCard(t, cardWidth.dp, progressFor(t, state), onClick = { open(t) }, watched = isWatched(t, state),
+                                onFocused = { memory.focusId = t.id },
+                                modifier = if (t.id == memory.focusId) Modifier.focusRequester(restore) else Modifier)
                             Text(t.displayTitle, color = Color.White, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
                             t.displayYear?.let { Text(it.toString(), color = TextDim, fontSize = 11.sp) }
                         }
                     }
                 }
-                mode == ViewMode.LIST -> LazyColumn(
-                    Modifier.fillMaxSize(),
+                }
+                mode == ViewMode.LIST -> {
+                val listModeState = androidx.compose.foundation.lazy.rememberLazyListState(memory.listIndex, memory.listOffset)
+                DisposableEffect(listModeState) { onDispose { memory.listIndex = listModeState.firstVisibleItemIndex; memory.listOffset = listModeState.firstVisibleItemScrollOffset } }
+                LazyColumn(
+                    Modifier.fillMaxSize(), state = listModeState,
                     contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 48.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     items(titles, key = { it.id }) { t -> TitleListRow(t, progressFor(t, state), isTv) { open(t) } }
+                }
                 }
                 isTv -> BoxWithConstraints(Modifier.fillMaxSize()) {
                     // Size everything from the real screen: the hero takes the top ~45% and a full
@@ -206,13 +222,13 @@ fun HomeScreen(vm: AppViewModel, tab: HomeTab) {
                     if (tab == HomeTab.HOME) TvHeroBackdrop(heroState, heroTitle)
                     Column(Modifier.fillMaxSize()) {
                         if (tab == HomeTab.HOME) TvHeroText(heroState, heroTitle, state, heroH)
-                        ShelfList(shownRows, state, cardWidth = tvCard, onOpen = open, onFocused = { pendingHero.value = it },
+                        ShelfList(shownRows, state, memory, cardWidth = tvCard, onOpen = open, onFocused = { pendingHero.value = it },
                             contentPadding = PaddingValues(bottom = TV_SAFE_V), requestInitialFocus = true,
                             collections = collections, onOpenCollection = openCollection, collectionsBefore = collectionsBefore)
                     }
                 }
                 else -> ShelfList(
-                    shownRows, state, cardWidth = cardWidth, onOpen = open, onFocused = null,
+                    shownRows, state, memory, cardWidth = cardWidth, onOpen = open, onFocused = null,
                     collections = collections, onOpenCollection = openCollection, collectionsBefore = collectionsBefore,
                     contentPadding = PaddingValues(bottom = 32.dp),
                     header = if (tab == HomeTab.HOME) ({ Hero(heroTitle, state, height = 260, onPlay = { t -> vm.play(t) }, onInfo = open) }) else null,
@@ -341,6 +357,7 @@ private fun TitleListRow(t: Title, progress: Float?, isTv: Boolean, onClick: () 
 private fun ShelfList(
     rows: List<ShelfRow>,
     state: UserState,
+    memory: AppViewModel.HomeMemory,
     cardWidth: Int,
     onOpen: (Title) -> Unit,
     onFocused: ((Title) -> Unit)?,
@@ -353,7 +370,10 @@ private fun ShelfList(
     collectionsBefore: Int? = null,
 ) {
     val first = remember { FocusRequester() }
-    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val restore = remember { FocusRequester() }
+    // Back from a film's page lands where you were: same scroll, same poster.
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState(memory.listIndex, memory.listOffset)
+    DisposableEffect(listState) { onDispose { memory.listIndex = listState.firstVisibleItemIndex; memory.listOffset = listState.firstVisibleItemScrollOffset } }
     val isTv = LocalIsTv.current
     // TV: the list never scrolls itself to follow focus (zero BringIntoViewSpec). Instead, when a row
     // gains focus it is scrolled so its top sits exactly at the top of the list area, so the row above
@@ -403,17 +423,26 @@ private fun ShelfList(
             item(key = "row-${row.title}") { Snap(i) {
                 Column {
                     Text(row.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.padding(start = 24.dp, bottom = 8.dp))
-                    LazyRow(contentPadding = PaddingValues(start = 24.dp, end = 48.dp, top = 8.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    val saved = memory.rowScroll[row.title]
+                    val rowState = androidx.compose.foundation.lazy.rememberLazyListState(saved?.first ?: 0, saved?.second ?: 0)
+                    DisposableEffect(rowState) { onDispose { memory.rowScroll[row.title] = rowState.firstVisibleItemIndex to rowState.firstVisibleItemScrollOffset } }
+                    LazyRow(state = rowState, contentPadding = PaddingValues(start = 24.dp, end = 48.dp, top = 8.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(row.items, key = { it.id }) { t ->
                             val isFirst = rowIndex == 0 && t === row.items.first()
+                            val isRestore = row.title == memory.focusRow && t.id == memory.focusId
                             PosterCard(
                                 title = t,
                                 width = cardWidth.dp,
                                 progress = progressFor(t, state),
                                 watched = isWatched(t, state),
                                 onClick = { onOpen(t) },
-                                onFocused = onFocused?.let { f -> { f(t) } },
-                                modifier = if (isFirst && requestInitialFocus) Modifier.focusRequester(first) else Modifier,
+                                onFocused = {
+                                    memory.focusRow = row.title; memory.focusId = t.id
+                                    onFocused?.invoke(t)
+                                },
+                                modifier = Modifier
+                                    .then(if (isFirst && requestInitialFocus) Modifier.focusRequester(first) else Modifier)
+                                    .then(if (isRestore) Modifier.focusRequester(restore) else Modifier),
                             )
                         }
                     }
@@ -428,7 +457,19 @@ private fun ShelfList(
         if (isTv) item(key = "tail") { Spacer(Modifier.fillParentMaxHeight(0.6f)) }
     }
     }
-    if (requestInitialFocus) LaunchedEffect(rows.isNotEmpty()) { runCatching { first.requestFocus() } }
+    if (requestInitialFocus) LaunchedEffect(rows.isNotEmpty()) {
+        val canRestore = rows.any { r -> r.title == memory.focusRow && r.items.any { it.id == memory.focusId } }
+        if (canRestore) {
+            kotlinx.coroutines.delay(60) // let the restored scroll positions lay the poster out
+            if (runCatching { restore.requestFocus() }.isSuccess) return@LaunchedEffect
+        }
+        if (runCatching { first.requestFocus() }.isFailure) {
+            // The first row isn't laid out (list restored further down): go back to the top.
+            listState.scrollToItem(0)
+            kotlinx.coroutines.delay(60)
+            runCatching { first.requestFocus() }
+        }
+    }
 }
 
 fun isWatched(t: Title, state: UserState): Boolean = Rows.watched(t, state)

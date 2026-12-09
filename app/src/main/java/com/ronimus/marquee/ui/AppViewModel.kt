@@ -323,6 +323,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setTab(tab: HomeTab) = _backStack.update { listOf(Screen.Home(tab)) }
 
+    /**
+     * Where Home was left: scroll positions and the focused poster, per tab and filter, so Back from a
+     * film's page returns to the same row and poster. Kept in memory only (a fresh start begins at the top).
+     */
+    class HomeMemory {
+        var listIndex = 0
+        var listOffset = 0
+        val rowScroll = HashMap<String, Pair<Int, Int>>()
+        var focusRow: String? = null
+        var focusId: String? = null
+    }
+    private val homeMemories = HashMap<String, HomeMemory>()
+    fun homeMemory(key: String): HomeMemory = homeMemories.getOrPut(key) { HomeMemory() }
+
     fun goHome() = _backStack.update { listOf(Screen.Home(HomeTab.HOME)) }
 
     /** Opens Search/Settings without stacking duplicates when hopping between them. */
@@ -980,6 +994,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Makes [p] the current profile: its own progress and My List load, and Home starts fresh. */
     fun switchProfile(p: Profile) {
+        homeMemories.clear()
         settingsUnlocked = false
         _profilePicker.value = false
         if (p.id != settings.value.activeProfile) c.settings.update { it.copy(activeProfile = p.id) }
