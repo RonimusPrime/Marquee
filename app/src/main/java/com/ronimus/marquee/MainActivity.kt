@@ -191,6 +191,7 @@ class MainActivity : ComponentActivity() {
                     try {
                         remote.commands.collect { cmd ->
                             if (cmd is com.ronimus.marquee.data.RemoteLink.Command.Start) vm.playFromRemote(cmd.play)
+                            if (cmd is com.ronimus.marquee.data.RemoteLink.Command.Remote && cmd.control.action == "search") vm.searchFromRemote(cmd.control.text)
                         }
                     } finally {
                         remote.visible = false

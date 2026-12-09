@@ -49,7 +49,8 @@ class RemoteLink(
     @Serializable data class Token(val token: String)
     @Serializable data class Play(val titleId: String, val episodeKey: String? = null, val fromStart: Boolean = false)
     /** action: "play", "pause", "toggle", "seekBy" (ms), "seekTo" (ms), "stop". */
-    @Serializable data class Control(val action: String, val ms: Long = 0)
+    /** [text]: for "search", what to search for on the TV. */
+    @Serializable data class Control(val action: String, val ms: Long = 0, val text: String = "")
     @Serializable data class NowPlaying(
         val active: Boolean = false, val titleId: String = "", val label: String = "",
         val positionMs: Long = 0, val durationMs: Long = 0, val playing: Boolean = false,

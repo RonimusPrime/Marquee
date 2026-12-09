@@ -170,10 +170,11 @@ fun RemoteScreen(vm: AppViewModel, device: RemoteLink.Device) {
             delay(1_000)
         }
     }
-    fun send(action: String, ms: Long = 0) {
+    fun send(action: String, ms: Long = 0, text: String = "") {
         val t = token ?: return
-        scope.launch { runCatching { vm.remoteControl(device, t, action, ms) }.onFailure { error = it.message } }
+        scope.launch { runCatching { vm.remoteControl(device, t, action, ms, text) }.onFailure { error = it.message } }
     }
+    var typed by remember { mutableStateOf("") }
 
     Column(
         Modifier.fillMaxSize().background(Surface).padding(24.dp),
@@ -183,6 +184,16 @@ fun RemoteScreen(vm: AppViewModel, device: RemoteLink.Device) {
             TextButton(onClick = { vm.back() }) { Text("← Back") }
             Spacer(Modifier.weight(1f))
             Text("Remote · ${device.name}", color = TextDim, fontSize = 14.sp)
+        }
+        // Typing on the tablet beats the TV's on-screen keyboard: the TV opens Search with this.
+        Row(Modifier.fillMaxWidth(0.9f).padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.material3.OutlinedTextField(
+                typed, { typed = it }, Modifier.weight(1f), singleLine = true,
+                placeholder = { Text("Search on ${device.name}") },
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { if (typed.isNotBlank()) send("search", text = typed) }),
+            )
+            TextButton(onClick = { if (typed.isNotBlank()) send("search", text = typed) }, enabled = typed.isNotBlank() && token != null) { Text("Search on TV") }
         }
         Spacer(Modifier.weight(1f))
         val n = now

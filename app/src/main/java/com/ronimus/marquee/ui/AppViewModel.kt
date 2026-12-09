@@ -1138,8 +1138,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun requestRemotePairing(d: com.ronimus.marquee.data.RemoteLink.Device) = c.remote.requestPair(d)
     suspend fun pairRemote(d: com.ronimus.marquee.data.RemoteLink.Device, code: String) = c.remote.pair(d, code)
     suspend fun remoteStatus(d: com.ronimus.marquee.data.RemoteLink.Device, token: String) = c.remote.status(d, token)
-    suspend fun remoteControl(d: com.ronimus.marquee.data.RemoteLink.Device, token: String, action: String, ms: Long = 0) =
-        c.remote.control(d, token, com.ronimus.marquee.data.RemoteLink.Control(action, ms))
+    suspend fun remoteControl(d: com.ronimus.marquee.data.RemoteLink.Device, token: String, action: String, ms: Long = 0, text: String = "") =
+        c.remote.control(d, token, com.ronimus.marquee.data.RemoteLink.Control(action, ms, text))
+
+    /** TV side: a paired tablet typed a search. Opens Search with it (over whatever is showing). */
+    fun searchFromRemote(text: String) {
+        val q = text.trim().take(100).takeIf { it.isNotEmpty() } ?: return
+        searchQuery.value = q
+        if (_backStack.value.lastOrNull() !is Screen.Search) navigate(Screen.Search)
+    }
 
     /** Starts [title] on the TV (it resumes from its own synced progress) and opens the remote. */
     suspend fun playOnTv(d: com.ronimus.marquee.data.RemoteLink.Device, token: String, title: Title) {
