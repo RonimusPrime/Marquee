@@ -435,6 +435,37 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
         }
     }
 
+    // Foreign-language audio and no subtitles in your languages: fetch them once per video, quietly.
+    fun autoSubtitles(idx: Int, tracks: Tracks) {
+        if (isExtra || !settings.autoSubtitles || !vm.hasOpenSubtitles()) return
+        val f = queue.getOrNull(idx) ?: return
+        if (f.host == com.ronimus.marquee.smb.LocalFs.HOST) return // subtitles are saved next to the video on the NAS
+        val audio = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }
+            ?.let { g -> (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it).language } }
+        // Embedded and sidecar tracks, plus the language in sidecar names ("Film.en.srt").
+        val texts = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }.flatMap { g -> (0 until g.length).map { g.getTrackFormat(it).language } } +
+            f.subtitles.map { it.substringAfterLast('/').substringBeforeLast('.').substringAfterLast('.') }
+        val lang = com.ronimus.marquee.data.AutoSubs.needed(audio, texts, com.ronimus.marquee.data.AutoSubs.preferred(settings.subtitleLanguages.ifBlank { "en" })) ?: return
+        playerScope.launch {
+            val path = try { vm.autoSubtitle(request, f.key, lang) } catch (e: Exception) {
+                android.util.Log.w("Marquee", "auto subtitles", e); toast = "Couldn't fetch subtitles: ${e.message ?: "error"}"; return@launch
+            }
+            if (path == null) { toast = "No ${lang.uppercase()} subtitles found on OpenSubtitles"; return@launch }
+            if (player.currentMediaItemIndex != idx) return@launch
+            val updated = f.copy(subtitles = f.subtitles + path)
+            val pos = player.currentPosition
+            val wasPlaying = player.playWhenReady
+            player.replaceMediaItem(idx, mediaItem(updated, labels[idx], offline = container.offline))
+            player.seekTo(idx, pos)
+            player.playWhenReady = wasPlaying
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .setPreferredTextLanguage(lang)
+                .build()
+            toast = "${lang.uppercase()} subtitles downloaded from OpenSubtitles"
+        }
+    }
+
     DisposableEffect(player) {
         var checkedItem = -1
         var lastIndex = player.currentMediaItemIndex
@@ -472,7 +503,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                 if (reason != null) {
                     player.pause()
                     vm.builtInCannotPlay(currentRequest(), reason)
-                }
+                } else autoSubtitles(idx, tracks)
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {

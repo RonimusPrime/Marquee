@@ -40,6 +40,8 @@ data class AppSettings(
     val collectionAutoplay: Boolean = true,
     /** TV: a "Marquee · Recently added" row on the Android TV home screen. */
     val homeChannel: Boolean = true,
+    /** Foreign-language audio with no subtitles in your languages: fetch the best match from OpenSubtitles. */
+    val autoSubtitles: Boolean = true,
     val viewMode: ViewMode = ViewMode.ROWS,
     val sortOrder: SortOrder = SortOrder.ADDED,
     val watchFilter: WatchFilter = WatchFilter.ALL,

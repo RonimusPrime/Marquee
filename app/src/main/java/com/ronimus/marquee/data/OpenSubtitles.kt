@@ -10,14 +10,6 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 
-data class SubtitleResult(
-    val fileId: Long,
-    val release: String,
-    val language: String,
-    val downloads: Int,
-    val hearingImpaired: Boolean,
-    val fileName: String?,
-)
 
 /**
  * OpenSubtitles.com REST v1 (https://api.opensubtitles.com/api/v1). Needs the user's own API key

@@ -332,6 +332,12 @@ fun SettingsScreen(vm: AppViewModel) {
         }
         item { Header("Subtitles") }
         item {
+            SettingRow("Fetch missing subtitles automatically",
+                if (settings.autoSubtitles) "On: when a film's audio isn't in your subtitle languages and it has no subtitles in them, the best match is downloaded from OpenSubtitles and saved next to it" else "Off") {
+                vm.updateSettings { it.copy(autoSubtitles = !it.autoSubtitles) }
+            }
+        }
+        item {
             val builtIn = com.ronimus.marquee.BuildConfig.OPENSUBTITLES_API_KEY.isNotBlank()
             SettingRow(
                 "OpenSubtitles API key",

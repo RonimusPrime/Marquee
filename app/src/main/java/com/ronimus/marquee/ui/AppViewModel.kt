@@ -240,6 +240,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Downloads, saves next to the video on the NAS, and returns the new file's path. */
+    /**
+     * Fetches subtitles in [lang] for a foreign-language video that has none in the user's languages.
+     * Returns the saved path, or null when OpenSubtitles had nothing suitable. Throws on network/account errors.
+     */
+    suspend fun autoSubtitle(request: PlayRequest, fileKey: String, lang: String): String? = withContext(Dispatchers.IO) {
+        val results = searchSubtitles(request, fileKey)
+        val best = com.ronimus.marquee.data.AutoSubs.best(results, lang) ?: return@withContext null
+        downloadSubtitle(fileKey, best)
+    }
+
     suspend fun downloadSubtitle(fileKey: String, result: com.ronimus.marquee.data.SubtitleResult): String = withContext(Dispatchers.IO) {
         val bytes = openSubtitles().download(result.fileId)
         c.library.addSubtitle(fileKey, result.language, bytes)
