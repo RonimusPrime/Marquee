@@ -171,6 +171,7 @@ fun HomeScreen(vm: AppViewModel, tab: HomeTab) {
                 LibraryToolbar(
                     mode = mode, genre = genre, sort = sort, watch = watch, count = titles.size,
                     onView = { picker = "view" }, onGenre = { picker = "genre" }, onSort = { picker = "sort" }, onWatch = { picker = "watch" },
+                    onSurprise = { picker = "surprise" },
                 )
             }
             when {
@@ -268,6 +269,7 @@ fun HomeScreen(vm: AppViewModel, tab: HomeTab) {
         "watch" -> ChoiceDialog("Show", WatchFilter.entries, watch, { it.label }) { v ->
             if (v != null) vm.updateSettings { it.copy(watchFilter = v) }; picker = null
         }
+        "surprise" -> SurpriseDialog(vm, titles) { picker = null }
         "sort" -> ChoiceDialog("Sort by", SortOrder.entries.filter { !it.needsScores || vm.hasOmdbKey }, sort, { it.label }) { v ->
             if (v != null) vm.updateSettings { it.copy(sortOrder = v) }; picker = null
         }
@@ -307,6 +309,7 @@ fun CollectionCard(c: MovieCollection, cardWidth: Int, onClick: () -> Unit) {
 private fun LibraryToolbar(
     mode: ViewMode, genre: String?, sort: SortOrder, watch: WatchFilter, count: Int,
     onView: () -> Unit, onGenre: () -> Unit, onSort: () -> Unit, onWatch: () -> Unit,
+    onSurprise: () -> Unit = {},
 ) {
     LazyRow(
         contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp),
@@ -317,6 +320,7 @@ private fun LibraryToolbar(
         item { ToolbarChip("Genre: ${genre ?: "All"}", onGenre) }
         item { ToolbarChip("Sort: ${sort.label}", onSort) }
         item { ToolbarChip("Show: ${watch.label}", onWatch) }
+        item { ToolbarChip("Surprise me", onSurprise) }
         item { Text("$count titles", color = TextDim, fontSize = 13.sp) }
     }
 }

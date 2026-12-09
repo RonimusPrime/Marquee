@@ -273,6 +273,22 @@ object Rows {
         return later.firstOrNull { !watched(it, state) } ?: later.firstOrNull()
     }
 
+    /**
+     * Surprise me: a random title from [pool] not watched or started, from the well-rated ones
+     * (IMDb or TMDB 7+) when there are at least 5 of those. [skip] holds earlier picks this session.
+     */
+    fun surprise(pool: List<Title>, state: UserState, scores: ScoreLookup, skip: Set<String>, random: java.util.Random): Title? {
+        fun started(t: Title) = when (t) {
+            is Movie -> latestMovieProgress(t, state)?.second?.inProgress == true
+            is Show -> t.episodes.any { e -> state.progress[e.file.key]?.let { it.watched || it.inProgress } == true }
+        }
+        val fresh = pool.filter { !watched(it, state) && !started(it) }
+        val good = fresh.filter { (scores(it)?.imdbScore ?: it.meta?.rating ?: 0.0) >= 7.0 }
+        val base = if (good.size >= 5) good else fresh
+        val choices = base.filter { it.id !in skip }.ifEmpty { base }
+        return if (choices.isEmpty()) null else choices[random.nextInt(choices.size)]
+    }
+
     /** Every episode in a random order that differs each time, for Shuffle. [seed] keeps it stable for one session. */
     fun shuffled(show: Show, seed: Long): List<Episode> = show.episodes.shuffled(java.util.Random(seed))
 
