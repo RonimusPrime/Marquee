@@ -11,6 +11,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -37,8 +40,17 @@ fun TitleMenu(vm: AppViewModel, title: Title) {
     val first = remember { FocusRequester() }
     fun close() = vm.closeTitleMenu()
 
+    // The OK button that opened this menu is usually still held: its repeats and its release arrive
+    // here. Ignore OK until a fresh press, or the held button would "click" the first option.
+    var armed by remember { mutableStateOf(false) }
     Dialog(onDismissRequest = ::close) {
-        Column(Modifier.width(420.dp).background(Color(0xFF1C1C1C), RoundedCornerShape(12.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.onPreviewKeyEvent { e ->
+            val k = e.nativeKeyEvent
+            val ok = k.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER || k.keyCode == android.view.KeyEvent.KEYCODE_ENTER
+            if (!ok || armed) false
+            else if (k.action == android.view.KeyEvent.ACTION_DOWN && k.repeatCount == 0) { armed = true; false }
+            else true
+        }.width(420.dp).background(Color(0xFF1C1C1C), RoundedCornerShape(12.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(title.displayTitle + (title.displayYear?.let { " ($it)" } ?: ""), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 6.dp))
             val playLabel = when {
                 title is Show && target.episode != null -> (if (target.startMs > 0) "Resume " else "Play ") + target.episode.code
