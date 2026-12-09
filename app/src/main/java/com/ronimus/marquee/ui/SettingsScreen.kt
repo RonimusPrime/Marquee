@@ -965,8 +965,10 @@ private class SettingsGate(
         if (open == null) {
             val focus = name == focusOn || (focusOn == null && listed == 0)
             listed++
+            val requester = first
+            val open = onOpen
             real.item(key = "section:$name") {
-                SettingRow(name, SECTION_HINTS[name] ?: "", if (focus) Modifier.focusRequester(first) else Modifier) { onOpen(name) }
+                SettingRow(name, SECTION_HINTS[name] ?: "", if (focus) Modifier.focusRequester(requester) else Modifier) { open(name) }
             }
         } else if (open == name) real.item(key = "header:$name") { Header(name) }
     }
