@@ -205,6 +205,8 @@ class RemoteLink(
                     }
                     "POST /control" -> {
                         val c = runCatching { json.decodeFromString(Control.serializer(), body) }.getOrNull() ?: return 400 to reply(false, "Bad request")
+                        // A search needs the TV's screen up to land anywhere; say so instead of dropping it.
+                        if (c.action == "search" && !visible) return 409 to reply(false, "Open Marquee on the TV first, then try again.")
                         _commands.tryEmit(Command.Remote(c))
                         200 to reply(true)
                     }
