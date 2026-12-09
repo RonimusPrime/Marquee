@@ -406,6 +406,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         c.trakt.pushWatched(keys, watched)
     }
 
+    fun setEpisodesWatched(episodes: List<Episode>, watched: Boolean) {
+        if (episodes.isEmpty()) return
+        val keys = episodes.map { it.file.key }
+        c.userState.setWatched(keys, watched)
+        c.trakt.pushWatched(keys, watched)
+    }
+
     fun setEpisodeWatched(episode: Episode, watched: Boolean) {
         c.userState.setWatched(listOf(episode.file.key), watched)
         c.trakt.pushWatched(listOf(episode.file.key), watched)

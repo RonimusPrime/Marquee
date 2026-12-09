@@ -111,6 +111,7 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val collection = remember(title, library, state) { Rows.collectionOf(title, library, state) }
     val show = title as? Show
+    var catchUp by remember(titleId) { mutableStateOf<Pair<Episode, List<Episode>>?>(null) }
     var season by remember(titleId) { mutableIntStateOf(target.episode?.season ?: show?.seasons?.firstOrNull() ?: 1) }
 
     LaunchedEffect(titleId) { vm.loadExtras(titleId) }
@@ -269,9 +270,14 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
                     LazyRow(Modifier.padding(top = 24.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(show.seasons) { s ->
                             Focusable(onClick = { season = s }, shape = RoundedCornerShape(16.dp), onFocused = if (isTv) ({ season = s }) else null) { focused ->
-                                val count = show.episodes.count { it.season == s }
+                                val eps = show.episodes.filter { it.season == s }
+                                val seen = eps.count { state.progress[it.file.key]?.watched == true }
                                 Text(
-                                    (if (s == 0) "Specials" else "Season $s") + " · $count",
+                                    (if (s == 0) "Specials" else "Season $s") + when {
+                                        seen == eps.size -> " · ✓"
+                                        seen > 0 -> " · $seen/${eps.size}"
+                                        else -> " · ${eps.size}"
+                                    },
                                     color = if (s == season || focused) Color.Black else Color.White,
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.background(if (focused) Color.White else if (s == season) Color(0xFFDDDDDD) else Color(0x33FFFFFF))
@@ -281,6 +287,14 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
                         }
                     }
                 }
+                item {
+                    // Whole-season watched state, e.g. when starting a show partway through.
+                    val eps = show.episodes.filter { it.season == season }
+                    val allSeen = eps.isNotEmpty() && eps.all { state.progress[it.file.key]?.watched == true }
+                    Row(Modifier.padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ActionButton(if (allSeen) "Mark season unwatched" else "Mark season watched", null, { vm.setEpisodesWatched(eps, !allSeen) })
+                    }
+                }
                 if (!isTv) item {
                     SeasonDownloadButtons(vm, show, season) { f -> state.progress[f.key]?.watched == true }
                 }
@@ -288,7 +302,15 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
                     EpisodeRow(
                         ep, state.progress[ep.file.key], isTv,
                         onPlay = { vm.play(show, episode = ep) },
-                        onToggleWatched = { vm.setEpisodeWatched(ep, state.progress[ep.file.key]?.watched != true) },
+                        onToggleWatched = {
+                            val nowWatched = state.progress[ep.file.key]?.watched != true
+                            vm.setEpisodeWatched(ep, nowWatched)
+                            // Marking one watched: offer the unwatched episodes before it too ("I'm up to here").
+                            if (nowWatched) {
+                                val earlier = show.episodes.takeWhile { it != ep }.filter { it.season > 0 && state.progress[it.file.key]?.watched != true }
+                                if (earlier.isNotEmpty()) catchUp = ep to earlier
+                            }
+                        },
                         download = if (isTv) null else ({ EpisodeDownloadButton(vm, show, ep.file) }),
                     )
                 }
@@ -311,6 +333,15 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
     if (fixing) FixMatchDialog(vm, title) { fixing = false }
     if (collecting) AddToCollectionDialog(vm, title.id, state) { collecting = false }
     if (missingOpen && title is Show) MissingEpisodesDialog(vm, title) { missingOpen = false }
+    catchUp?.let { (ep, earlier) ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { catchUp = null },
+            title = { Text("Mark earlier episodes too?") },
+            text = { Text("${earlier.size} episode${if (earlier.size == 1) "" else "s"} before ${ep.code} ${if (earlier.size == 1) "isn't" else "aren't"} marked watched. Mark ${if (earlier.size == 1) "it" else "them"} watched as well, so Continue Watching picks up after ${ep.code}?") },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { vm.setEpisodesWatched(earlier, true); catchUp = null }) { Text("Mark ${earlier.size} more") } },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { catchUp = null }) { Text("Just this one") } },
+        )
+    }
 
     // Two confirmations before anything is deleted from the NAS.
     val files = deleteFiles
