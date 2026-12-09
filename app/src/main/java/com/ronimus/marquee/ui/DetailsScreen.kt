@@ -40,6 +40,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -138,12 +139,20 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
                             AsyncImage(com.ronimus.marquee.data.TmdbImages.largePoster(title.posterUrl, isTv), title.displayTitle, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                         }
                         Column(Modifier.padding(start = 20.dp).weight(1f)) {
-                            Text(title.displayTitle, color = Color.White, fontSize = sized(24.sp, 30.sp, 36.sp), fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            FactsLine(title, target, state, scores)
+                            // The header must fit above the buttons on a TV, or focusing Play scrolls the page:
+                            // long titles get a smaller size, and every extra header line takes one off the synopsis.
+                            val longTitle = title.displayTitle.length > 32
+                            var titleLines by remember(titleId) { mutableIntStateOf(1) }
+                            var factLines by remember(titleId) { mutableIntStateOf(1) }
+                            Text(title.displayTitle, color = Color.White, fontSize = if (longTitle) sized(22.sp, 26.sp, 30.sp) else sized(24.sp, 30.sp, 36.sp), fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                lineHeight = if (longTitle) sized(26.sp, 30.sp, 34.sp) else androidx.compose.ui.unit.TextUnit.Unspecified,
+                                onTextLayout = { titleLines = it.lineCount })
+                            FactsLine(title, target, state, scores, onLines = { factLines = it })
                             Badges(vm, title)
-                            title.meta?.tagline?.let { Text(it, color = Color(0xFFEEEEEE), fontStyle = FontStyle.Italic, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp)) }
+                            title.meta?.tagline?.let { Text(it, color = Color(0xFFEEEEEE), fontStyle = FontStyle.Italic, fontSize = 14.sp, maxLines = if (isTv) 1 else 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp)) }
+                            val extraLines = (titleLines - 1) + (factLines - 1)
                             title.meta?.overview?.takeIf { it.isNotBlank() }?.let {
-                                Text(it, color = Color.White, fontSize = 15.sp, lineHeight = 21.sp, maxLines = if (isTv) 6 else 10, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
+                                Text(it, color = Color.White, fontSize = 15.sp, lineHeight = 21.sp, maxLines = if (isTv) (6 - extraLines).coerceAtLeast(3) else 10, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
                             }
                         }
                     }
@@ -335,10 +344,16 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
 }
 
 @Composable
-private fun FactsLine(title: Title, target: PlayTarget, state: com.ronimus.marquee.model.UserState, scores: com.ronimus.marquee.data.OmdbRatings?) {
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+private fun FactsLine(title: Title, target: PlayTarget, state: com.ronimus.marquee.model.UserState, scores: com.ronimus.marquee.data.OmdbRatings?, onLines: (Int) -> Unit = {}) {
     val meta = title.meta
     val context = LocalContext.current
-    Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+    // Wraps onto a second line when it doesn't fit, rather than squeezing the last chip into a column.
+    val rowHeight = with(androidx.compose.ui.platform.LocalDensity.current) { 30.dp.roundToPx() }
+    androidx.compose.foundation.layout.FlowRow(
+        Modifier.padding(top = 8.dp).onSizeChanged { onLines(((it.height + rowHeight / 2) / rowHeight).coerceAtLeast(1)) },
+        horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
         title.displayYear?.let { Text(it.toString(), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
         meta?.runtimeMin?.let { Text(if (it >= 60) "${it / 60}h ${it % 60}m" else "${it}m", color = Color.White, fontSize = 15.sp) }
         // "Ends at 9:42 PM" if started now (or resumed from where you left off).
@@ -392,7 +407,7 @@ private fun Chip(text: String, outlined: Boolean) {
     Text(
         text,
         color = if (outlined) Color.White else Color(0xFF222222),
-        fontSize = 12.sp, fontWeight = FontWeight.Bold,
+        fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
         modifier = Modifier
             .background(if (outlined) Color(0x33FFFFFF) else Color(0xFFEDEDED), RoundedCornerShape(5.dp))
             .padding(horizontal = 7.dp, vertical = 2.dp),
