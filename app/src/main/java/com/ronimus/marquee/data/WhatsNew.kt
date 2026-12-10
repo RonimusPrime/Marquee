@@ -8,6 +8,9 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(122, listOf(
+            "TV search keyboard fits on screen: smaller keys, and the microphone is now a key in the bottom row.",
+        )),
         Entry(121, listOf(
             "Poster menu (hold OK): Fix Info / artwork… for a wrong match or poster, and Add to collection….",
             "Add to collection now lists your film series too (e.g. add Hellboy 2019 to the Hellboy Collection). The film joins that series on Home and in marathons.",

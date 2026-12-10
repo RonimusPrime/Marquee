@@ -127,14 +127,20 @@ fun SearchScreen(vm: AppViewModel) {
         Column(Modifier.fillMaxSize().background(Surface).padding(horizontal = 24.dp, vertical = 12.dp)) {
           TopNav(vm, "Search")
           Row(Modifier.fillMaxSize()) {
-            Column(Modifier.width(360.dp)) {
-                Text(query.ifEmpty { "Search titles, years, genres, episodes" }, color = if (query.isEmpty()) TextDim else Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
+            // Sized to fit a 1080p TV's height with room to spare: one line of query text, the
+            // microphone as a key in the last row, 44dp keys.
+            Column(Modifier.width(310.dp)) {
                 val listening by vm.voiceListening.collectAsState()
-                ActionButton(if (listening) "Listening… (OK to stop)" else "Speak", MicIcon, { vm.startVoiceSearch() }, primary = true, modifier = Modifier.padding(top = 12.dp))
+                Text(
+                    if (listening) "Listening… (OK to stop)" else query.ifEmpty { "Search titles, years, genres, people" },
+                    color = if (query.isEmpty() || listening) TextDim else Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
                 TvKeyboard(
                     onKey = { vm.searchQuery.value = query + it },
                     onBackspace = { vm.searchQuery.value = query.dropLast(1) },
                     onClear = { vm.searchQuery.value = "" },
+                    onVoice = { vm.startVoiceSearch() },
                 )
             }
             grid(Modifier.weight(1f).fillMaxSize())
@@ -162,21 +168,25 @@ fun SearchScreen(vm: AppViewModel) {
 
 /** D-pad keyboard: the system TV keyboard covers half the screen and hides results while typing. */
 @Composable
-private fun TvKeyboard(onKey: (String) -> Unit, onBackspace: () -> Unit, onClear: () -> Unit) {
+private fun TvKeyboard(onKey: (String) -> Unit, onBackspace: () -> Unit, onClear: () -> Unit, onVoice: () -> Unit) {
     val rows = listOf("abcdef", "ghijkl", "mnopqr", "stuvwx", "yz1234", "567890")
     val first = remember { FocusRequester() }
-    Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val key = 44.dp
+    val gap = 5.dp
+    val wide = (key * 6 + gap * 5 - gap * 3) / 4 // four keys across the bottom row
+    Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(gap)) {
         rows.forEachIndexed { r, keys ->
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
                 keys.forEachIndexed { i, ch ->
-                    Key(ch.uppercase(), Modifier.size(52.dp).then(if (r == 0 && i == 0) Modifier.focusRequester(first) else Modifier)) { onKey(ch.toString()) }
+                    Key(ch.uppercase(), Modifier.size(key).then(if (r == 0 && i == 0) Modifier.focusRequester(first) else Modifier)) { onKey(ch.toString()) }
                 }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Key("Space", Modifier.width(110.dp).size(110.dp, 52.dp)) { onKey(" ") }
-            Key("⌫", Modifier.size(110.dp, 52.dp), onBackspace)
-            Key("Clear", Modifier.size(110.dp, 52.dp), onClear)
+        Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+            Key("Space", Modifier.size(wide, key)) { onKey(" ") }
+            Key("⌫", Modifier.size(wide, key), onBackspace)
+            Key("Clear", Modifier.size(wide, key), onClear)
+            Key("🎤", Modifier.size(wide, key), onVoice)
         }
     }
     LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
