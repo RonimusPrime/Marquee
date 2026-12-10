@@ -34,41 +34,82 @@ object MkvChapters {
     private const val UNKNOWN = -1L
 
     /** The chapters of the first visible edition, in time order; empty if there are none or it isn't MKV. */
-    fun read(reader: Reader): List<Chapter> = runCatching { readOrThrow(reader) }.getOrDefault(emptyList())
+    fun read(reader: Reader): List<Chapter> = runCatching { topLevel(reader, ID_CHAPTERS)?.let { chapters(reader, it) } ?: emptyList() }.getOrDefault(emptyList())
 
-    private fun readOrThrow(reader: Reader): List<Chapter> {
+    /** One audio, video or subtitle track as the file describes it. */
+    data class Track(
+        val type: Int, val codec: String, val language: String, val name: String,
+        val isDefault: Boolean, val forced: Boolean, val channels: Int,
+    ) {
+        val isVideo get() = type == 1
+        val isAudio get() = type == 2
+        val isSubtitle get() = type == 17
+    }
+
+    /** The file's tracks; null if it isn't MKV or they couldn't be read. */
+    fun tracks(reader: Reader): List<Track>? = runCatching { topLevel(reader, ID_TRACKS)?.let { tracks(reader, it) } }.getOrNull()
+
+    private const val ID_TRACKS = 0x1654AE6BL
+    private const val ID_TRACK_ENTRY = 0xAEL
+    private const val ID_TRACK_TYPE = 0x83L
+    private const val ID_CODEC = 0x86L
+    private const val ID_LANGUAGE = 0x22B59CL
+    private const val ID_LANGUAGE_BCP47 = 0x22B59DL
+    private const val ID_NAME = 0x536EL
+    private const val ID_FLAG_DEFAULT = 0x88L
+    private const val ID_FLAG_FORCED = 0x55AAL
+    private const val ID_AUDIO = 0xE1L
+    private const val ID_CHANNELS = 0x9FL
+
+    private fun tracks(reader: Reader, el: Element): List<Track> {
+        if (el.size !in 1..MAX_CHAPTERS_BYTES) return emptyList()
+        val data = reader.read(el.dataStart, el.size.toInt())
+        fun str(c: Child) = String(data, c.start, c.end - c.start, Charsets.UTF_8).trim().trimEnd('\u0000')
+        return children(data, 0, data.size).filter { it.id == ID_TRACK_ENTRY }.map { e ->
+            val parts = children(data, e.start, e.end)
+            fun part(id: Long) = parts.firstOrNull { it.id == id }
+            Track(
+                type = part(ID_TRACK_TYPE)?.let { uint(data, it).toInt() } ?: 0,
+                codec = part(ID_CODEC)?.let(::str).orEmpty(),
+                // Matroska's default language, when a track doesn't say, is English.
+                language = part(ID_LANGUAGE_BCP47)?.let(::str)?.substringBefore('-') ?: part(ID_LANGUAGE)?.let(::str) ?: "eng",
+                name = part(ID_NAME)?.let(::str).orEmpty(),
+                isDefault = part(ID_FLAG_DEFAULT)?.let { uint(data, it) != 0L } ?: true,
+                forced = part(ID_FLAG_FORCED)?.let { uint(data, it) == 1L } ?: false,
+                channels = part(ID_AUDIO)?.let { a -> children(data, a.start, a.end).firstOrNull { it.id == ID_CHANNELS }?.let { uint(data, it).toInt() } } ?: 0,
+            )
+        }
+    }
+
+    /** A top-level element of the segment, found directly or through the SeekHead; reads only the header area. */
+    private fun topLevel(reader: Reader, wantedId: Long): Element? {
         var pos = 0L
-        val ebml = header(reader, pos) ?: return emptyList()
-        if (ebml.id != ID_EBML || ebml.size == UNKNOWN) return emptyList()
+        val ebml = header(reader, pos) ?: return null
+        if (ebml.id != ID_EBML || ebml.size == UNKNOWN) return null
         pos = ebml.dataStart + ebml.size
-        val segment = header(reader, pos) ?: return emptyList()
-        if (segment.id != ID_SEGMENT) return emptyList()
+        val segment = header(reader, pos) ?: return null
+        if (segment.id != ID_SEGMENT) return null
         val segStart = segment.dataStart
         val segEnd = if (segment.size == UNKNOWN) Long.MAX_VALUE else segStart + segment.size
 
-        // Walk the top level until clusters start: Chapters may be there directly, or a SeekHead points to it.
+        // Walk the top level until clusters start: the element may be there directly, or a SeekHead points to it.
         pos = segStart
-        var chaptersAt: Long? = null
+        var seekAt: Long? = null
+        fun viaSeek(): Element? = seekAt?.let { at -> header(reader, at)?.takeIf { it.id == wantedId } }
         repeat(64) {
             if (pos >= segEnd) return@repeat
             val el = header(reader, pos) ?: return@repeat
             when (el.id) {
-                ID_CHAPTERS -> return chapters(reader, el)
-                ID_SEEK_HEAD -> if (el.size in 1..MAX_CHAPTERS_BYTES) {
-                    seekTo(reader.read(el.dataStart, el.size.toInt()), ID_CHAPTERS)?.let { chaptersAt = segStart + it }
+                wantedId -> return el
+                ID_SEEK_HEAD -> if (el.size in 1..MAX_CHAPTERS_BYTES && seekAt == null) {
+                    seekTo(reader.read(el.dataStart, el.size.toInt()), wantedId)?.let { seekAt = segStart + it }
                 }
-                ID_CLUSTER -> {
-                    val at = chaptersAt ?: return emptyList()
-                    val ch = header(reader, at) ?: return emptyList()
-                    return if (ch.id == ID_CHAPTERS) chapters(reader, ch) else emptyList()
-                }
+                ID_CLUSTER -> return viaSeek()
             }
             if (el.size == UNKNOWN) return@repeat
             pos = el.dataStart + el.size
         }
-        val at = chaptersAt ?: return emptyList()
-        val ch = header(reader, at) ?: return emptyList()
-        return if (ch.id == ID_CHAPTERS) chapters(reader, ch) else emptyList()
+        return viaSeek()
     }
 
     private fun chapters(reader: Reader, el: Element): List<Chapter> {

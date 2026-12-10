@@ -264,6 +264,9 @@ fun SettingsScreen(vm: AppViewModel) {
             SettingRow("Missing from collections", "Films in TMDB collections you own part of (e.g. the Alien films) that aren't in your library yet, and ones still to come") { gapsOpen = true }
         }
         item {
+            SettingRow("Audio & subtitles check", "Foreign-language films with no subtitles in your languages (with Fetch), and films with stereo-only audio") { vm.checkTracks() }
+        }
+        item {
             SettingRow("Artwork check", "Films and shows with no poster, a poster that's really a film still, or no backdrop — each with a Fix button") { vm.checkArtwork() }
         }
         item {
@@ -1073,5 +1076,51 @@ fun ArtworkCheckDialog(vm: AppViewModel) {
             }
         },
         dismissButton = { if (u is AppViewModel.ArtworkUi.Checking) TextButton(onClick = { vm.closeArtwork() }) { Text("Cancel") } },
+    )
+}
+
+
+/** Results of Settings → Library → Audio & subtitles check. */
+@Composable
+fun TracksCheckDialog(vm: AppViewModel) {
+    val ui by vm.tracksUi.collectAsState()
+    val u = ui ?: return
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    AlertDialog(
+        onDismissRequest = { vm.closeTracks() },
+        title = { Text("Audio & subtitles check") },
+        text = {
+            when (u) {
+                is AppViewModel.TracksUi.Checking -> Text("Reading ${u.done} of ${u.total}… (only each file's header)", color = TextDim)
+                is AppViewModel.TracksUi.Done -> {
+                    val r = u.report
+                    var fetched by remember { mutableStateOf(setOf<String>()) }
+                    Column(Modifier.heightIn(max = 460.dp).widthIn(max = 700.dp).verticalScroll(rememberScrollState())) {
+                        Text("${r.checked} MKV films checked" + (if (r.notMkv > 0) "; ${r.notMkv} other files (MP4, AVI…) can't be checked this way" else "") +
+                            (if (r.unreadable > 0) "; ${r.unreadable} couldn't be read" else "") + ".", color = TextDim, fontSize = 12.sp)
+                        Text("Foreign language, no subtitles in your languages (${r.needSubs.size})", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp))
+                        if (r.needSubs.isNotEmpty()) Text("Fetch downloads the best match from OpenSubtitles and saves it next to the film (counts toward your daily OpenSubtitles downloads).", color = TextDim, fontSize = 12.sp)
+                        r.needSubs.forEach { i ->
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) { Text(i.label, fontSize = 14.sp); Text(i.detail, color = TextDim, fontSize = 12.sp) }
+                                if (i.fileKey in fetched) Text("Asked", color = TextDim, fontSize = 12.sp)
+                                else TextButton(onClick = { vm.fetchSubtitlesFor(i); fetched = fetched + i.fileKey }) { Text("Fetch") }
+                            }
+                        }
+                        Text("Stereo or mono audio only (${r.stereo.size})", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp))
+                        if (r.stereo.isNotEmpty()) Text("Nothing for your surround system in these — candidates for a better copy.", color = TextDim, fontSize = 12.sp)
+                        r.stereo.forEach { i -> Text("${i.label} — ${i.detail}", fontSize = 13.sp) }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (u is AppViewModel.TracksUi.Done) Row {
+                TextButton(onClick = { vm.saveTracksReport() }) { Text("Save to NAS") }
+                if (Printing.available(ctx)) TextButton(onClick = { Printing.printText(ctx, "Audio & subtitles check", u.report.text()) }) { Text("Print") }
+                TextButton(onClick = { vm.closeTracks() }) { Text("Done") }
+            }
+        },
+        dismissButton = { if (u is AppViewModel.TracksUi.Checking) TextButton(onClick = { vm.closeTracks() }) { Text("Cancel") } },
     )
 }

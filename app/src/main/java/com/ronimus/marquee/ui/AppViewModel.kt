@@ -1397,6 +1397,110 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     init { refreshUpcoming() }
 
+    // --- Audio & subtitles check: reads each MKV film's track list (header only, a few KB) and lists
+    // foreign-language films with no subtitles in your languages, and films with stereo-only audio.
+    // Results are cached per file (key + size) in filesDir/tracks.json.
+    @kotlinx.serialization.Serializable
+    data class CachedTracks(val size: Long, val audio: List<String>, val subs: List<String>, val label: String? = null, val needs: String? = null, val stereo: Boolean = false)
+    data class TrackIssue(val titleId: String, val fileKey: String, val label: String, val detail: String, val lang: String? = null)
+    data class TracksReport(val needSubs: List<TrackIssue>, val stereo: List<TrackIssue>, val checked: Int, val notMkv: Int, val unreadable: Int) {
+        fun text(): String = buildString {
+            appendLine("Marquee — Audio & subtitles check ($checked MKV films checked; $notMkv not MKV, $unreadable unreadable)")
+            appendLine()
+            appendLine("Foreign language, no subtitles in your languages (${needSubs.size})")
+            needSubs.forEach { appendLine("  ${it.label} — ${it.detail}") }
+            appendLine()
+            appendLine("Stereo or mono audio only (${stereo.size})")
+            stereo.forEach { appendLine("  ${it.label} — ${it.detail}") }
+        }
+    }
+    sealed interface TracksUi {
+        data class Checking(val done: Int, val total: Int) : TracksUi
+        data class Done(val report: TracksReport) : TracksUi
+    }
+    private val _tracks = MutableStateFlow<TracksUi?>(null)
+    val tracksUi: StateFlow<TracksUi?> = _tracks.asStateFlow()
+    private var tracksJob: kotlinx.coroutines.Job? = null
+    private val tracksFile = com.ronimus.marquee.data.JsonFile(
+        java.io.File(getApplication<Application>().filesDir, "tracks.json"),
+        kotlinx.serialization.builtins.MapSerializer(kotlinx.serialization.serializer<String>(), CachedTracks.serializer()),
+    )
+
+    private fun readTracks(f: com.ronimus.marquee.model.VideoFile): List<com.ronimus.marquee.data.MkvChapters.Track>? =
+        runCatching {
+            c.fs.open(f.host, f.share, f.path).use { src ->
+                com.ronimus.marquee.data.MkvChapters.tracks { pos, len ->
+                    if (pos >= src.size) ByteArray(0) else {
+                        val want = minOf(len.toLong(), src.size - pos).toInt()
+                        val buf = ByteArray(want)
+                        var got = 0
+                        while (got < want) { val n = src.read(buf, pos + got, got, want - got); if (n <= 0) break; got += n }
+                        buf.copyOf(got)
+                    }
+                }
+            }
+        }.getOrNull()
+
+    fun checkTracks() {
+        if (tracksJob?.isActive == true) return
+        tracksJob = viewModelScope.launch(Dispatchers.IO) {
+            val preferred = com.ronimus.marquee.data.AutoSubs.preferred(settings.value.subtitleLanguages.ifBlank { "en" })
+            val cache = HashMap(tracksFile.read() ?: emptyMap())
+            val movies = c.library.library.value.movies.sortedBy { it.displayTitle.lowercase() }
+            val need = mutableListOf<TrackIssue>(); val stereo = mutableListOf<TrackIssue>()
+            var checked = 0; var notMkv = 0; var unreadable = 0
+            movies.forEachIndexed { i, m ->
+                if (i % 5 == 0) _tracks.value = TracksUi.Checking(i, movies.size)
+                val f = m.file
+                val ext = f.fileName.substringAfterLast('.').lowercase()
+                if (ext != "mkv" && ext != "webm") { notMkv++; return@forEachIndexed }
+                val label = m.displayTitle + (m.displayYear?.let { " ($it)" } ?: "")
+                val hit = cache[f.key]?.takeIf { it.size == f.size }
+                val entry = hit ?: readTracks(f)?.let { t ->
+                    CachedTracks(
+                        f.size,
+                        t.filter { it.isAudio }.map { "${it.language}:${it.channels}:${it.codec}" },
+                        t.filter { it.isSubtitle }.map { it.language + if (it.forced) " (forced)" else "" },
+                        com.ronimus.marquee.data.TrackReport.bestAudioLabel(t),
+                        com.ronimus.marquee.data.TrackReport.neededSubtitles(t, f.subtitles, preferred),
+                        com.ronimus.marquee.data.TrackReport.stereoOnly(t),
+                    ).also { cache[f.key] = it }
+                }
+                if (entry == null) { unreadable++; return@forEachIndexed }
+                checked++
+                // Sidecars added since the cache was written still count.
+                val stillNeeds = entry.needs?.takeIf { _ -> f.subtitles.none { s -> com.ronimus.marquee.data.AutoSubs.normalize(s.substringBeforeLast('.').substringAfterLast('.')) == com.ronimus.marquee.data.AutoSubs.normalize(entry.needs) } }
+                if (stillNeeds != null) {
+                    val audioLang = entry.audio.firstOrNull()?.substringBefore(':')?.let { java.util.Locale(it).getDisplayLanguage(java.util.Locale.ENGLISH).ifBlank { it } } ?: "?"
+                    need += TrackIssue(m.id, f.key, label, "$audioLang audio" + (if (entry.subs.isEmpty()) ", no subtitles" else ", subtitles: ${entry.subs.joinToString()}"), stillNeeds)
+                }
+                if (entry.stereo) stereo += TrackIssue(m.id, f.key, label, entry.label ?: "stereo")
+                if (i % 50 == 0) runCatching { tracksFile.write(HashMap(cache)) }
+            }
+            runCatching { tracksFile.write(HashMap(cache)) }
+            _tracks.value = TracksUi.Done(TracksReport(need, stereo, checked, notMkv, unreadable))
+        }
+    }
+
+    fun closeTracks() { tracksJob?.cancel(); _tracks.value = null }
+
+    /** Fetch from the report: the best OpenSubtitles match, saved next to the film. */
+    fun fetchSubtitlesFor(issue: TrackIssue) = viewModelScope.launch {
+        val lang = issue.lang ?: return@launch
+        _message.value = runCatching {
+            val path = autoSubtitle(PlayRequest(issue.titleId, null, 0), issue.fileKey, lang)
+            if (path == null) "No ${lang.uppercase()} subtitles found for ${issue.label}" else "Saved ${path.substringAfterLast('/')}"
+        }.getOrElse { "Couldn't fetch subtitles: ${it.message}" }
+    }
+
+    fun saveTracksReport() = viewModelScope.launch {
+        val r = (_tracks.value as? TracksUi.Done)?.report ?: return@launch
+        _message.value = runCatching {
+            val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US).format(java.util.Date())
+            "Saved to " + c.library.writeReport("audio-subtitles-$stamp.txt", r.text())
+        }.getOrElse { "Couldn't save the report: ${it.message}" }
+    }
+
     // --- Artwork check: titles with no poster, a NAS "poster" that's the wrong shape (a still or a
     // logo), or no backdrop. NAS images are measured from their first bytes, not downloaded.
     data class ArtIssue(val titleId: String, val label: String, val why: String)

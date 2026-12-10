@@ -8,6 +8,9 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(129, listOf(
+            "Settings → Library → Audio & subtitles check: reads each MKV film's track list and lists foreign-language films without subtitles in your languages (Fetch gets them from OpenSubtitles) and films with stereo-only audio.",
+        )),
         Entry(128, listOf(
             "New optional row: Watch It Again — films you've finished, most recent first. Switch it on in Settings → Library → Home rows.",
         )),

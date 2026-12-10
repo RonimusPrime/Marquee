@@ -66,4 +66,23 @@ class MkvChaptersTest {
         assertNull(MkvChapters.creditsStart(ch.take(2), 7_000_000))
         assertEquals("Act 1", MkvChapters.at(ch, 100_000)?.title)
     }
+
+    @Test fun readsTracksThroughSeekHead() {
+        val tracks = el(0x1654AE6B,
+            el(0xAE, uint(0x83, 1), str(0x86, "V_MPEGH/ISO/HEVC")),
+            el(0xAE, uint(0x83, 2), str(0x86, "A_TRUEHD"), str(0x22B59C, "jpn"), uint(0x88, 1), el(0xE1, uint(0x9F, 8))),
+            el(0xAE, uint(0x83, 2), str(0x86, "A_AC3"), el(0xE1, uint(0x9F, 2))), // no language: English by default
+            el(0xAE, uint(0x83, 17), str(0x86, "S_TEXT/UTF8"), str(0x22B59C, "eng"), uint(0x55AA, 1), str(0x536E, "Forced")),
+        )
+        val head = el(0x114D9B74, el(0x4DBB, uint(0x53AB, 0x1654AE6B), uint(0x53AC, 0)))
+        // SeekHead says Tracks is at segment offset 0... place Tracks first, then the SeekHead and a cluster.
+        val body = tracks + head + el(0x1F43B675, uint(0xE7, 0))
+        val file = ebmlHeader + el(0x18538067, body)
+        val t = MkvChapters.tracks(reader(file))!!
+        assertEquals(listOf(1, 2, 2, 17), t.map { it.type })
+        assertEquals("jpn", t[1].language); assertEquals(8, t[1].channels); assertEquals("A_TRUEHD", t[1].codec)
+        assertEquals("eng", t[2].language); assertEquals(2, t[2].channels)
+        assertTrue(t[3].forced)
+        assertEquals(null, MkvChapters.tracks(reader(byteArrayOf(1, 2, 3, 4))))
+    }
 }

@@ -376,6 +376,7 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                     com.ronimus.marquee.ui.ArtworkCheckDialog(vm)
+                    com.ronimus.marquee.ui.TracksCheckDialog(vm)
                     val deleteReq by vm.deleteRequest.collectAsState()
                     deleteReq?.let { m -> com.ronimus.marquee.ui.DeleteMovieDialog(vm, m) { vm.closeDelete() } }
                     val titleMenu by vm.titleMenu.collectAsState()
