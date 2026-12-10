@@ -282,19 +282,35 @@ fun HomeScreen(vm: AppViewModel, tab: HomeTab) {
 }
 
 @Composable
-private fun CollectionsShelf(collections: List<MovieCollection>, cardWidth: Int, onOpen: (MovieCollection) -> Unit) {
+private fun CollectionsShelf(
+    collections: List<MovieCollection>, cardWidth: Int, onOpen: (MovieCollection) -> Unit,
+    memory: AppViewModel.HomeMemory? = null, restore: FocusRequester? = null,
+) {
     Column {
         Text("Collections", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.padding(start = 24.dp, bottom = 8.dp))
-        LazyRow(contentPadding = PaddingValues(start = 24.dp, end = 48.dp, top = 8.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(collections, key = { it.id }) { c -> CollectionCard(c, cardWidth) { onOpen(c) } }
+        // Like the other rows: keeps its scroll and the focused card, so Back from a collection lands on it.
+        val saved = memory?.rowScroll?.get(COLLECTIONS_ROW)
+        val rowState = androidx.compose.foundation.lazy.rememberLazyListState(saved?.first ?: 0, saved?.second ?: 0)
+        if (memory != null) DisposableEffect(rowState) { onDispose { memory.rowScroll[COLLECTIONS_ROW] = rowState.firstVisibleItemIndex to rowState.firstVisibleItemScrollOffset } }
+        LazyRow(state = rowState, contentPadding = PaddingValues(start = 24.dp, end = 48.dp, top = 8.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(collections, key = { it.id }) { c ->
+                val isRestore = memory != null && restore != null && memory.focusRow == COLLECTIONS_ROW && memory.focusId == c.id
+                CollectionCard(c, cardWidth,
+                    modifier = if (isRestore) Modifier.focusRequester(restore!!) else Modifier,
+                    onFocused = { memory?.let { it.focusRow = COLLECTIONS_ROW; it.focusId = c.id } },
+                ) { onOpen(c) }
+            }
         }
     }
 }
 
+/** HomeMemory's row name for the Collections shelf. */
+private const val COLLECTIONS_ROW = "\u0000collections"
+
 @Composable
-fun CollectionCard(c: MovieCollection, cardWidth: Int, onClick: () -> Unit) {
-    Column(Modifier.width(cardWidth.dp)) {
-        Focusable(onClick = onClick, modifier = Modifier.width(cardWidth.dp).height((cardWidth * 1.5f).dp)) {
+fun CollectionCard(c: MovieCollection, cardWidth: Int, modifier: Modifier = Modifier, onFocused: (() -> Unit)? = null, onClick: () -> Unit) {
+    Column(modifier.width(cardWidth.dp)) {
+        Focusable(onClick = onClick, onFocused = onFocused, modifier = Modifier.width(cardWidth.dp).height((cardWidth * 1.5f).dp)) {
             Box(Modifier.fillMaxSize().background(SurfaceRaised)) {
                 Text(c.name, color = Color.White, fontWeight = FontWeight.SemiBold, modifier = Modifier.align(Alignment.Center).padding(8.dp), maxLines = 4)
                 c.poster?.let { AsyncImage(com.ronimus.marquee.ArtworkWarmer.cardUrl(it), c.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
@@ -423,7 +439,7 @@ private fun ShelfList(
         rows.forEachIndexed { rowIndex, row ->
             if (rowIndex == collectionsAt && collections.isNotEmpty()) {
                 val i = index++
-                item(key = "collections") { Snap(i) { CollectionsShelf(collections, cardWidth, onOpenCollection) } }
+                item(key = "collections") { Snap(i) { CollectionsShelf(collections, cardWidth, onOpenCollection, memory, restore) } }
             }
             val i = index++
             item(key = "row-${row.title}") { Snap(i) {
@@ -457,14 +473,15 @@ private fun ShelfList(
         }
         if (collectionsAt == rows.size && collections.isNotEmpty()) {
             val i = index++
-            item(key = "collections") { Snap(i) { CollectionsShelf(collections, cardWidth, onOpenCollection) } }
+            item(key = "collections") { Snap(i) { CollectionsShelf(collections, cardWidth, onOpenCollection, memory, restore) } }
         }
         // Room below the last rows so they too can scroll up to the top of the list area.
         if (isTv) item(key = "tail") { Spacer(Modifier.fillParentMaxHeight(0.6f)) }
     }
     }
     if (requestInitialFocus) LaunchedEffect(rows.isNotEmpty()) {
-        val canRestore = rows.any { r -> r.title == memory.focusRow && r.items.any { it.id == memory.focusId } }
+        val canRestore = rows.any { r -> r.title == memory.focusRow && r.items.any { it.id == memory.focusId } } ||
+            (memory.focusRow == COLLECTIONS_ROW && collections.any { it.id == memory.focusId })
         if (canRestore) {
             kotlinx.coroutines.delay(60) // let the restored scroll positions lay the poster out
             if (runCatching { restore.requestFocus() }.isSuccess) return@LaunchedEffect
