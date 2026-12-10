@@ -36,11 +36,14 @@ object AutoSubs {
      * The language to fetch (as written in [preferred], e.g. "en"), or null when nothing is needed:
      * unknown audio, audio already in a preferred language, or subtitles in one already there.
      */
-    fun needed(audioLang: String?, textLangs: List<String?>, preferred: List<String>): String? {
+    fun needed(audioLang: String?, textLangs: List<String?>, preferred: List<String>, always: Boolean = false): String? {
         val want = preferred.mapNotNull { p -> normalize(p)?.let { p to it } }
         if (want.isEmpty()) return null
-        val audio = normalize(audioLang) ?: return null
-        if (want.any { it.second == audio }) return null
+        // Subtitles always on: wanted whatever the audio is (and even when its language is unknown).
+        if (!always) {
+            val audio = normalize(audioLang) ?: return null
+            if (want.any { it.second == audio }) return null
+        }
         val have = textLangs.mapNotNull(::normalize).toSet()
         if (want.any { it.second in have }) return null
         return want.first().first

@@ -445,7 +445,8 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
         // Embedded and sidecar tracks, plus the language in sidecar names ("Film.en.srt").
         val texts = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }.flatMap { g -> (0 until g.length).map { g.getTrackFormat(it).language } } +
             f.subtitles.map { it.substringAfterLast('/').substringBeforeLast('.').substringAfterLast('.') }
-        val lang = com.ronimus.marquee.data.AutoSubs.needed(audio, texts, com.ronimus.marquee.data.AutoSubs.preferred(settings.subtitleLanguages.ifBlank { "en" })) ?: return
+        val lang = com.ronimus.marquee.data.AutoSubs.needed(audio, texts, com.ronimus.marquee.data.AutoSubs.preferred(settings.subtitleLanguages.ifBlank { "en" }),
+            always = settings.subtitleMode == "ALWAYS") ?: return
         playerScope.launch {
             val path = try { vm.autoSubtitle(request, f.key, lang) } catch (e: Exception) {
                 android.util.Log.w("Marquee", "auto subtitles", e); toast = "Couldn't fetch subtitles: ${e.message ?: "error"}"; return@launch
@@ -1357,6 +1358,7 @@ private fun preferredTracks(
         memory?.text == "off" -> b.setIgnoredTextSelectionFlags(C.SELECTION_FLAG_DEFAULT or C.SELECTION_FLAG_FORCED)
         memory?.text != null -> b.setPreferredTextLanguage(memory.text).setSelectUndeterminedTextLanguage(true)
         settings.subtitleMode == "ALWAYS" -> b.setPreferredTextLanguage(subLang).setSelectUndeterminedTextLanguage(true)
+            .setIgnoredTextSelectionFlags(0)
         settings.subtitleMode == "OFF" -> b.setIgnoredTextSelectionFlags(C.SELECTION_FLAG_DEFAULT or C.SELECTION_FLAG_FORCED)
         else -> b.setIgnoredTextSelectionFlags(C.SELECTION_FLAG_DEFAULT)
     }

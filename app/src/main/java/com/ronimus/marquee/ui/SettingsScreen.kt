@@ -298,14 +298,7 @@ fun SettingsScreen(vm: AppViewModel) {
                 vm.updateSettings { it.copy(audioLanguage = AUDIO_LANGS[(i + 1).mod(AUDIO_LANGS.size)].first) }
             }
         }
-        item {
-            val modes = listOf("OFF" to "Off", "FORCED" to "Only for foreign dialogue", "ALWAYS" to "Always (first subtitle language)")
-            val cur = modes.firstOrNull { it.first == settings.subtitleMode } ?: modes[1]
-            SettingRow("Subtitles", "${cur.second}  ·  press to change") {
-                val i = modes.indexOf(cur)
-                vm.updateSettings { it.copy(subtitleMode = modes[(i + 1) % modes.size].first) }
-            }
-        }
+        item { SubtitleModeRow(vm, settings.subtitleMode) }
         item { SettingRow("Default player", settings.defaultPlayer().label + "  ·  used every time you press Play") { dialog = SettingsDialog.DefaultPlayer } }
         item {
             val ok = ExternalPlayers.isAvailable(context, settings.externalPlayer)
@@ -350,6 +343,7 @@ fun SettingsScreen(vm: AppViewModel) {
             ) { dialog = SettingsDialog.OmdbKey }
         }
         section("Subtitles")
+        item { SubtitleModeRow(vm, settings.subtitleMode) }
         item {
             SettingRow("Fetch missing subtitles automatically",
                 if (settings.autoSubtitles) "On: when a film's audio isn't in your subtitle languages and it has no subtitles in them, the best match is downloaded from OpenSubtitles and saved next to it" else "Off") {
@@ -1123,4 +1117,20 @@ fun TracksCheckDialog(vm: AppViewModel) {
         },
         dismissButton = { if (u is AppViewModel.TracksUi.Checking) TextButton(onClick = { vm.closeTracks() }) { Text("Cancel") } },
     )
+}
+
+
+/** Subtitles on or off by default, for every film (a choice made in the player is still kept per title). */
+@Composable
+private fun SubtitleModeRow(vm: AppViewModel, mode: String) {
+    val modes = listOf(
+        "OFF" to "Off",
+        "FORCED" to "Only for foreign dialogue",
+        "ALWAYS" to "Always on, for every film — fetched from OpenSubtitles when a film has none (needs \"Fetch missing subtitles automatically\")",
+    )
+    val cur = modes.firstOrNull { it.first == mode } ?: modes[1]
+    SettingRow("Subtitles by default", "${cur.second}  ·  press to change") {
+        val i = modes.indexOf(cur)
+        vm.updateSettings { it.copy(subtitleMode = modes[(i + 1) % modes.size].first) }
+    }
 }

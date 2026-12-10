@@ -8,6 +8,9 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(130, listOf(
+            "Subtitles by default → Always on (Settings → Subtitles or Playback): every film starts with subtitles. If a film has none in your language, Marquee fetches them from OpenSubtitles (when Fetch missing subtitles automatically is on). Turning them off in the player for one film is remembered for that film.",
+        )),
         Entry(129, listOf(
             "Settings → Library → Audio & subtitles check: reads each MKV film's track list and lists foreign-language films without subtitles in your languages (Fetch gets them from OpenSubtitles) and films with stereo-only audio.",
         )),

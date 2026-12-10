@@ -37,4 +37,12 @@ class AutoSubsTest {
         assertEquals(4L, AutoSubs.best(r, "en")!!.fileId)
         assertNull(AutoSubs.best(r.filter { it.language == "fr" }, "en"))
     }
+
+    @Test fun alwaysModeWantsSubsForEveryFilm() {
+        val pref = AutoSubs.preferred("en")
+        assertEquals("en", AutoSubs.needed("eng", emptyList(), pref, always = true))
+        assertEquals("en", AutoSubs.needed(null, emptyList(), pref, always = true))
+        assertNull(AutoSubs.needed("eng", listOf("en"), pref, always = true))
+        assertNull(AutoSubs.needed("eng", emptyList(), pref)) // not in always mode
+    }
 }
