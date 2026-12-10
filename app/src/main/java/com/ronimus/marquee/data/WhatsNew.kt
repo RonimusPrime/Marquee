@@ -8,6 +8,9 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(120, listOf(
+            "Back to the same poster everywhere else too: a collection's page, an actor's page, and search results all keep your place when you come back from a film.",
+        )),
         Entry(119, listOf(
             "Back from a collection returns to the Collections row with that collection selected, instead of the top of Home.",
         )),

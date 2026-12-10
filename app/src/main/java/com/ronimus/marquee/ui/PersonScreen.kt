@@ -46,11 +46,15 @@ fun PersonScreen(vm: AppViewModel, personId: Int, name: String) {
         runCatching { vm.personPage(personId, name) }.onSuccess { page = it }.onFailure { error = it.message ?: it.javaClass.simpleName }
     }
     val firstCard = remember { FocusRequester() }
+    val memory = vm.homeMemory("person:$personId")
+    val gridState = rememberRestoringGrid(memory)
+    val restore = remember { FocusRequester() }
     val cardWidth = sized(110, 130, 140)
 
     Box(Modifier.fillMaxSize().background(Surface)) {
         LazyVerticalGrid(
             columns = GridCells.Adaptive((cardWidth + 16).dp),
+            state = gridState,
             contentPadding = if (isTv) PaddingValues(start = TV_SAFE_H, end = TV_SAFE_H, top = TV_SAFE_V, bottom = 48.dp)
             else PaddingValues(start = sized(16.dp, 32.dp, 32.dp), end = sized(16.dp, 32.dp, 32.dp), top = 12.dp, bottom = 48.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -89,14 +93,20 @@ fun PersonScreen(vm: AppViewModel, personId: Int, name: String) {
             items(titles, key = { it.id }) { t ->
                 Column {
                     PosterCard(t, cardWidth.dp, progressFor(t, state), onClick = { vm.navigate(Screen.Details(t.id)) }, watched = isWatched(t, state),
-                        modifier = if (t.id == titles.first().id) Modifier.focusRequester(firstCard) else Modifier)
+                        onFocused = { memory.focusId = t.id },
+                        modifier = Modifier
+                            .then(if (t.id == titles.first().id) Modifier.focusRequester(firstCard) else Modifier)
+                            .then(if (t.id == memory.focusId) Modifier.focusRequester(restore) else Modifier))
                     Text(t.displayTitle, color = Color.White, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
                     t.displayYear?.let { Text(it.toString(), color = TextDim, fontSize = 11.sp) }
                 }
             }
         }
         LaunchedEffect(page?.titles?.isNotEmpty()) {
-            if (page?.titles?.isNotEmpty() == true) { kotlinx.coroutines.delay(50); runCatching { firstCard.requestFocus() } }
+            if (page?.titles?.isNotEmpty() == true) {
+                kotlinx.coroutines.delay(50)
+                if (page?.titles?.none { it.id == memory.focusId } != false || runCatching { restore.requestFocus() }.isFailure) runCatching { firstCard.requestFocus() }
+            }
         }
     }
 }

@@ -51,6 +51,17 @@ fun SearchScreen(vm: AppViewModel) {
         outside = vm.searchOutside(query.trim())
     }
     val card = if (isTv) 130.dp else 105.dp
+    // Back from a result returns to that result, not the keyboard. The memory is per query.
+    val searchMemory = vm.homeMemory("search:${query.trim().lowercase()}")
+    val searchGrid = rememberRestoringGrid(searchMemory)
+    val searchRestore = remember { FocusRequester() }
+    var restoredOnce by remember { mutableStateOf(false) }
+    LaunchedEffect(results.isNotEmpty()) {
+        if (!restoredOnce && results.any { it.id == searchMemory.focusId }) {
+            kotlinx.coroutines.delay(80)
+            if (runCatching { searchRestore.requestFocus() }.isSuccess) restoredOnce = true
+        }
+    }
 
     val grid: @Composable (Modifier) -> Unit = { mod ->
         val recent by vm.recentSearches.collectAsState()
@@ -74,12 +85,14 @@ fun SearchScreen(vm: AppViewModel) {
             Box(mod, contentAlignment = Alignment.Center) { Text("No matches for \"$query\"", color = TextDim) }
         } else {
             LazyVerticalGrid(
-                GridCells.Adaptive(if (isTv) 130.dp else 105.dp), mod,
+                GridCells.Adaptive(if (isTv) 130.dp else 105.dp), mod, state = searchGrid,
                 contentPadding = PaddingValues(16.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 items(results, key = { it.id }) { t ->
-                    PosterCard(t, card, progressFor(t, state), onClick = { vm.rememberSearch(query); vm.navigate(Screen.Details(t.id)) })
+                    PosterCard(t, card, progressFor(t, state), onClick = { vm.rememberSearch(query); vm.navigate(Screen.Details(t.id)) },
+                        onFocused = { searchMemory.focusId = t.id },
+                        modifier = if (t.id == searchMemory.focusId) Modifier.focusRequester(searchRestore) else Modifier)
                 }
                 if (outside.isNotEmpty()) {
                     item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {

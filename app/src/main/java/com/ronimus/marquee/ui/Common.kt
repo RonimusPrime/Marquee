@@ -323,3 +323,17 @@ val MicIcon: ImageVector by lazy {
         fill = androidx.compose.ui.graphics.SolidColor(Color.White),
     ).build()
 }
+
+
+/**
+ * A poster grid that keeps its scroll position in [memory] (kept in the view model), so coming
+ * Back to the screen shows the same spot. Pair with [AppViewModel.HomeMemory.focusId] for the poster.
+ */
+@Composable
+fun rememberRestoringGrid(memory: AppViewModel.HomeMemory): androidx.compose.foundation.lazy.grid.LazyGridState {
+    val state = androidx.compose.foundation.lazy.grid.rememberLazyGridState(memory.listIndex, memory.listOffset)
+    androidx.compose.runtime.DisposableEffect(state) {
+        onDispose { memory.listIndex = state.firstVisibleItemIndex; memory.listOffset = state.firstVisibleItemScrollOffset }
+    }
+    return state
+}

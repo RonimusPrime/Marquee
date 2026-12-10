@@ -68,11 +68,18 @@ fun CollectionScreen(vm: AppViewModel, id: String) {
         com.ronimus.marquee.data.TmdbImages.backdrop(collection.backdrop, isTv)?.let { AsyncImage(it, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().alpha(0.3f)) }
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Surface))))
         val firstCard = remember { FocusRequester() }
+        // Back from a film returns to the same poster (opening fresh highlights the first film).
+        val memory = vm.homeMemory("collection:${collection.id}")
+        val gridState = rememberRestoringGrid(memory)
+        val restore = remember { FocusRequester() }
         LaunchedEffect(collection.id, collection.titles.isNotEmpty()) {
-            if (collection.titles.isNotEmpty()) { kotlinx.coroutines.delay(50); runCatching { firstCard.requestFocus() } }
+            if (collection.titles.isNotEmpty()) {
+                kotlinx.coroutines.delay(50)
+                if (collection.titles.none { it.id == memory.focusId } || runCatching { restore.requestFocus() }.isFailure) runCatching { firstCard.requestFocus() }
+            }
         }
         LazyVerticalGrid(
-            GridCells.Adaptive(cardWidth.dp), Modifier.fillMaxSize(),
+            GridCells.Adaptive(cardWidth.dp), Modifier.fillMaxSize(), state = gridState,
             contentPadding = if (isTv) PaddingValues(start = TV_SAFE_H, end = TV_SAFE_H, top = TV_SAFE_V, bottom = 48.dp)
                 else PaddingValues(start = sized(16.dp, 32.dp, 32.dp), end = sized(16.dp, 32.dp, 32.dp), top = 12.dp, bottom = 48.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(18.dp),
@@ -95,8 +102,11 @@ fun CollectionScreen(vm: AppViewModel, id: String) {
             items(collection.titles, key = { it.id }) { m ->
                 Column {
                     PosterCard(m, cardWidth.dp, progressFor(m, state), onClick = { vm.navigate(Screen.Details(m.id)) }, watched = isWatched(m, state),
+                        onFocused = { memory.focusId = m.id },
                         // Opening a collection highlights its first film (doesn't open or play it).
-                        modifier = if (m.id == collection.titles.first().id) Modifier.focusRequester(firstCard) else Modifier)
+                        modifier = Modifier
+                            .then(if (m.id == collection.titles.first().id) Modifier.focusRequester(firstCard) else Modifier)
+                            .then(if (m.id == memory.focusId) Modifier.focusRequester(restore) else Modifier))
                     Text(m.displayTitle, color = Color.White, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
                     m.displayYear?.let { Text(it.toString(), color = TextDim, fontSize = 11.sp) }
                 }
