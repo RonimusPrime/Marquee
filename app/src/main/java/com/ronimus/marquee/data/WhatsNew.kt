@@ -8,6 +8,9 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(133, listOf(
+            "New TV side menu: outline icons, and the menu widens with labels (Search, Home, Movies, Shows, My List…) whenever you move into it, then tucks back to icons when you go back to the posters.",
+        )),
         Entry(132, listOf(
             "Player: time left and when it ends (\"1 h 12 min left · ends 10:47 PM\") at the top whenever the controls show, and \"52 min left from here\" while skipping. Turn it off in Settings → Playback → Time left, or in the player's Options.",
         )),

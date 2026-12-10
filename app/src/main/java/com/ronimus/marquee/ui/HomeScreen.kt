@@ -255,9 +255,9 @@ fun HomeScreen(vm: AppViewModel, tab: HomeTab) {
                 "No videos were found in your sources. Check the folders in Settings, then rescan.",
                 "Rescan",
             ) { vm.rescan() }
-            isTv -> Row(Modifier.fillMaxSize()) {
+            isTv -> Box(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize().padding(start = RAIL_COLLAPSED)) { Body() }
                 TvNavRail(vm, tab)
-                Body()
             }
             else -> Column(Modifier.fillMaxSize()) {
                 PhoneTopBar(vm, tab)
@@ -532,52 +532,107 @@ private fun Hero(title: Title?, state: UserState, height: Int, onPlay: ((Title) 
     }
 }
 
+/** Collapsed rail width; the home content is inset by this so the expanded rail overlays instead of reflowing it. */
+private val RAIL_COLLAPSED = 80.dp
+private val RAIL_EXPANDED = 220.dp
+
 @Composable
 private fun TvNavRail(vm: AppViewModel, tab: HomeTab) {
-    // Size the icons from the real height so all of them fit on any TV (adding Surprise me pushed
-    // Settings off the bottom of a 1080p screen); scrolling is only a backstop.
-    BoxWithConstraints(Modifier.fillMaxHeight().width(84.dp).background(Color(0xFF0B0B0B))) {
-        val icons = 9
-        val fixed = TV_SAFE_V * 2 + 44.dp // safe margins + the "M"
+    // Google TV style: icons only until focus enters the rail, then it widens over the content with labels.
+    var expanded by remember { mutableStateOf(false) }
+    val width by androidx.compose.animation.core.animateDpAsState(if (expanded) RAIL_EXPANDED else RAIL_COLLAPSED, label = "rail")
+    val settings by vm.settings.collectAsState()
+    BoxWithConstraints(
+        Modifier.fillMaxHeight().width(width)
+            .background(Brush.horizontalGradient(listOf(Color(0xFF0B0B0B), Color(0xF20B0B0B))))
+            .onFocusChanged { expanded = it.hasFocus },
+    ) {
+        // Size rows from the real height so all of them fit on any TV; scrolling is only a backstop.
+        val rows = 9
+        val fixed = TV_SAFE_V * 2 + 44.dp
         val gap = 8.dp
-        val size = ((maxHeight - fixed - gap * (icons + 1)) / icons).coerceIn(36.dp, 48.dp)
+        val size = ((maxHeight - fixed - gap * (rows + 1)) / rows).coerceIn(36.dp, 46.dp)
         Column(
             Modifier.fillMaxHeight().verticalScroll(androidx.compose.foundation.rememberScrollState())
-                .padding(top = TV_SAFE_V, bottom = TV_SAFE_V, start = 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+                .padding(top = TV_SAFE_V, bottom = TV_SAFE_V, start = 16.dp, end = 12.dp),
             verticalArrangement = Arrangement.spacedBy(gap),
         ) {
-            Text("M", color = Accent, fontSize = 28.sp, fontWeight = FontWeight.Black)
-            val settings by vm.settings.collectAsState()
-            Focusable(onClick = { vm.openProfilePicker() }, shape = RoundedCornerShape(10.dp), focusScale = 1.1f) { focused ->
-                Box(Modifier.size(size).background(if (focused) Color.White else Color.Transparent), contentAlignment = Alignment.Center) {
-                    ProfileAvatar(settings.currentProfile, size * 0.8f)
-                }
+            Row(Modifier.height(44.dp).padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("M", color = Accent, fontSize = 28.sp, fontWeight = FontWeight.Black)
+                if (expanded) Text("ARQUEE", color = Accent, fontSize = 22.sp, fontWeight = FontWeight.Black, maxLines = 1, softWrap = false)
             }
-            RailIcon(Icons.Filled.Search, "Search", false, size) { vm.navigate(Screen.Search) }
-            RailIcon(Icons.Filled.Home, "Home", tab == HomeTab.HOME, size) { vm.setTab(HomeTab.HOME) }
-            RailIcon(Icons.Filled.PlayArrow, "Movies", tab == HomeTab.MOVIES, size) { vm.setTab(HomeTab.MOVIES) }
-            RailIcon(Icons.AutoMirrored.Filled.List, "Shows", tab == HomeTab.SHOWS, size) { vm.setTab(HomeTab.SHOWS) }
-            RailIcon(Icons.Filled.Star, "My List", tab == HomeTab.MY_LIST, size) { vm.setTab(HomeTab.MY_LIST) }
+            RailRow(null, settings.currentProfile.name, false, size, expanded, avatar = { ProfileAvatar(settings.currentProfile, 30.dp) }) { vm.openProfilePicker() }
+            RailRow(RailIcons.search, "Search", false, size, expanded) { vm.navigate(Screen.Search) }
+            RailRow(RailIcons.home, "Home", tab == HomeTab.HOME, size, expanded) { vm.setTab(HomeTab.HOME) }
+            RailRow(RailIcons.movies, "Movies", tab == HomeTab.MOVIES, size, expanded) { vm.setTab(HomeTab.MOVIES) }
+            RailRow(RailIcons.shows, "Shows", tab == HomeTab.SHOWS, size, expanded) { vm.setTab(HomeTab.SHOWS) }
+            RailRow(RailIcons.myList, "My List", tab == HomeTab.MY_LIST, size, expanded) { vm.setTab(HomeTab.MY_LIST) }
             Spacer(Modifier.height(gap))
-            RailIcon(ShuffleIcon, "Surprise me", false, size) { vm.surpriseMe() }
-            RailIcon(Icons.Filled.Refresh, "Rescan", false, size) { vm.rescan() }
-            RailIcon(Icons.Filled.Settings, "Settings", false, size) { vm.navigate(Screen.Settings) }
+            RailRow(RailIcons.surprise, "Surprise me", false, size, expanded) { vm.surpriseMe() }
+            RailRow(RailIcons.rescan, "Rescan", false, size, expanded) { vm.rescan() }
+            RailRow(RailIcons.settings, "Settings", false, size, expanded) { vm.navigate(Screen.Settings) }
         }
     }
 }
 
 @Composable
-private fun RailIcon(icon: ImageVector, label: String, selected: Boolean, size: androidx.compose.ui.unit.Dp = 48.dp, onClick: () -> Unit) {
-    Focusable(onClick = onClick, shape = RoundedCornerShape(10.dp), focusScale = 1.1f) { focused ->
-        Box(Modifier.size(size).background(if (focused) Color.White else Color.Transparent), contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = label, tint = when {
-                focused -> Color.Black
-                selected -> Accent
-                else -> TextDim
-            })
+private fun RailRow(
+    icon: ImageVector?,
+    label: String,
+    selected: Boolean,
+    size: androidx.compose.ui.unit.Dp,
+    expanded: Boolean,
+    avatar: (@Composable () -> Unit)? = null,
+    onClick: () -> Unit,
+) {
+    val pill = RoundedCornerShape(50)
+    Focusable(onClick = onClick, shape = pill, focusScale = 1f, modifier = if (expanded) Modifier.fillMaxWidth() else Modifier) { focused ->
+        val tint = when {
+            focused -> Color.Black
+            selected -> Accent
+            else -> TextDim
+        }
+        Row(
+            (if (expanded) Modifier.fillMaxWidth() else Modifier).height(size)
+                .background(if (focused) Color.White else Color.Transparent, pill)
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(30.dp), contentAlignment = Alignment.Center) {
+                if (avatar != null) avatar() else Icon(icon!!, contentDescription = label, tint = tint, modifier = Modifier.size(26.dp))
+            }
+            if (expanded) {
+                Spacer(Modifier.width(14.dp))
+                Text(
+                    label, color = if (focused) Color.Black else if (selected) Accent else Color(0xFFE6E6E6),
+                    fontSize = 17.sp, fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(end = 8.dp),
+                )
+            }
         }
     }
+}
+
+/** Outline icon set for the TV rail (design E); 24x24 strokes, drawn to take the caller's tint. */
+private object RailIcons {
+    private fun outline(name: String, d: String) = ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).addPath(
+        androidx.compose.ui.graphics.vector.PathParser().parsePathString(d).toNodes(),
+        fill = null,
+        stroke = androidx.compose.ui.graphics.SolidColor(Color.White),
+        strokeLineWidth = 1.8f,
+        strokeLineCap = androidx.compose.ui.graphics.StrokeCap.Round,
+        strokeLineJoin = androidx.compose.ui.graphics.StrokeJoin.Round,
+    ).build()
+
+    val search by lazy { outline("Search", "M18 11a7 7 0 1 1-14 0a7 7 0 1 1 14 0M20.5 20.5l-4.6-4.6") }
+    val home by lazy { outline("Home", "M3.5 10.5L12 3.5l8.5 7M5.5 9v11.5h4.5v-6h4v6h4.5V9") }
+    val movies by lazy { outline("Movies", "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM7.5 4v16M16.5 4v16M3 9h4.5M3 15h4.5M16.5 9H21M16.5 15H21") }
+    val shows by lazy { outline("Shows", "M5 6.5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2zM8.5 2.5l3.5 4 3.5-4M9 22h6") }
+    val myList by lazy { outline("MyList", "M6.5 3.5h11a1 1 0 0 1 1 1V21l-6.5-4.5L5.5 21V4.5a1 1 0 0 1 1-1z") }
+    val surprise by lazy { outline("Surprise", "M3 7h3.5c4.5 0 6.5 10 11 10H21M18 14l3 3-3 3M3 17h3.5c1.7 0 3-1.4 4-3.2M13.5 10.2C14.5 8.4 15.8 7 17.5 7H21M18 4l3 3-3 3") }
+    val rescan by lazy { outline("Rescan", "M20 12a8 8 0 1 1-2.4-5.7M20.5 4v5h-5") }
+    val settings by lazy { outline("Settings", "M15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7M18 12a6 6 0 1 1-12 0a6 6 0 1 1 12 0") }
 }
 
 @Composable
