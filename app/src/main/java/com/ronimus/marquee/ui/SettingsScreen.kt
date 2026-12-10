@@ -1,5 +1,6 @@
 package com.ronimus.marquee.ui
 
+import com.ronimus.marquee.data.LibraryRepository.LeftoverKind as K
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -887,7 +888,6 @@ private fun CleanupDialogs(vm: AppViewModel, ui: AppViewModel.CleanupUi) {
         AppViewModel.CleanupUi.Idle -> {}
         is AppViewModel.CleanupUi.Finding -> ProgressDialog("Looking…", 0, 0, "Checked ${ui.seen} files", "Nothing is deleted yet.")
         is AppViewModel.CleanupUi.Confirm -> {
-            val K = LibraryRepository.LeftoverKind
             val by = ui.items.groupBy { it.kind }
             val actionable = ui.items.filter { it.kind != K.UNPLACED }
             AlertDialog(
@@ -895,7 +895,7 @@ private fun CleanupDialogs(vm: AppViewModel, ui: AppViewModel.CleanupUi) {
                 title = { Text(if (actionable.isEmpty()) "Nothing to tidy" else "Tidy ${actionable.size} leftovers?") },
                 text = {
                     Column(Modifier.verticalScroll(rememberScrollState()).widthIn(max = 680.dp)) {
-                        fun n(k: LibraryRepository.LeftoverKind) = by[k]?.size ?: 0
+                        fun n(k: K) = by[k]?.size ?: 0
                         Text("To move beside their film: ${n(K.STRAY_SUBTITLE) + n(K.STRAY_ARTWORK)}   " +
                             "Duplicate copies: ${n(K.DUPLICATE)}   Junk files: ${n(K.JUNK)}   Archos files: ${n(K.ARCHOS)}   " +
                             "Old .nfo files Marquee wrote: ${n(K.ORPHAN_NFO)}   Empty folders: ${n(K.EMPTY_FOLDER)}" +
