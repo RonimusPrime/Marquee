@@ -105,6 +105,10 @@ object Rows {
                 .take(ROW_LIMIT).takeIf { it.size >= 5 }?.let { rows += Row(HomeLayout.IMDB_TOP, it) }
             pool.filter { (scores(it)?.rtPercent ?: 0) >= 90 }.sortedWith(byScore(SortOrder.ROTTEN, scores))
                 .take(ROW_LIMIT).takeIf { it.size >= 5 }?.let { rows += Row(HomeLayout.CRITICS, it) }
+            // Films you've finished, most recently finished first (opt-in).
+            movies.mapNotNull { m -> latestMovieProgress(m, state)?.second?.takeIf { it.watched }?.let { m to it.updatedMs } }
+                .sortedByDescending { it.second }.map { it.first }.take(ROW_LIMIT).takeIf { it.size >= 3 }
+                ?.let { rows += Row(HomeLayout.AGAIN, it) }
             custom.forEach { cr -> cr.apply(pool, state, isUhd, ROW_LIMIT, scores).takeIf { it.isNotEmpty() }?.let { rows += Row(cr.name, it) } }
         } else {
             rows += Row("Recently Added", pool.sortedByDescending { it.addedMs }.take(ROW_LIMIT))
@@ -330,11 +334,12 @@ object HomeLayout {
     const val SHORT = "Under 100 Minutes"
     const val IMDB_TOP = "IMDb 8+"
     const val CRITICS = "Critics' Favorites"
+    const val AGAIN = "Watch It Again"
     fun decade(year: Int) = "${year}s Films"
     private val DECADE = Regex("""\d{4}s Films""")
 
     /** Smart rows start hidden; the user switches them on in Home rows. */
-    fun isOptIn(name: String) = name == UNWATCHED || name == UHD || name == SHORT || name == IMDB_TOP || name == CRITICS || DECADE.matches(name)
+    fun isOptIn(name: String) = name == UNWATCHED || name == UHD || name == SHORT || name == IMDB_TOP || name == CRITICS || name == AGAIN || DECADE.matches(name)
 
     /** Hidden rows: the user's, plus smart rows they haven't placed yet (placing one means they've seen it in the editor). */
     fun effectiveHidden(natural: List<String>, order: List<String>, hidden: Collection<String>): Set<String> =

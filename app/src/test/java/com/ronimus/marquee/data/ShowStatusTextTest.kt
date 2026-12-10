@@ -55,3 +55,17 @@ class VoicePickTest {
         org.junit.Assert.assertEquals("f1", LibrarySearch.voicePick(listOf(fog1, fog2), "the fog 1980")?.id)
     }
 }
+
+class WatchAgainTest {
+    private fun f(k: String) = com.ronimus.marquee.model.VideoFile(k, "s", "h", "Media", "$k.mkv", 1, 0)
+    private fun m(id: String) = com.ronimus.marquee.model.Movie(id, id, 2000, f(id), null)
+
+    @org.junit.Test fun finishedFilmsNewestFirstOptIn() {
+        val films = listOf(m("a"), m("b"), m("c"), m("d"))
+        val p = { t: Long -> com.ronimus.marquee.model.Progress(1, 1, t, watched = true) }
+        val st = com.ronimus.marquee.model.UserState(progress = mapOf("a" to p(10), "b" to p(30), "c" to p(20)))
+        val rows = Rows.build(com.ronimus.marquee.model.Library(films, emptyList()), st, HomeTab.HOME)
+        org.junit.Assert.assertEquals(listOf("b", "c", "a"), rows.first { it.title == HomeLayout.AGAIN }.items.map { it.id })
+        org.junit.Assert.assertTrue(HomeLayout.isOptIn(HomeLayout.AGAIN))
+    }
+}

@@ -8,6 +8,9 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(128, listOf(
+            "New optional row: Watch It Again — films you've finished, most recent first. Switch it on in Settings → Library → Home rows.",
+        )),
         Entry(127, listOf(
             "Voice from outside the app: \"Play Aliens on Marquee\" starts it (or resumes it) when it's clear which film you mean; otherwise Marquee opens Search with your words.",
         )),
