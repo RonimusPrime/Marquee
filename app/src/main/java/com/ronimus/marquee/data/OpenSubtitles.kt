@@ -63,6 +63,7 @@ class OpenSubtitles(private val http: OkHttpClient, private val apiKey: String, 
                 .apply { token?.let { header("Authorization", "Bearer $it") } },
         )
         val r = json.decodeFromString(DownloadResponse.serializer(), body)
+        r.remaining?.let { lastRemaining = it }
         val link = r.link ?: throw IOException(r.message ?: "OpenSubtitles didn't return a download link")
         http.newCall(Request.Builder().url(link).header("User-Agent", USER_AGENT).build()).execute().use { resp ->
             if (!resp.isSuccessful) throw IOException("Subtitle download failed (${resp.code})")
@@ -140,6 +141,9 @@ class OpenSubtitles(private val http: OkHttpClient, private val apiKey: String, 
     }
 
     companion object {
+        /** Downloads left today, as OpenSubtitles last reported it (null until the first download). */
+        @Volatile var lastRemaining: Int? = null
+
         private const val BASE = "https://api.opensubtitles.com/api/v1"
         private const val USER_AGENT = "Marquee v0.2"
         private val JSON = "application/json".toMediaType()

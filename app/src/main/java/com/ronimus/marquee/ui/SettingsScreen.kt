@@ -344,6 +344,21 @@ fun SettingsScreen(vm: AppViewModel) {
         }
         section("Subtitles")
         item { SubtitleModeRow(vm, settings.subtitleMode) }
+        if (onTv) item {
+            val prep by vm.prepStatus.collectAsState()
+            SettingRow("Prepare subtitles in the background",
+                if (settings.prepareSubtitles) "On: up to ${settings.prepareSubtitlesPerDay} a day while Marquee is open, newest films first" + (if (prep.isNotEmpty()) " · $prep" else "")
+                else "Off: subtitles are fetched when you start a film") {
+                vm.updateSettings { it.copy(prepareSubtitles = !it.prepareSubtitles) }
+            }
+        }
+        if (onTv && settings.prepareSubtitles) item {
+            SettingRow("Background subtitles per day", "${settings.prepareSubtitlesPerDay}  ·  press to change (2 are always left for films you start)") {
+                val steps = listOf(3, 5, 10, 15, 20, 50)
+                val i = steps.indexOf(settings.prepareSubtitlesPerDay)
+                vm.updateSettings { it.copy(prepareSubtitlesPerDay = steps[(i + 1).mod(steps.size)]) }
+            }
+        }
         item {
             SettingRow("Fetch missing subtitles automatically",
                 if (settings.autoSubtitles) "On: when a film's audio isn't in your subtitle languages and it has no subtitles in them, the best match is downloaded from OpenSubtitles and saved next to it" else "Off") {

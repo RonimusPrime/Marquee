@@ -8,6 +8,9 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(131, listOf(
+            "Settings → Subtitles → Prepare subtitles in the background (TV, off by default): while Marquee is open it fetches missing subtitles for your films a few a day, newest first, so films start with them ready. Choose how many a day; 2 OpenSubtitles downloads are always left for films you start.",
+        )),
         Entry(130, listOf(
             "Subtitles by default → Always on (Settings → Subtitles or Playback): every film starts with subtitles. If a film has none in your language, Marquee fetches them from OpenSubtitles (when Fetch missing subtitles automatically is on). Turning them off in the player for one film is remembered for that film.",
         )),

@@ -42,6 +42,9 @@ data class AppSettings(
     val homeChannel: Boolean = true,
     /** Foreign-language audio with no subtitles in your languages: fetch the best match from OpenSubtitles. */
     val autoSubtitles: Boolean = true,
+    /** Fetch missing subtitles for the library in the background, a few a day (TV only). */
+    val prepareSubtitles: Boolean = false,
+    val prepareSubtitlesPerDay: Int = 5,
     /** Jump past a season's marked intro by itself instead of showing Skip Intro. */
     val autoSkipIntro: Boolean = false,
     val viewMode: ViewMode = ViewMode.ROWS,

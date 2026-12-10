@@ -1484,6 +1484,67 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun closeTracks() { tracksJob?.cancel(); _tracks.value = null }
 
+    // --- Prepare subtitles in the background (Settings → Subtitles): while Marquee is open on the TV,
+    // fetch missing subtitles for the library a few a day, newest films first, so playback doesn't wait.
+    // Leaves 2 OpenSubtitles downloads a day for films you actually start; a film with no match isn't
+    // asked again for 30 days.
+    private val prepPrefs by lazy { getApplication<Application>().getSharedPreferences("sub_prep", android.content.Context.MODE_PRIVATE) }
+    private val _prepStatus = MutableStateFlow("")
+    val prepStatus: StateFlow<String> = _prepStatus.asStateFlow()
+
+    @OptIn(kotlinx.coroutines.FlowPreview::class)
+    private fun prepareSubtitlesInBackground() = viewModelScope.launch(Dispatchers.IO) {
+        if (!getApplication<Application>().packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)) return@launch
+        kotlinx.coroutines.flow.combine(c.library.library, settings.map { Triple(it.prepareSubtitles, it.prepareSubtitlesPerDay, it.subtitleMode) }.distinctUntilChanged()) { lib, s -> lib to s }
+            .debounce(60_000)
+            .collectLatest { (lib, s) ->
+                val (on, perDay, mode) = s
+                if (!on || !hasOpenSubtitles() || settings.value.currentProfile.kids) return@collectLatest
+                val today = System.currentTimeMillis() / 86_400_000L
+                if (prepPrefs.getLong("day", -1) != today) prepPrefs.edit().putLong("day", today).putInt("used", 0).apply()
+                val preferred = com.ronimus.marquee.data.AutoSubs.preferred(settings.value.subtitleLanguages.ifBlank { "en" })
+                val tried = prepPrefs.getStringSet("tried", emptySet()).orEmpty().mapNotNull { e ->
+                    e.substringBefore('|') to (e.substringAfter('|').toLongOrNull() ?: return@mapNotNull null)
+                }.toMap()
+                val cache = HashMap(tracksFile.read() ?: emptyMap())
+                val now = System.currentTimeMillis()
+                for (m in lib.movies.sortedByDescending { it.addedMs }) {
+                    val used = prepPrefs.getInt("used", 0)
+                    if (used >= perDay || (com.ronimus.marquee.data.OpenSubtitles.lastRemaining ?: 99) <= 2) break
+                    val f = m.file
+                    if (f.host == com.ronimus.marquee.smb.LocalFs.HOST) continue
+                    if ((tried[f.key] ?: 0L) > now - 30 * 86_400_000L) continue
+                    val ext = f.fileName.substringAfterLast('.').lowercase()
+                    val sideLangs = f.subtitles.map { it.substringBeforeLast('.').substringAfterLast('.') }
+                    val lang = if (ext == "mkv" || ext == "webm") {
+                        val t = cache[f.key]?.takeIf { it.size == f.size } ?: readTracks(f)?.let { tr ->
+                            CachedTracks(f.size, tr.filter { it.isAudio }.map { "${it.language}:${it.channels}:${it.codec}" },
+                                tr.filter { it.isSubtitle }.map { it.language + if (it.forced) " (forced)" else "" },
+                                com.ronimus.marquee.data.TrackReport.bestAudioLabel(tr),
+                                com.ronimus.marquee.data.TrackReport.neededSubtitles(tr, f.subtitles, preferred),
+                                com.ronimus.marquee.data.TrackReport.stereoOnly(tr)).also { cache[f.key] = it }
+                        } ?: continue
+                        val embedded = t.subs.filterNot { it.endsWith("(forced)") }
+                        com.ronimus.marquee.data.AutoSubs.needed(t.audio.firstOrNull()?.substringBefore(':'), embedded + sideLangs, preferred, always = mode == "ALWAYS")
+                    } else if (mode == "ALWAYS") {
+                        com.ronimus.marquee.data.AutoSubs.needed(null, sideLangs, preferred, always = true)
+                    } else null
+                    if (lang == null) continue
+                    _prepStatus.value = "Fetching subtitles for ${m.displayTitle}…"
+                    val ok = runCatching { autoSubtitle(PlayRequest(m.id, null, 0), f.key, lang) != null }
+                    prepPrefs.edit().putInt("used", used + 1)
+                        .putStringSet("tried", (prepPrefs.getStringSet("tried", emptySet()).orEmpty().filterNot { it.startsWith(f.key + "|") } + "${f.key}|$now").toSet()).apply()
+                    if (ok.isFailure) break // network, account or quota trouble: try again tomorrow
+                    kotlinx.coroutines.delay(5_000)
+                }
+                runCatching { tracksFile.write(HashMap(cache)) }
+                _prepStatus.value = "Today: ${prepPrefs.getInt("used", 0)} of $perDay" +
+                    (com.ronimus.marquee.data.OpenSubtitles.lastRemaining?.let { " · OpenSubtitles downloads left: $it" } ?: "")
+            }
+    }
+
+    init { prepareSubtitlesInBackground() }
+
     /** Fetch from the report: the best OpenSubtitles match, saved next to the film. */
     fun fetchSubtitlesFor(issue: TrackIssue) = viewModelScope.launch {
         val lang = issue.lang ?: return@launch
