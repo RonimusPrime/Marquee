@@ -156,6 +156,11 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
                                 onTextLayout = { titleLines = it.lineCount })
                             FactsLine(title, target, state, scores, onLines = { factLines = it })
                             Badges(vm, title)
+                            if (title is Show) {
+                                var statusLine by remember(title.id) { mutableStateOf<String?>(null) }
+                                LaunchedEffect(title.id) { statusLine = vm.showStatusLine(title) }
+                                statusLine?.let { Text(it, color = Color(0xFF90CAF9), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp)) }
+                            }
                             title.meta?.tagline?.let { Text(it, color = Color(0xFFEEEEEE), fontStyle = FontStyle.Italic, fontSize = 14.sp, maxLines = if (isTv) 1 else 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp)) }
                             val extraLines = (titleLines - 1) + (factLines - 1)
                             title.meta?.overview?.takeIf { it.isNotBlank() }?.let {

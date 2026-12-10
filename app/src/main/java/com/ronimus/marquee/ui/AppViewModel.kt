@@ -1351,6 +1351,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // --- Show status ("Next episode: S03E05 — Friday"), asked of TMDB when a show's page opens; kept 6 hours.
+    private val showStatusCache = java.util.concurrent.ConcurrentHashMap<Int, Pair<Long, String?>>()
+    suspend fun showStatusLine(show: Show): String? = withContext(Dispatchers.IO) {
+        val id = show.meta?.tmdbId?.takeIf { it > 0 } ?: return@withContext null
+        showStatusCache[id]?.takeIf { System.currentTimeMillis() - it.first < 6 * 3_600_000L }?.let { return@withContext it.second }
+        val tmdb = c.library.tmdbClient() ?: return@withContext null
+        val line = runCatching {
+            val s = tmdb.showStatus(id)
+            com.ronimus.marquee.data.ShowStatusText.line(s.status, s.next?.season, s.next?.episode, s.next?.name, s.next?.airDate, s.lastAirDate,
+                s.networks.firstOrNull()?.name, java.time.LocalDate.now())
+        }.getOrNull()
+        showStatusCache[id] = System.currentTimeMillis() to line
+        line
+    }
+
     // --- Artwork check: titles with no poster, a NAS "poster" that's the wrong shape (a still or a
     // logo), or no backdrop. NAS images are measured from their first bytes, not downloaded.
     data class ArtIssue(val titleId: String, val label: String, val why: String)

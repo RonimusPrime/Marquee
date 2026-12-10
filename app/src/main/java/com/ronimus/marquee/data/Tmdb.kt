@@ -228,6 +228,21 @@ class Tmdb(private val http: OkHttpClient, private val key: String) {
     @Serializable private data class SeasonSummary(@SerialName("season_number") val number: Int = 0, @SerialName("episode_count") val count: Int = 0)
     @Serializable private data class ShowSeasons(val seasons: List<SeasonSummary> = emptyList())
 
+    @Serializable data class NextEpisode(
+        @SerialName("season_number") val season: Int = 0, @SerialName("episode_number") val episode: Int = 0,
+        val name: String? = null, @SerialName("air_date") val airDate: String? = null,
+    )
+    /** Whether a show is still going, and when its next episode airs. */
+    @Serializable data class ShowStatus(
+        val status: String? = null,
+        @SerialName("next_episode_to_air") val next: NextEpisode? = null,
+        @SerialName("last_air_date") val lastAirDate: String? = null,
+        val networks: List<Network> = emptyList(),
+    )
+    @Serializable data class Network(val name: String = "")
+
+    fun showStatus(tvId: Int): ShowStatus = get("tv/$tvId")
+
     /** Episode count per regular season (specials, season 0, left out). */
     fun seasonCounts(tvId: Int): Map<Int, Int> =
         get<ShowSeasons>("tv/$tvId").seasons.filter { it.number > 0 }.associate { it.number to it.count }

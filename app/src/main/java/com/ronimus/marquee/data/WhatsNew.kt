@@ -8,6 +8,9 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(125, listOf(
+            "Show pages say whether the show is still going: \"Next episode: S03E05 — Friday (in 2 days) on HBO\", \"Returning series\", or \"Ended in 2019\".",
+        )),
         Entry(124, listOf(
             "Artwork check: one button switches every wrong-shaped NAS poster to the TMDB poster (the NAS files aren't touched; Fix Info can change any of them back).",
         )),
