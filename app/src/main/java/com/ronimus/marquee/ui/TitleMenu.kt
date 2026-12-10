@@ -55,6 +55,7 @@ fun TitleMenu(vm: AppViewModel, title: Title) {
             SettingRow(if (state.isFavorite(title.id)) "Remove from My List" else "Add to My List", "") { close(); vm.toggleFavorite(title.id) }
             if (inContinue) SettingRow("Remove from Continue Watching", "Comes back when you play it again") { close(); vm.dismissFromContinue(title.id) }
             if (!kids) SettingRow("Hide", "From rows and search; Settings → Library brings hidden titles back") { close(); vm.setHidden(title.id, true) }
+            if (!kids && title is Movie) SettingRow("Delete…", "Removes the film from the NAS: its folder, versions, artwork and leftovers. Asks twice.") { close(); vm.askDelete(title) }
         }
     }
     LaunchedEffect(Unit) { kotlinx.coroutines.delay(50); runCatching { first.requestFocus() } }

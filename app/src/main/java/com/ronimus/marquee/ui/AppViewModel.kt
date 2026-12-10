@@ -393,6 +393,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun openTitleMenu(t: Title) { _titleMenu.value = t }
     fun closeTitleMenu() { _titleMenu.value = null }
 
+    /** Delete from the poster menu: the same two-step dialog as on the film's page. */
+    private val _deleteRequest = MutableStateFlow<Movie?>(null)
+    val deleteRequest: StateFlow<Movie?> = _deleteRequest.asStateFlow()
+    fun askDelete(m: Movie) { _deleteRequest.value = m }
+    fun closeDelete() { _deleteRequest.value = null }
+
     fun createCollection(name: String, firstTitleId: String?) = c.userState.createCollection(name, firstTitleId)
     fun toggleInCollection(collectionId: String, titleId: String) = c.userState.toggleInCollection(collectionId, titleId)
     fun renameCollection(collectionId: String, name: String) = c.userState.renameCollection(collectionId, name)
@@ -526,12 +532,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // --- Organize library: every confidently matched title into its own folder, with its .nfo.
 
+    data class Unsure(val titleId: String, val fileName: String, val matchedAs: String?)
+
     data class OrganizeItem(val titleId: String, val label: String, val isShow: Boolean, val from: String, val to: String)
 
     sealed interface OrganizeUi {
         data object Idle : OrganizeUi
         data class Planning(val done: Int, val total: Int) : OrganizeUi
-        data class Preview(val items: List<OrganizeItem>, val alreadyOrganized: List<String>, val skipped: List<String>, val errors: List<String>) : OrganizeUi
+        data class Preview(
+            val items: List<OrganizeItem>, val alreadyOrganized: List<String>, val skipped: List<String>, val errors: List<String>,
+            /** The skipped titles with what Marquee thinks they are, so they can be confirmed right here. */
+            val unsure: List<Unsure> = emptyList(),
+        ) : OrganizeUi
         data class Running(val done: Int, val total: Int, val current: String) : OrganizeUi
         data class Done(val moved: Int, val nfoWritten: Int, val failed: List<String>, val skipped: List<String>, val stopped: Boolean) : OrganizeUi
     }
@@ -556,8 +568,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * Plans every title (or only those under one top-level [folder], or only [onlyIds]) without
      * touching anything, for the preview.
      */
+    private var lastOrganizeScope: Pair<String?, Set<String>?> = null to null
+
+    /** Plans again with the same folder/titles as the last preview (after confirming matches in it). */
+    fun replanOrganize() = planOrganize(lastOrganizeScope.first, lastOrganizeScope.second)
+
+    /** Confirms a skipped title's current match from the Organize preview. */
+    fun confirmUnsure(titleId: String) {
+        val t = c.library.library.value.find(titleId) ?: return
+        confirmMatch(t)
+    }
+
     fun planOrganize(folder: String? = null, onlyIds: Set<String>? = null) {
         if (organizeJob?.isActive == true) return
+        lastOrganizeScope = folder to onlyIds
         organizeJob = viewModelScope.launch(Dispatchers.IO) {
             val lib = c.library.library.value
             val titles: List<Title> = (lib.movies + lib.shows.filter { it.episodes.isNotEmpty() }).filter { t ->
@@ -567,10 +591,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val items = mutableListOf<OrganizeItem>()
             val already = mutableListOf<String>()
             val skipped = mutableListOf<String>()
+            val unsure = mutableListOf<Unsure>()
             val errors = mutableListOf<String>()
             titles.forEachIndexed { i, t ->
                 _organizeUi.value = OrganizeUi.Planning(i + 1, titles.size)
-                if ((t.meta?.tmdbId ?: 0) <= 0 || !c.library.isConfidentMatch(t)) { skipped += t.displayTitle; return@forEachIndexed }
+                if ((t.meta?.tmdbId ?: 0) <= 0 || !c.library.isConfidentMatch(t)) {
+                    skipped += t.displayTitle
+                    unsure += Unsure(t.id, t.firstFile().fileName,
+                        t.meta?.takeIf { it.tmdbId > 0 }?.let { (it.tmdbTitle ?: t.displayTitle) + (it.year?.let { y -> " ($y)" } ?: "") })
+                    return@forEachIndexed
+                }
                 try {
                     when (t) {
                         is Movie -> {
@@ -589,7 +619,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     errors += "${t.displayTitle}: ${e.message ?: e.javaClass.simpleName}"
                 }
             }
-            _organizeUi.value = OrganizeUi.Preview(items, already, skipped, errors)
+            _organizeUi.value = OrganizeUi.Preview(items, already, skipped, errors, unsure.sortedBy { it.fileName.lowercase() })
         }
     }
 

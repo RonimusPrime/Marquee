@@ -375,6 +375,8 @@ class MainActivity : ComponentActivity() {
                             dismissButton = { androidx.compose.material3.TextButton(onClick = { vm.dismissTidy() }) { androidx.compose.material3.Text("Leave as is") } },
                         )
                     }
+                    val deleteReq by vm.deleteRequest.collectAsState()
+                    deleteReq?.let { m -> com.ronimus.marquee.ui.DeleteMovieDialog(vm, m) { vm.closeDelete() } }
                     val titleMenu by vm.titleMenu.collectAsState()
                     titleMenu?.let { t -> com.ronimus.marquee.ui.TitleMenu(vm, t) }
                     val picking by vm.profilePicker.collectAsState()

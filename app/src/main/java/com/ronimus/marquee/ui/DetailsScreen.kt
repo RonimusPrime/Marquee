@@ -105,9 +105,7 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
     var fixing by remember { mutableStateOf(false) }
     var collecting by remember { mutableStateOf(false) }
     var missingOpen by remember(title.id) { mutableStateOf(false) }
-    var deleteFiles by remember { mutableStateOf<List<String>?>(null) }
-    var deleteStage by remember { mutableIntStateOf(0) }
-    var deleteError by remember { mutableStateOf<String?>(null) }
+    var deleting by remember { mutableStateOf(false) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val collection = remember(title, library, state) { Rows.collectionOf(title, library, state) }
     val show = title as? Show
@@ -166,12 +164,7 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
                         onCollect = { collecting = true },
                         // Kids profiles can play and add to My List, but not change or delete anything.
                         kids = settings.currentProfile.kids,
-                        onDelete = if (title is Movie && !settings.currentProfile.kids) ({
-                            scope.launch {
-                                deleteError = null
-                                runCatching { vm.filesToDelete(title) }.onSuccess { deleteFiles = it; deleteStage = 1 }.onFailure { vm.showMessage(it.message) }
-                            }
-                        }) else null,
+                        onDelete = if (title is Movie && !settings.currentProfile.kids) ({ deleting = true }) else null,
                     ) { fixing = true }
                 }
                 LaunchedEffect(titleId) { runCatching { playFocus.requestFocus() } }
@@ -365,34 +358,7 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
     }
 
     // Two confirmations before anything is deleted from the NAS.
-    val files = deleteFiles
-    if (files != null && title is Movie) {
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { deleteFiles = null; deleteStage = 0 },
-            title = { Text(if (deleteStage == 1) "Delete from your NAS?" else "Are you sure?") },
-            text = {
-                Column {
-                    if (deleteStage == 1) {
-                        Text("These ${files.size} file(s) will be deleted:", color = TextDim, fontSize = 13.sp)
-                        files.forEach { Text(it.substringAfterLast('/'), fontSize = 13.sp) }
-                        Text("If your NAS has a recycle bin for this share, they'll go there; otherwise this can't be undone.", color = TextDim, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
-                    } else {
-                        Text("${title.displayTitle} will be permanently removed from the NAS.")
-                    }
-                    deleteError?.let { Text(it, color = Color(0xFFFF8A80), fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp)) }
-                }
-            },
-            confirmButton = {
-                androidx.compose.material3.TextButton(onClick = {
-                    if (deleteStage == 1) deleteStage = 2
-                    else scope.launch {
-                        runCatching { vm.deleteMovie(title, files) }.onFailure { deleteError = it.message }.onSuccess { deleteFiles = null }
-                    }
-                }) { Text(if (deleteStage == 1) "Delete" else "Yes, delete permanently", color = Color(0xFFFF6E6E)) }
-            },
-            dismissButton = { androidx.compose.material3.TextButton(onClick = { deleteFiles = null; deleteStage = 0 }) { Text("Cancel") } },
-        )
-    }
+    if (deleting && title is Movie) DeleteMovieDialog(vm, title) { deleting = false }
 }
 
 @Composable

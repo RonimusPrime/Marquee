@@ -28,9 +28,10 @@ data class VersionInput(val path: String, val edition: String?, val quality: Str
  */
 object RenamePlanner {
     private val ILLEGAL = Regex("""[<>:"/\\|?*\x00-\x1F{}]""")
-    private val ARTWORK_EXT = setOf("jpg", "jpeg", "png", "webp")
+    private val ARTWORK_EXT = setOf("jpg", "jpeg", "png", "webp", "svg")
     /** Same-stem files that travel with the video but aren't artwork (no URI patching needed). */
-    private val OTHER_SIDECAR_EXT = setOf("nfo")
+    // .idx is the index half of a VobSub (.idx + .sub) subtitle pair.
+    private val OTHER_SIDECAR_EXT = setOf("nfo", "idx")
 
     fun baseName(title: String, year: Int?): String {
         val clean = title.replace(ILLEGAL, " ").replace(Regex("""\s+"""), " ").trim().trimEnd('.', ' ')

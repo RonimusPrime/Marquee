@@ -835,7 +835,25 @@ private fun OrganizeDialogs(vm: AppViewModel, ui: AppViewModel.OrganizeUi) {
                     Text("Nothing is overwritten. If a title fails, its own moves are undone and the rest carry on. .nfo files are written for every title moved or already organized.",
                         color = TextDim, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
                     ListBlock("Will move", ui.items.map { "${it.label}\n   ${it.from}  →  ${it.to}" })
-                    ListBlock("Skipped — match not certain (confirm with Fix Info, then run again)", ui.skipped.sorted())
+                    if (ui.unsure.isNotEmpty()) {
+                        // Confirm the ones whose match is right, then Plan again to include them.
+                        var confirmed by remember(ui) { mutableStateOf(setOf<String>()) }
+                        Text("Skipped — match not certain", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp))
+                        Text("Check each: if the match is right, Confirm it, then choose Plan again. Wrong ones: fix them with Fix Info on the film's page.", color = TextDim, fontSize = 12.sp)
+                        ui.unsure.take(150).forEach { u ->
+                            Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(u.fileName, color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                    Text(u.matchedAs?.let { "→ $it" } ?: "→ no match yet (use Fix Info)", color = TextDim, fontSize = 12.sp)
+                                }
+                                if (u.matchedAs != null) {
+                                    if (u.titleId in confirmed) Text("✓ Confirmed", color = Color(0xFF81C784), fontSize = 13.sp)
+                                    else TextButton(onClick = { vm.confirmUnsure(u.titleId); confirmed = confirmed + u.titleId }) { Text("Confirm") }
+                                }
+                            }
+                        }
+                        if (confirmed.isNotEmpty()) TextButton(onClick = { vm.dismissOrganize(); vm.replanOrganize() }) { Text("Plan again with ${confirmed.size} confirmed") }
+                    }
                     ListBlock("Can't plan", ui.errors)
                 }
             },
@@ -868,27 +886,36 @@ private fun CleanupDialogs(vm: AppViewModel, ui: AppViewModel.CleanupUi) {
     when (ui) {
         AppViewModel.CleanupUi.Idle -> {}
         is AppViewModel.CleanupUi.Finding -> ProgressDialog("Looking…", 0, 0, "Checked ${ui.seen} files", "Nothing is deleted yet.")
-        is AppViewModel.CleanupUi.Confirm -> AlertDialog(
-            onDismissRequest = { vm.dismissCleanup() },
-            title = { Text(if (ui.items.isEmpty()) "Nothing to tidy" else "Tidy ${ui.items.size} leftovers?") },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState()).widthIn(max = 640.dp)) {
-                    val by = ui.items.groupBy { it.kind }
-                    Text("Archos files: ${by[LibraryRepository.LeftoverKind.ARCHOS]?.size ?: 0}   " +
-                        "Old .nfo files Marquee wrote: ${by[LibraryRepository.LeftoverKind.ORPHAN_NFO]?.size ?: 0}   " +
-                        "Empty folders: ${by[LibraryRepository.LeftoverKind.EMPTY_FOLDER]?.size ?: 0}   " +
-                        "Subtitles to move beside their film: ${by[LibraryRepository.LeftoverKind.STRAY_SUBTITLE]?.size ?: 0}")
-                    Text("Videos, subtitles, artwork and any .nfo from another program are never touched. Each item is checked again just before it's deleted. This can't be undone.",
-                        color = TextDim, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
-                    ListBlock("Subtitles moved to their film (not deleted)", by[LibraryRepository.LeftoverKind.STRAY_SUBTITLE].orEmpty().map { "${it.path}\n   →  ${it.target}" }, limit = 200)
-                    ListBlock("Old .nfo files", by[LibraryRepository.LeftoverKind.ORPHAN_NFO].orEmpty().map { it.path }, limit = 200)
-                    ListBlock("Empty folders", by[LibraryRepository.LeftoverKind.EMPTY_FOLDER].orEmpty().map { it.path }, limit = 200)
-                    ListBlock("Archos files (examples)", by[LibraryRepository.LeftoverKind.ARCHOS].orEmpty().take(20).map { it.path }, limit = 20)
-                }
-            },
-            confirmButton = { if (ui.items.isNotEmpty()) TextButton(onClick = { vm.deleteLeftovers(ui.items) }) { Text("Tidy ${ui.items.size}") } },
-            dismissButton = { TextButton(onClick = { vm.dismissCleanup() }) { Text("Cancel") } },
-        )
+        is AppViewModel.CleanupUi.Confirm -> {
+            val K = LibraryRepository.LeftoverKind
+            val by = ui.items.groupBy { it.kind }
+            val actionable = ui.items.filter { it.kind != K.UNPLACED }
+            AlertDialog(
+                onDismissRequest = { vm.dismissCleanup() },
+                title = { Text(if (actionable.isEmpty()) "Nothing to tidy" else "Tidy ${actionable.size} leftovers?") },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState()).widthIn(max = 680.dp)) {
+                        fun n(k: LibraryRepository.LeftoverKind) = by[k]?.size ?: 0
+                        Text("To move beside their film: ${n(K.STRAY_SUBTITLE) + n(K.STRAY_ARTWORK)}   " +
+                            "Duplicate copies: ${n(K.DUPLICATE)}   Junk files: ${n(K.JUNK)}   Archos files: ${n(K.ARCHOS)}   " +
+                            "Old .nfo files Marquee wrote: ${n(K.ORPHAN_NFO)}   Empty folders: ${n(K.EMPTY_FOLDER)}" +
+                            if (n(K.UNPLACED) > 0) "   Left alone: ${n(K.UNPLACED)}" else "")
+                        Text("Videos are never touched. Subtitles and artwork are only moved, or deleted when an identical copy is already beside the film (checked byte for byte just before). Each item is checked again right before it's changed. Deleting can't be undone.",
+                            color = TextDim, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+                        ListBlock("Subtitles moved to their film", by[K.STRAY_SUBTITLE].orEmpty().map { "${it.path}\n   →  ${it.target}" }, limit = 200)
+                        ListBlock("Artwork moved to their film", by[K.STRAY_ARTWORK].orEmpty().map { "${it.path}\n   →  ${it.target}" }, limit = 200)
+                        ListBlock("Duplicates deleted (the same file is already beside the film)", by[K.DUPLICATE].orEmpty().map { it.path }, limit = 200)
+                        ListBlock("Junk files deleted (Thumbs.db, desktop.ini, .sfv …)", by[K.JUNK].orEmpty().map { it.path }, limit = 200)
+                        ListBlock("Archos player files deleted", by[K.ARCHOS].orEmpty().take(40).map { it.path }, limit = 40)
+                        ListBlock("Old .nfo files", by[K.ORPHAN_NFO].orEmpty().map { it.path }, limit = 200)
+                        ListBlock("Empty folders", by[K.EMPTY_FOLDER].orEmpty().map { it.path }, limit = 200)
+                        ListBlock("Left alone — delete or move these yourself if you don't need them", by[K.UNPLACED].orEmpty().map { "${it.path}\n   (${it.target})" }, limit = 200)
+                    }
+                },
+                confirmButton = { if (actionable.isNotEmpty()) TextButton(onClick = { vm.deleteLeftovers(actionable) }) { Text("Tidy ${actionable.size}") } },
+                dismissButton = { TextButton(onClick = { vm.dismissCleanup() }) { Text("Cancel") } },
+            )
+        }
         is AppViewModel.CleanupUi.Deleting -> ProgressDialog("Deleting…", ui.done, ui.total, "${ui.done} of ${ui.total}", null)
         is AppViewModel.CleanupUi.Done -> AlertDialog(
             onDismissRequest = { vm.dismissCleanup() },

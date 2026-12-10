@@ -105,7 +105,34 @@ class LibraryRepository(
     private val _missingShares = kotlinx.coroutines.flow.MutableStateFlow<List<Source>>(emptyList())
     val missingShares: kotlinx.coroutines.flow.StateFlow<List<Source>> = _missingShares
 
+    // Confirmed matches (Fix Info, Review matches) are shared through the NAS in .marquee/matches.json,
+    // so a film confirmed on the tablet counts as certain on the TV too. Local choices win on conflict.
+    private val matchesJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+    private val matchesSerializer = MapSerializer(String.serializer(), MatchOverride.serializer())
+    private fun matchesHome() = settings.current.sources.firstOrNull { it.type == com.ronimus.marquee.model.SourceType.SMB }
+
+    private fun readNasMatches(): Map<String, MatchOverride>? {
+        val t = matchesHome() ?: return null
+        if (!pool.exists(t.host, t.share, NAS_MATCHES)) return emptyMap()
+        return matchesJson.decodeFromString(matchesSerializer, pool.readAll(t.host, t.share, NAS_MATCHES).decodeToString())
+    }
+
+    private fun pullNasMatches() {
+        val nas = runCatching { readNasMatches() }.onFailure { Log.w(TAG, "reading shared matches", it) }.getOrNull() ?: return
+        val add = nas.filterKeys { it !in overrides }
+        if (add.isNotEmpty()) { overrides = overrides + add; overridesStore.write(overrides) }
+    }
+
+    private fun pushNasMatches() {
+        val t = matchesHome() ?: return
+        runCatching {
+            val merged = (readNasMatches() ?: emptyMap()) + overrides
+            pool.writeAtomically(t.host, t.share, NAS_MATCHES, matchesJson.encodeToString(matchesSerializer, merged).encodeToByteArray())
+        }.onFailure { Log.w(TAG, "sharing matches", it) }
+    }
+
     private suspend fun runScan() {
+        pullNasMatches()
         val scanStartedMs = System.currentTimeMillis()
         val sources = settings.current.sources
         val warnings = mutableListOf<String>()
@@ -598,46 +625,87 @@ class LibraryRepository(
         path
     }
 
-    /** The movie's video plus its subtitles and same-name artwork: exactly what Delete would remove. */
+    /**
+     * Everything Delete would remove, as paths within the share; folders end with "/" and come after
+     * their contents (deepest first). A film in a folder of its own loses the whole folder (extras,
+     * Subs/, artwork, leftovers and all); a film sharing a folder with other titles loses only its
+     * own files (same-name subtitles, artwork, .nfo, Archos files). Every version is included.
+     */
     suspend fun filesToDelete(movie: Movie): List<String> = withContext(Dispatchers.IO) {
         val f = movie.file
         fs.requireNas(f.host, "Deleting files")
-        val dir = f.path.substringBeforeLast('/', "")
-        val stem = f.fileName.substringBeforeLast('.')
-        val names = pool.list(f.host, f.share, dir).filter { !it.isDirectory }.map { it.name }
+        val out = LinkedHashSet<String>()
+        val folders = mutableListOf<String>()
+        for (v in movie.allFiles.filter { it.host == f.host && it.share == f.share }) {
+            if (out.contains(v.path)) continue
+            val dir = v.path.substringBeforeLast('/', "")
+            if (ownFolderOf(movie, v) && folders.none { dir == it || dir.startsWith("$it/") }) {
+                folders += dir
+                walkForDelete(f.host, f.share, dir, out)
+            } else out += companionsForDelete(f.host, f.share, v)
+        }
+        // Files first, then folders deepest first, so each folder is empty when its turn comes.
+        out.filterNot { it.endsWith("/") } + out.filter { it.endsWith("/") }.sortedByDescending { it.count { c -> c == '/' } }
+    }
+
+    /** The video's folder holds only this film (any of its versions/extras), and isn't the source folder. */
+    private fun ownFolderOf(movie: Movie, v: VideoFile): Boolean {
+        val dir = v.path.substringBeforeLast('/', "")
+        val root = settings.current.sources.firstOrNull { it.id == v.sourceId }?.path?.trim('/') ?: return false
+        if (dir.isEmpty() || dir.equals(root, ignoreCase = true)) return false
+        val prefix = "$dir/".lowercase()
+        val mine = movie.allFiles.map { it.key }.toSet()
+        fun under(o: VideoFile) = o.host == v.host && o.share == v.share && o.key !in mine && o.path.lowercase().startsWith(prefix)
+        val lib = _library.value
+        return lib.movies.none { m -> m.id != movie.id && m.allFiles.any(::under) } && lib.shows.none { s -> s.episodes.any { under(it.file) } }
+    }
+
+    private fun walkForDelete(host: String, share: String, dir: String, out: MutableSet<String>, depth: Int = 0) {
+        check(depth < 8) { "folder nesting too deep" }
+        for (e in pool.list(host, share, dir)) {
+            val p = "$dir/${e.name}"
+            if (e.isDirectory) walkForDelete(host, share, p, out, depth + 1) else out += p
+        }
+        out += "$dir/"
+    }
+
+    /** A video in a shared folder: it plus its same-name sidecars (subtitles, artwork, .nfo, Archos files). */
+    private fun companionsForDelete(host: String, share: String, v: VideoFile): List<String> {
+        val dir = v.path.substringBeforeLast('/', "")
+        val stem = v.fileName.substringBeforeLast('.')
+        val names = pool.list(host, share, dir).filter { !it.isDirectory }.map { it.name }
         fun matches(name: String, st: String) = name.startsWith(st, ignoreCase = true) && (name.length == st.length || name[st.length] in ".-_")
         // A longer video stem claims its own sidecars ("Heat.Directors.Cut.en.srt" belongs to that version).
         val longer = names.filter { FilenameParser.isVideo(it) }.map { it.substringBeforeLast('.') }.filter { it.length > stem.length }
+        val sidecarExt = setOf("jpg", "jpeg", "png", "webp", "svg", "nfo", "idx", "sub", "tbn", "xml")
         val companions = names.filter { name ->
-            name != f.fileName && matches(name, stem) && longer.none { matches(name, it) } &&
-                (FilenameParser.isSubtitle(name) || FilenameParser.extension(name) in setOf("jpg", "jpeg", "png", "webp", "nfo"))
+            val bare = name.removePrefix(".") // Archos: ".<video>.archos.resume.xml"
+            name != v.fileName && (matches(name, stem) || (name.startsWith(".") && matches(bare, stem))) && longer.none { matches(bare, it) } &&
+                !FilenameParser.isVideo(name) && (FilenameParser.isSubtitle(name) || FilenameParser.extension(name).lowercase() in sidecarExt)
         }
-        listOf(f.path) + companions.map { if (dir.isEmpty()) it else "$dir/$it" }
+        return listOf(v.path) + companions.map { if (dir.isEmpty()) it else "$dir/$it" }
     }
 
     /**
-     * Deletes the confirmed files, then the movie's folder if that leaves it empty (rmdir refuses
-     * non-empty folders, so nothing else can go). Removes the movie from the library.
+     * Deletes the confirmed files, then the confirmed folders (rmdir refuses one that isn't empty, so
+     * nothing unlisted can go). Removes the film from the library; versions not deleted stay.
      */
     suspend fun deleteMovie(movie: Movie, paths: List<String>) = withContext(Dispatchers.IO) {
         val f = movie.file
         val failed = mutableListOf<String>()
-        for (p in paths) runCatching { pool.deleteFile(f.host, f.share, p) }.onFailure { failed += p.substringAfterLast('/') }
-        if (f.path in paths && f.path.substringAfterLast('/') !in failed) {
-            val dir = f.path.substringBeforeLast('/', "")
-            val src = settings.current.sources.firstOrNull { it.id == f.sourceId }
-            // Folder-level art (poster.jpg etc.) would keep the folder alive; remove it only if nothing else is there.
-            if (dir.isNotEmpty() && src != null && !dir.equals(src.path.trim('/'), ignoreCase = true)) {
-                val left = runCatching { pool.list(f.host, f.share, dir) }.getOrDefault(emptyList())
-                val onlyArt = left.isNotEmpty() && left.all { !it.isDirectory && FilenameParser.extension(it.name) in setOf("jpg", "jpeg", "png", "webp", "nfo") }
-                if (onlyArt) left.forEach { runCatching { pool.deleteFile(f.host, f.share, "$dir/${it.name}") } }
-                runCatching { pool.rmdir(f.host, f.share, dir) }
-            }
-            deletedKeys[f.key] = System.currentTimeMillis()
+        val files = paths.filterNot { it.endsWith("/") }
+        val dirs = paths.filter { it.endsWith("/") }.map { it.removeSuffix("/") }
+        for (p in files) runCatching { pool.deleteFile(f.host, f.share, p) }.onFailure { failed += p.substringAfterLast('/') }
+        for (d in dirs) runCatching { pool.rmdir(f.host, f.share, d) }.onFailure { failed += "$d/" }
+        val gone = movie.allFiles.filter { v -> v.path in files && v.path.substringAfterLast('/') !in failed }
+        if (gone.isNotEmpty()) {
+            gone.forEach { deletedKeys[it.key] = System.currentTimeMillis() }
+            val goneKeys = gone.map { it.key }.toSet()
+            val left = movie.allFiles.filter { it.key !in goneKeys }
             val lib = _library.value
-            // Deleting the main file of a film with other versions keeps the film, led by the next version.
+            // Versions that weren't deleted keep the film, led by the first of them.
             publish(lib.copy(movies = lib.movies.mapNotNull { m ->
-                if (m.id != movie.id) m else m.versions.firstOrNull()?.let { next -> m.copy(file = next, versions = m.versions.drop(1)) }
+                if (m.id != movie.id) m else left.firstOrNull()?.let { next -> m.copy(file = next, versions = left.drop(1)) }
             }))
         }
         if (failed.isNotEmpty()) throw IllegalStateException("Couldn't delete: ${failed.joinToString()}. Does the NAS account have write access?")
@@ -844,7 +912,17 @@ class LibraryRepository(
 
     // --- Leftover files: Archos player files, .nfo files Marquee wrote whose video has moved on, empty folders.
 
-    enum class LeftoverKind { ARCHOS, ORPHAN_NFO, EMPTY_FOLDER, STRAY_SUBTITLE }
+    enum class LeftoverKind {
+        ARCHOS, ORPHAN_NFO, EMPTY_FOLDER, STRAY_SUBTITLE,
+        /** Thumbs.db, desktop.ini, .DS_Store, .sfv checksum lists: nothing reads them. */
+        JUNK,
+        /** "-logo.svg", "-poster.jpg" … whose film moved on without them: moved to the film. */
+        STRAY_ARTWORK,
+        /** A stray subtitle or artwork file identical to one already beside its film: deleted. */
+        DUPLICATE,
+        /** A stray subtitle or artwork file Marquee can't tie to one film: listed, left alone. */
+        UNPLACED,
+    }
     /** [target] is set for STRAY_SUBTITLE: where the subtitle goes, beside its film. */
     data class Leftover(val host: String, val share: String, val path: String, val kind: LeftoverKind, val target: String? = null)
 
@@ -855,26 +933,62 @@ class LibraryRepository(
      * read its name like a film's and find the one film it certainly belongs to. Null if none, or if
      * that film's folder already has a subtitle by the name it would get.
      */
-    private fun strayTarget(host: String, share: String, path: String): String? {
+    private fun strayTarget(host: String, share: String, path: String): String? =
+        (strayPlace(host, share, path) as? StrayPlace.MoveTo)?.target
+
+    private sealed interface StrayPlace {
+        data class MoveTo(val target: String) : StrayPlace
+        data class SameAs(val existing: String) : StrayPlace
+        data class Unplaced(val why: String) : StrayPlace
+    }
+
+    /**
+     * Where a stray subtitle or artwork file belongs: next to the film its name points at
+     * ("Red.2010.720p.BrRip.x264.YIFY.srt", "The.Fog.1980.2160p…-logo.svg"), named after that film's video.
+     */
+    private fun strayPlace(host: String, share: String, path: String, size: Long = -1): StrayPlace {
         val name = path.substringAfterLast('/')
-        val stem = name.substringBeforeLast('.')
-        val english = LANG_TAIL.containsMatchIn(stem)
+        val ext = name.substringAfterLast('.')
+        var stem = name.substringBeforeLast('.')
+        // Artwork: "<video stem>-logo.svg" keeps its "-logo" suffix on the new name.
+        val artSuffix = ART_SUFFIX.find(stem)?.value.orEmpty()
+        stem = stem.removeSuffix(artSuffix)
+        val english = artSuffix.isEmpty() && LANG_TAIL.containsMatchIn(stem)
         val p = FilenameParser.parse(path.substringBeforeLast('/', "") + "/" + LANG_TAIL.replace(stem, "") + ".mkv", preferEpisode = false)
-        if (p.season != null) return null
+        if (p.season != null) return StrayPlace.Unplaced("looks like an episode")
         val matches = _library.value.movies.filter { m ->
             m.file.host.equals(host, true) && m.file.share.equals(share, true) &&
                 NfoWriter.sameTitle(p.title, p.year, m.displayTitle, m.displayYear)
         }
-        val movie = matches.singleOrNull() ?: return null
+        val movie = when (matches.size) {
+            0 -> return StrayPlace.Unplaced("no film in the library called \"${p.title}\"${p.year?.let { " ($it)" } ?: ""}")
+            1 -> matches.single()
+            else -> return StrayPlace.Unplaced("more than one film matches \"${p.title}\"")
+        }
         val vStem = movie.file.path.substringBeforeLast('.')
-        val target = "$vStem${if (english) ".en" else ""}.${name.substringAfterLast('.')}"
-        if (target.equals(path, true) || pool.exists(host, share, target)) return null
-        return target
+        val target = "$vStem$artSuffix${if (english) ".en" else ""}.$ext"
+        if (target.equals(path, true)) return StrayPlace.Unplaced("already beside its film")
+        if (pool.exists(host, share, target)) {
+            // Same size and same bytes: a leftover copy of what's already there.
+            val same = runCatching {
+                val dir = target.substringBeforeLast('/', "")
+                val there = pool.list(host, share, dir).firstOrNull { it.name.equals(target.substringAfterLast('/'), true) }
+                there != null && (size < 0 || there.size == size) && there.size < 8L * 1024 * 1024 &&
+                    pool.readAll(host, share, target).contentEquals(pool.readAll(host, share, path))
+            }.getOrDefault(false)
+            return if (same) StrayPlace.SameAs(target) else StrayPlace.Unplaced("its film already has a different ${target.substringAfterLast('/')}")
+        }
+        return StrayPlace.MoveTo(target)
+    }
+
+    private fun isJunk(name: String): Boolean {
+        val n = name.lowercase()
+        return n == "thumbs.db" || n == "desktop.ini" || n == ".ds_store" || n.endsWith(".sfv") || (n.startsWith("._") && n.length > 2)
     }
 
     private fun isArchosLeftover(name: String): Boolean {
         val n = name.lowercase()
-        return n.endsWith(".archos.nfo") || ARCHOS_ART.matches(n)
+        return n.endsWith(".archos.nfo") || n.endsWith(".archos.resume.xml") || ARCHOS_ART.matches(n)
     }
 
     /** A .nfo Marquee wrote (marker inside) with no video of that name beside it. */
@@ -895,8 +1009,11 @@ class LibraryRepository(
             val root = src.path.trim('/')
             fun walkAll(dir: String, depth: Int) {
                 if (depth > 12) return
-                val entries = pool.list(src.host, src.share, dir).filter { !it.name.startsWith(".") && !it.name.equals("\$RECYCLE.BIN", true) && !it.name.equals("System Volume Information", true) }
-                if (entries.isEmpty() && dir.isNotEmpty() && dir != root) { out += Leftover(src.host, src.share, dir, LeftoverKind.EMPTY_FOLDER); return }
+                val all = pool.list(src.host, src.share, dir).filter { !it.name.equals("\$RECYCLE.BIN", true) && !it.name.equals("System Volume Information", true) }
+                // Hidden folders (.marquee, @eaDir…) are skipped; hidden files only count when they're
+                // known leftovers (Archos keeps resume points in ".<video>.archos.resume.xml").
+                val entries = all.filter { !it.name.startsWith(".") || (!it.isDirectory && (isArchosLeftover(it.name) || isJunk(it.name))) }
+                if (all.none { !it.name.startsWith(".") } && entries.isEmpty() && dir.isNotEmpty() && dir != root) { out += Leftover(src.host, src.share, dir, LeftoverKind.EMPTY_FOLDER); return }
                 val names = entries.filter { !it.isDirectory }.map { it.name }
                 val videoStems = names.filter { FilenameParser.isVideo(it) }.map { it.substringBeforeLast('.').lowercase() }
                 for (e in entries) {
@@ -905,11 +1022,21 @@ class LibraryRepository(
                     when {
                         e.isDirectory -> walkAll(p, depth + 1)
                         isArchosLeftover(e.name) -> out += Leftover(src.host, src.share, p, LeftoverKind.ARCHOS)
+                        isJunk(e.name) -> out += Leftover(src.host, src.share, p, LeftoverKind.JUNK)
                         isOrphanMarqueeNfo(src.host, src.share, p, names) -> out += Leftover(src.host, src.share, p, LeftoverKind.ORPHAN_NFO)
                         // Loose subtitle in a folder whose videos (if any) it doesn't belong to.
-                        FilenameParser.isSubtitle(e.name) && videoStems.size != 1 && dir.substringAfterLast('/').lowercase() !in SUBS_DIRS &&
-                            videoStems.none { e.name.lowercase().startsWith(it) } ->
-                            strayTarget(src.host, src.share, p)?.let { out += Leftover(src.host, src.share, p, LeftoverKind.STRAY_SUBTITLE, it) }
+                        // Loose subtitle or artwork whose video isn't beside it (e.g. left behind by an
+                        // earlier move): to its film, deleted if an identical copy is already there, or listed.
+                        (FilenameParser.isSubtitle(e.name) || e.name.lowercase().substringAfterLast('.') == "idx" || isStrayArtName(e.name)) &&
+                            videoStems.size != 1 && dir.substringAfterLast('/').lowercase() !in SUBS_DIRS &&
+                            videoStems.none { e.name.lowercase().startsWith(it) } -> {
+                            val art = isStrayArtName(e.name)
+                            when (val place = strayPlace(src.host, src.share, p, e.size)) {
+                                is StrayPlace.MoveTo -> out += Leftover(src.host, src.share, p, if (art) LeftoverKind.STRAY_ARTWORK else LeftoverKind.STRAY_SUBTITLE, place.target)
+                                is StrayPlace.SameAs -> out += Leftover(src.host, src.share, p, LeftoverKind.DUPLICATE, place.existing)
+                                is StrayPlace.Unplaced -> out += Leftover(src.host, src.share, p, LeftoverKind.UNPLACED, place.why)
+                            }
+                        }
                     }
                     if (++seen % 500 == 0) onProgress(seen)
                 }
@@ -940,11 +1067,21 @@ class LibraryRepository(
                         pool.deleteFile(l.host, l.share, l.path)
                     }
                     LeftoverKind.EMPTY_FOLDER -> pool.rmdir(l.host, l.share, l.path)
-                    LeftoverKind.STRAY_SUBTITLE -> {
+                    LeftoverKind.STRAY_SUBTITLE, LeftoverKind.STRAY_ARTWORK -> {
                         val to = checkNotNull(l.target)
-                        check(FilenameParser.isSubtitle(l.path) && !pool.exists(l.host, l.share, to)) { "target exists, left as is" }
+                        val name = l.path.substringAfterLast('/')
+                        check(FilenameParser.isSubtitle(name) || name.lowercase().endsWith(".idx") || isStrayArtName(name)) { "not a subtitle or artwork file" }
+                        check(!pool.exists(l.host, l.share, to)) { "target exists, left as is" }
                         pool.rename(l.host, l.share, l.path, to)
                     }
+                    LeftoverKind.JUNK -> { check(isJunk(l.path.substringAfterLast('/'))) { "not a junk file" }; pool.deleteFile(l.host, l.share, l.path) }
+                    LeftoverKind.DUPLICATE -> {
+                        // Re-checked byte for byte just before deleting.
+                        val keep = checkNotNull(l.target)
+                        check(pool.readAll(l.host, l.share, keep).contentEquals(pool.readAll(l.host, l.share, l.path))) { "no longer identical, kept" }
+                        pool.deleteFile(l.host, l.share, l.path)
+                    }
+                    LeftoverKind.UNPLACED -> {} // listed only
                 }
             } catch (e: Exception) {
                 failed += "${l.path}: ${e.message ?: e.javaClass.simpleName}"
@@ -973,6 +1110,7 @@ class LibraryRepository(
     private fun saveOverride(id: String, o: MatchOverride) {
         overrides = overrides + (id to o)
         overridesStore.write(overrides)
+        pushNasMatches()
     }
 
     data class RenameResult(val movie: Movie, val oldKey: String, val oldId: String, val versionKeys: Map<String, String> = emptyMap())
@@ -1171,6 +1309,13 @@ class LibraryRepository(
         const val RENAME_LOG = ".marquee/rename-log.txt"
         private val RESOLUTIONS = setOf("4K", "1080p", "720p", "480p")
         val SUBS_DIRS = setOf("subs", "subtitles", "sub")
+        /** "-logo", "-poster", "-fanart"… at the end of an artwork file's name. */
+        private val ART_SUFFIX = Regex("""(?i)-(logo|clearlogo|poster|fanart|backdrop|banner|thumb|landscape|clearart|disc|discart)$""")
+        private fun isStrayArtName(name: String): Boolean {
+            val ext = name.substringAfterLast('.', "").lowercase()
+            return ext in setOf("jpg", "jpeg", "png", "webp", "svg") && ART_SUFFIX.containsMatchIn(name.substringBeforeLast('.'))
+        }
+        private const val NAS_MATCHES = ".marquee/matches.json"
         private val ARCHOS_ART = Regex("""^.+-(poster|fanart|backdrop|thumb)\.archos\.(jpg|jpeg|png)$""")
         val EXTRAS_DIRS = setOf("extras", "featurettes", "behind the scenes", "deleted scenes", "interviews", "trailers", "samples", "sample", "bonus", "specials features", "special features")
         private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp")

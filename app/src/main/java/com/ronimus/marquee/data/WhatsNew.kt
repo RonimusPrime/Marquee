@@ -8,6 +8,12 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(117, listOf(
+            "Tidy leftover files now also finds artwork and subtitles left behind by earlier moves (moved to their film, or deleted if an identical copy is already there), Thumbs.db and .sfv files, and hidden Archos resume files. Anything it can't place is listed, not touched.",
+            "Organize preview: Confirm a skipped film's match right there, then Plan again. Confirmed matches are now shared between the TV and tablet through the NAS.",
+            "Delete… in the poster menu (hold OK): removes the film's folder with everything in it, every version and its leftovers, after showing the files and asking twice.",
+            "Organize now carries .svg artwork and .idx subtitles along with the film.",
+        )),
         Entry(116, listOf(
             "If the NAS doesn't answer (asleep, off, or you're away from home), Home shows a banner saying so, and it clears by itself once the NAS is back. Check now looks again straight away.",
         )),
