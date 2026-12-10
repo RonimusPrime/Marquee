@@ -24,3 +24,17 @@ class ShowStatusTextTest {
         assertNull(ShowStatusText.line(null, null, null, null, null, null, null, today))
     }
 }
+
+class UpcomingRowTest {
+    private fun f(k: String) = com.ronimus.marquee.model.VideoFile(k, "s", "h", "Media", "$k.mkv", 1, 0)
+    private fun show(id: String) = com.ronimus.marquee.model.Show(id, id, 2020, listOf(com.ronimus.marquee.model.Episode(1, 1, f(id))), null)
+
+    @org.junit.Test fun soonestFirstWithinAWeek() {
+        val pool = listOf(show("a"), show("b"), show("c"), show("d"))
+        val airs = mapOf("a" to "2026-12-15", "b" to "2026-12-10", "c" to "2026-12-30", "d" to "2026-12-01")
+        val row = Rows.upcoming(pool, airs, "2026-12-10")!!
+        org.junit.Assert.assertEquals(listOf("b", "a"), row.items.map { it.id })
+        org.junit.Assert.assertNull(Rows.upcoming(pool, emptyMap(), "2026-12-10"))
+        org.junit.Assert.assertNull(Rows.upcoming(pool, mapOf("c" to "2026-12-30"), "2026-12-10"))
+    }
+}

@@ -112,9 +112,11 @@ fun HomeScreen(vm: AppViewModel, tab: HomeTab) {
     val scores = remember(scoreKey) { vm.scoreLookup(scoreKey ?: emptyMap()) }
     val titles = remember(pool, genre, sort, watch, state, scoreKey) { vm.homeCached("titles", library, state, tab, genre, sort, watch, scoreKey) { Rows.filterSort(pool, genre, sort, watch, state, scores) } }
     val recs by vm.recommendations.collectAsState()
-    val builtRows = remember(library, state, tab, titles, genre, watch, settings.customRows, recs, scoreKey) { vm.homeCached("rows", library, state, tab, genre, sort, watch, settings.customRows, recs, scoreKey) {
+    val nextAirs by vm.nextAirs.collectAsState()
+    val today = remember(nextAirs) { java.time.LocalDate.now().toString() }
+    val builtRows = remember(library, state, tab, titles, genre, watch, settings.customRows, recs, scoreKey, nextAirs) { vm.homeCached("rows", library, state, tab, genre, sort, watch, settings.customRows, recs, scoreKey, nextAirs, today) {
         if (genre == null && watch == WatchFilter.ALL) Rows.build(library, state, tab, vm::hasUhdCopy, settings.customRows,
-            if (tab == HomeTab.HOME) vm.becauseRows(library, state, recs) else emptyList(), scores)
+            if (tab == HomeTab.HOME) vm.becauseRows(library, state, recs) else emptyList(), scores, nextAirs, today)
         else {
             val ids = titles.map { it.id }.toSet()
             Rows.build(Library(library.movies.filter { it.id in ids }, library.shows.filter { it.id in ids }), state, tab)

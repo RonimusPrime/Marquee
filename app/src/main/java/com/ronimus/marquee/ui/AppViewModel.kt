@@ -1366,6 +1366,36 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         line
     }
 
+    // --- Next air dates for every show, for "New Episodes This Week". Asked of TMDB at most every
+    // 12 hours (one call per show), kept in filesDir/upcoming.json.
+    @kotlinx.serialization.Serializable
+    data class Upcoming(val fetchedMs: Long = 0, val dates: Map<String, String> = emptyMap())
+    private val upcomingFile = com.ronimus.marquee.data.JsonFile(java.io.File(getApplication<Application>().filesDir, "upcoming.json"), Upcoming.serializer())
+    private val _nextAirs = MutableStateFlow(upcomingFile.read()?.dates ?: emptyMap())
+    val nextAirs: StateFlow<Map<String, String>> = _nextAirs.asStateFlow()
+
+    @OptIn(kotlinx.coroutines.FlowPreview::class)
+    private fun refreshUpcoming() = viewModelScope.launch(Dispatchers.IO) {
+        c.library.library.map { lib -> lib.shows.mapNotNull { s -> s.meta?.tmdbId?.takeIf { it > 0 }?.let { s.id to it } } }
+            .distinctUntilChanged().debounce(15_000)
+            .collectLatest { shows ->
+                val saved = upcomingFile.read() ?: Upcoming()
+                val now = System.currentTimeMillis()
+                val missing = shows.any { (id, _) -> id !in saved.dates && now - saved.fetchedMs >= 3_600_000L }
+                if (shows.isEmpty() || (now - saved.fetchedMs < 12 * 3_600_000L && !missing)) return@collectLatest
+                val tmdb = c.library.tmdbClient() ?: return@collectLatest
+                val dates = HashMap<String, String>()
+                for ((id, tmdbId) in shows) {
+                    runCatching { tmdb.showStatus(tmdbId).next?.airDate }.getOrNull()?.let { dates[id] = it }
+                    kotlinx.coroutines.delay(250)
+                }
+                upcomingFile.write(Upcoming(now, dates))
+                _nextAirs.value = dates
+            }
+    }
+
+    init { refreshUpcoming() }
+
     // --- Artwork check: titles with no poster, a NAS "poster" that's the wrong shape (a still or a
     // logo), or no backdrop. NAS images are measured from their first bytes, not downloaded.
     data class ArtIssue(val titleId: String, val label: String, val why: String)

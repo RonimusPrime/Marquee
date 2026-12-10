@@ -62,6 +62,9 @@ object Rows {
         because: List<Row> = emptyList(),
         /** IMDb / Rotten Tomatoes scores, for the score rows and custom rules. */
         scores: ScoreLookup = { null },
+        /** Show id → next episode's air date ("2026-12-12"), for "New Episodes This Week". */
+        nextAirs: Map<String, String> = emptyMap(),
+        today: String = "",
     ): List<Row> {
         val pool: List<Title> = when (tab) {
             HomeTab.HOME, HomeTab.MY_LIST -> library.titles
@@ -75,6 +78,7 @@ object Rows {
         val rows = mutableListOf<Row>()
         continueWatching(pool, state).takeIf { it.isNotEmpty() }?.let { rows += Row("Continue Watching", it) }
         favorites(pool, state).takeIf { it.isNotEmpty() }?.let { rows += Row("My List", it) }
+        if (tab == HomeTab.HOME || tab == HomeTab.SHOWS) upcoming(pool, nextAirs, today)?.let { rows += it }
         fun topRated(list: List<Title>) = list.filter { (it.meta?.rating ?: 0.0) > 0 }
             .sortedByDescending { it.meta!!.rating }.take(ROW_LIMIT).takeIf { it.size >= 5 }
         if (tab == HomeTab.HOME) {
@@ -263,6 +267,17 @@ object Rows {
         if (!p.watched) return ep
         val idx = show.episodes.indexOf(ep)
         return show.episodes.getOrNull(idx + 1) ?: show.episodes.first()
+    }
+
+    const val UPCOMING = "New Episodes This Week"
+
+    /** Shows with an episode airing in the next 7 days (or today), soonest first. */
+    fun upcoming(pool: List<Title>, nextAirs: Map<String, String>, today: String): Row? {
+        if (today.isEmpty() || nextAirs.isEmpty()) return null
+        val end = runCatching { java.time.LocalDate.parse(today).plusDays(7).toString() }.getOrNull() ?: return null
+        val shows = pool.filterIsInstance<Show>().mapNotNull { s -> nextAirs[s.id]?.takeIf { it >= today && it <= end }?.let { s to it } }
+            .sortedBy { it.second }.map { it.first }
+        return if (shows.isEmpty()) null else Row(UPCOMING, shows)
     }
 
     /** The TMDB collection a film belongs to, when the library has 2+ of its films. */

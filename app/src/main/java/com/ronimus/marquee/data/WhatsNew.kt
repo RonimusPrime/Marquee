@@ -8,6 +8,9 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(126, listOf(
+            "New row: New Episodes This Week — your shows with an episode airing in the next 7 days, soonest first (on Home and the TV tab; move or hide it in Home rows). Each show's page says the exact day.",
+        )),
         Entry(125, listOf(
             "Show pages say whether the show is still going: \"Next episode: S03E05 — Friday (in 2 days) on HBO\", \"Returning series\", or \"Ended in 2019\".",
         )),
