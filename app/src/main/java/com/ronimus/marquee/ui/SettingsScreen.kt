@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -261,6 +262,9 @@ fun SettingsScreen(vm: AppViewModel) {
         }
         item {
             SettingRow("Missing from collections", "Films in TMDB collections you own part of (e.g. the Alien films) that aren't in your library yet, and ones still to come") { gapsOpen = true }
+        }
+        item {
+            SettingRow("Artwork check", "Films and shows with no poster, a poster that's really a film still, or no backdrop — each with a Fix button") { vm.checkArtwork() }
         }
         item {
             SettingRow("Quality & duplicates report", "Which films are 4K, 1080p or lower, which have more than one copy, and how much space each takes") { qualityOpen = true }
@@ -1020,4 +1024,53 @@ private class SettingsGate(
     ) {
         if (visible) real.items(count, key, contentType, itemContent)
     }
+}
+
+
+/** Results of Settings → Library → Artwork check. */
+@Composable
+fun ArtworkCheckDialog(vm: AppViewModel) {
+    val ui by vm.artwork.collectAsState()
+    val u = ui ?: return
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    AlertDialog(
+        onDismissRequest = { vm.closeArtwork() },
+        title = { Text("Artwork check") },
+        text = {
+            when (u) {
+                is AppViewModel.ArtworkUi.Checking -> Text("Checking ${u.done} of ${u.total}…", color = TextDim)
+                is AppViewModel.ArtworkUi.Done -> {
+                    val r = u.report
+                    Column(Modifier.heightIn(max = 460.dp).widthIn(max = 680.dp).verticalScroll(rememberScrollState())) {
+                        if (r.noPoster.isEmpty() && r.suspect.isEmpty() && r.noBackdrop.isEmpty()) Text("Every title has a poster and a backdrop, and none looks wrong.")
+                        else Text("Fix opens the title's page with Fix Info / Change artwork ready.", color = TextDim, fontSize = 12.sp)
+                        @Composable fun block(name: String, list: List<AppViewModel.ArtIssue>) {
+                            if (list.isEmpty()) return
+                            Text("$name (${list.size})", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp))
+                            list.forEach { i ->
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(i.label, fontSize = 14.sp)
+                                        if (i.why.isNotEmpty()) Text(i.why, color = TextDim, fontSize = 12.sp)
+                                    }
+                                    TextButton(onClick = { vm.closeArtwork(); vm.openDetailsFor(i.titleId, "fix") }) { Text("Fix") }
+                                }
+                            }
+                        }
+                        block("Poster looks wrong", r.suspect)
+                        block("No poster", r.noPoster)
+                        block("No backdrop", r.noBackdrop)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (u is AppViewModel.ArtworkUi.Done) Row {
+                TextButton(onClick = { vm.saveArtworkReport() }) { Text("Save to NAS") }
+                if (Printing.available(ctx)) TextButton(onClick = { Printing.printText(ctx, "Artwork check", u.report.text()) }) { Text("Print") }
+                TextButton(onClick = { vm.closeArtwork() }) { Text("Done") }
+            }
+        },
+        dismissButton = { if (u is AppViewModel.ArtworkUi.Checking) TextButton(onClick = { vm.closeArtwork() }) { Text("Cancel") } },
+    )
 }

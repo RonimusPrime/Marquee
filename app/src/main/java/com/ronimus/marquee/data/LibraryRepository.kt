@@ -625,6 +625,17 @@ class LibraryRepository(
         path
     }
 
+    /** Width × height of a NAS image from its first 64 KB, or null if it can't be read. */
+    fun imageSize(uri: String): Pair<Int, Int>? = runCatching {
+        val p = com.ronimus.marquee.smb.SmbUri.parse(android.net.Uri.parse(uri))
+        if (p.host == com.ronimus.marquee.smb.LocalFs.HOST) return null
+        pool.openRead(p.host, p.share, p.path).use { f ->
+            val buf = ByteArray(64 * 1024)
+            val n = f.read(buf, 0L)
+            ImageSize.read(if (n <= 0) ByteArray(0) else buf.copyOf(n))
+        }
+    }.getOrNull()
+
     /**
      * Everything Delete would remove, as paths within the share; folders end with "/" and come after
      * their contents (deepest first). A film in a folder of its own loses the whole folder (extras,

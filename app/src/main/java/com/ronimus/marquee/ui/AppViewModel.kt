@@ -1351,6 +1351,61 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // --- Artwork check: titles with no poster, a NAS "poster" that's the wrong shape (a still or a
+    // logo), or no backdrop. NAS images are measured from their first bytes, not downloaded.
+    data class ArtIssue(val titleId: String, val label: String, val why: String)
+    data class ArtworkReport(val noPoster: List<ArtIssue>, val suspect: List<ArtIssue>, val noBackdrop: List<ArtIssue>) {
+        fun text(): String = buildString {
+            fun block(name: String, l: List<ArtIssue>) {
+                appendLine("$name (${l.size})")
+                l.forEach { appendLine("  ${it.label}" + if (it.why.isNotEmpty()) " — ${it.why}" else "") }
+                appendLine()
+            }
+            appendLine("Marquee — Artwork check")
+            appendLine()
+            block("No poster", noPoster); block("Poster looks wrong", suspect); block("No backdrop", noBackdrop)
+        }
+    }
+    sealed interface ArtworkUi {
+        data class Checking(val done: Int, val total: Int) : ArtworkUi
+        data class Done(val report: ArtworkReport) : ArtworkUi
+    }
+    private val _artwork = MutableStateFlow<ArtworkUi?>(null)
+    val artwork: StateFlow<ArtworkUi?> = _artwork.asStateFlow()
+    private var artworkJob: kotlinx.coroutines.Job? = null
+
+    fun checkArtwork() {
+        if (artworkJob?.isActive == true) return
+        artworkJob = viewModelScope.launch(Dispatchers.IO) {
+            val titles = c.library.library.value.titles.sortedBy { it.displayTitle.lowercase() }
+            fun label(t: Title) = t.displayTitle + (t.displayYear?.let { " ($it)" } ?: "") + if (t is Show) "  · TV" else ""
+            val none = mutableListOf<ArtIssue>(); val odd = mutableListOf<ArtIssue>(); val noBack = mutableListOf<ArtIssue>()
+            titles.forEachIndexed { i, t ->
+                if (i % 10 == 0) _artwork.value = ArtworkUi.Checking(i, titles.size)
+                val poster = t.posterUrl
+                when {
+                    poster == null -> none += ArtIssue(t.id, label(t), "")
+                    // Only NAS pictures can be the wrong shape; TMDB and chosen posters are real posters.
+                    t.meta?.userPoster == null && t.localPoster != null && poster == t.localPoster ->
+                        c.library.imageSize(poster)?.let { (w, h) -> com.ronimus.marquee.data.ImageSize.posterProblem(w, h) }
+                            ?.let { why -> odd += ArtIssue(t.id, label(t), "$why: ${poster.substringAfterLast('/')}") }
+                }
+                if ((t.meta?.userBackdrop ?: t.localBackdrop ?: t.meta?.backdrop) == null) noBack += ArtIssue(t.id, label(t), "")
+            }
+            _artwork.value = ArtworkUi.Done(ArtworkReport(none, odd, noBack))
+        }
+    }
+
+    fun closeArtwork() { artworkJob?.cancel(); _artwork.value = null }
+
+    fun saveArtworkReport() = viewModelScope.launch {
+        val r = (_artwork.value as? ArtworkUi.Done)?.report ?: return@launch
+        _message.value = runCatching {
+            val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US).format(java.util.Date())
+            "Saved to " + c.library.writeReport("artwork-$stamp.txt", r.text())
+        }.getOrElse { "Couldn't save the report: ${it.message}" }
+    }
+
     fun saveGapsReport() = viewModelScope.launch {
         _message.value = runCatching {
             val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US).format(java.util.Date())

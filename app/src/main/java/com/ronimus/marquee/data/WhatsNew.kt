@@ -8,6 +8,9 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(123, listOf(
+            "Settings → Library → Artwork check: lists titles with no poster, a NAS poster that's really a film still (wrong shape), or no backdrop, each with a Fix button. Save to NAS, or Print on the tablet.",
+        )),
         Entry(122, listOf(
             "TV search keyboard fits on screen: smaller keys, and the microphone is now a key in the bottom row.",
         )),
