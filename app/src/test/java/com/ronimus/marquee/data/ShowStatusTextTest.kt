@@ -38,3 +38,20 @@ class UpcomingRowTest {
         org.junit.Assert.assertNull(Rows.upcoming(pool, mapOf("c" to "2026-12-30"), "2026-12-10"))
     }
 }
+
+class VoicePickTest {
+    private fun f(k: String) = com.ronimus.marquee.model.VideoFile(k, "s", "h", "Media", "$k.mkv", 1, 0)
+    private fun m(id: String, t: String, y: Int) = com.ronimus.marquee.model.Movie(id, t, y, f(id), null)
+
+    @org.junit.Test fun picksExactOrOnlyResult() {
+        val aliens = m("a", "Aliens", 1986); val alien = m("b", "Alien", 1979); val romulus = m("c", "Alien: Romulus", 2024)
+        org.junit.Assert.assertEquals("a", LibrarySearch.voicePick(listOf(alien, aliens, romulus), "aliens")?.id)
+        org.junit.Assert.assertEquals("b", LibrarySearch.voicePick(listOf(alien, aliens, romulus), "Alien")?.id)
+        org.junit.Assert.assertNull(LibrarySearch.voicePick(listOf(alien, romulus), "alien movies"))
+        org.junit.Assert.assertEquals("c", LibrarySearch.voicePick(listOf(romulus), "romulus")?.id)
+        // Same title twice: the newer one.
+        val fog1 = m("f1", "The Fog", 1980); val fog2 = m("f2", "The Fog", 2005)
+        org.junit.Assert.assertEquals("f2", LibrarySearch.voicePick(listOf(fog1, fog2), "the fog")?.id)
+        org.junit.Assert.assertEquals("f1", LibrarySearch.voicePick(listOf(fog1, fog2), "the fog 1980")?.id)
+    }
+}

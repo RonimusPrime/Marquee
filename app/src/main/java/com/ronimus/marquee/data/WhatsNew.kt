@@ -8,6 +8,9 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(127, listOf(
+            "Voice from outside the app: \"Play Aliens on Marquee\" starts it (or resumes it) when it's clear which film you mean; otherwise Marquee opens Search with your words.",
+        )),
         Entry(126, listOf(
             "New row: New Episodes This Week — your shows with an episode airing in the next 7 days, soonest first (on Home and the TV tab; move or hide it in Home rows). Each show's page says the exact day.",
         )),

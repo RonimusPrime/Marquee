@@ -25,6 +25,23 @@ object LibrarySearch {
     /** Two-word nicknames joined so they can be looked up: "sci fi" → "scifi". */
     private fun join(q: String): String = " $q ".replace(" sci fi ", " scifi ").replace(" rom com ", " romcom ").trim()
 
+    /**
+     * "Play Aliens on Marquee": the one title to start straight away, or null to show search results
+     * instead. Taken when its name matches what was said, or when it's the only result.
+     */
+    fun voicePick(results: List<Title>, query: String): Title? {
+        val q = FilenameParser.normalize(query).removePrefix("the ").trim()
+        if (q.isEmpty()) return null
+        fun n(t: Title) = FilenameParser.normalize(t.displayTitle).removePrefix("the ").trim()
+        val exact = results.filter { n(it) == q || "${n(it)} ${it.displayYear}" == q }
+        return when {
+            exact.size == 1 -> exact.single()
+            exact.size > 1 -> exact.maxByOrNull { it.displayYear ?: 0 } // same name: the newest (e.g. a remake), as people usually mean
+            results.size == 1 -> results.single()
+            else -> null
+        }
+    }
+
     fun search(titles: List<Title>, query: String, limit: Int = 60): List<Title> {
         val words = join(FilenameParser.normalize(query)).split(' ').filter { it.isNotEmpty() }
         if (words.isEmpty()) return emptyList()

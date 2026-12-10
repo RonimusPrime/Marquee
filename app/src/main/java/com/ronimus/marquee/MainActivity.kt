@@ -467,6 +467,15 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleDeepLink(intent: android.content.Intent?) {
+        // Voice: "Play Aliens on Marquee" (MEDIA_PLAY_FROM_SEARCH) and system search (SEARCH).
+        when (intent?.action) {
+            android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH, android.content.Intent.ACTION_SEARCH -> {
+                val q = intent.getStringExtra(android.app.SearchManager.QUERY).orEmpty()
+                vm.voiceRequest(q, play = intent.action == android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH)
+                intent.action = null
+                return
+            }
+        }
         val data = intent?.data ?: return
         if (data.scheme == "marquee" && data.host in setOf("play", "details", "home")) {
             when (data.host) {

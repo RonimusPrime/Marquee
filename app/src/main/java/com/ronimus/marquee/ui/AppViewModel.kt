@@ -45,6 +45,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import com.ronimus.marquee.data.forProfile
 import com.ronimus.marquee.data.Profile
@@ -1758,6 +1759,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun dismissPrompt() { _prompt.value = null }
+
+    /**
+     * From the assistant or system search: play the title asked for when it's clear which one,
+     * otherwise open Search with the words. Waits briefly for the library on a cold start.
+     */
+    fun voiceRequest(query: String, play: Boolean) = viewModelScope.launch {
+        val q = query.trim()
+        if (q.isEmpty()) { if (play) goHome(); return@launch }
+        val lib = kotlinx.coroutines.withTimeoutOrNull(20_000) { library.first { it.titles.isNotEmpty() } } ?: library.value
+        val results = com.ronimus.marquee.data.LibrarySearch.search(lib.titles, q, limit = 10)
+        val pick = if (play) com.ronimus.marquee.data.LibrarySearch.voicePick(results, q) else null
+        if (pick != null) {
+            _backStack.value = listOf(Screen.Home(), Screen.Details(pick.id))
+            play(pick)
+        } else {
+            searchQuery.value = q
+            _backStack.value = listOf(Screen.Home(), Screen.Search)
+        }
+    }
 
     /** marquee://details?title=… from the "Recently added" row on the TV home screen. */
     fun openDetailsFromLauncher(uri: android.net.Uri) {

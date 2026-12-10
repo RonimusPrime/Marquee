@@ -78,6 +78,15 @@
                 <data android:scheme="marquee" android:host="details" />
                 <data android:scheme="marquee" android:host="home" />
             </intent-filter>
+            <!-- "Play Aliens on Marquee" from the assistant, and system search into Marquee. -->
+            <intent-filter>
+                <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEARCH" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
         </activity>
 
         <receiver
