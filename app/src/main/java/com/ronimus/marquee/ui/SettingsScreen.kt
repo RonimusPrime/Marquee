@@ -117,6 +117,9 @@ fun SettingsScreen(vm: AppViewModel) {
         if (section != null) item(key = "all") {
             SettingRow("‹ All settings", "", Modifier.focusRequester(first)) { section = null }
         }
+        if (section == null) item(key = "help") {
+            SettingRow("Help", "How everything works, what the remote buttons do, and fixes for common problems") { vm.navigate(Screen.Help) }
+        }
         with(SettingsGate(this, section, lastSection, first) { lastSection = it; section = it }) {
 
         section("Media folders")
@@ -482,6 +485,7 @@ fun SettingsScreen(vm: AppViewModel) {
         }
 
         section("About")
+        item { SettingRow("Help", "How everything works and fixes for common problems") { vm.navigate(Screen.Help) } }
         item { SettingRow("What's new", "Changes in recent builds") { vm.showWhatsNew() } }
         item { SettingRow("Marquee ${BuildConfig.VERSION_NAME}", "Installed players: " + (installed.joinToString { it.label }.ifEmpty { "none" })) {} }
         }

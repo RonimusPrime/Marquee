@@ -79,3 +79,48 @@ class TimeLeftTest {
         org.junit.Assert.assertEquals("ending", TimeLeft.left(0))
     }
 }
+
+class HelpTest {
+    @org.junit.Test fun topicsAreWellFormed() {
+        org.junit.Assert.assertEquals(Help.topics.size, Help.topics.map { it.id }.toSet().size)
+        Help.topics.forEach { t ->
+            org.junit.Assert.assertTrue(t.items.isNotEmpty())
+            org.junit.Assert.assertEquals(t.items.size, t.items.map { it.question }.toSet().size)
+        }
+    }
+
+    @org.junit.Test fun searchNeedsEveryWord() {
+        val hits = Help.search("time LEFT")
+        org.junit.Assert.assertTrue(hits.any { it.second.question == "How much is left?" })
+        org.junit.Assert.assertTrue(Help.search("   ").isEmpty())
+        org.junit.Assert.assertTrue(Help.search("zebra quokka").isEmpty())
+    }
+
+    /** "Settings → Section → Row" in an answer must name a real section and row, so Help can't drift from the UI. */
+    @org.junit.Test fun settingsPathsExist() {
+        val rel = "src/main/java/com/ronimus/marquee/ui/SettingsScreen.kt"
+        val file = listOf(rel, "app/$rel", "/home/claude/marquee/app/$rel").map { java.io.File(it) }.firstOrNull { it.exists() } ?: return
+        val src = file.readText()
+        val sections = Regex("""section\("([^"]+)"\)""").findAll(src).map { it.groupValues[1] }.toList()
+        val literals = Regex(""""([A-Z][^"$]{3,})"""").findAll(src).map { it.groupValues[1] }.toList()
+        val bad = mutableListOf<String>()
+        val arrow = "Settings → "
+        Help.topics.flatMap { it.items }.forEach { item ->
+            var at = item.answer.indexOf(arrow)
+            while (at >= 0) {
+                val rest = item.answer.substring(at + arrow.length)
+                // "the TV's Settings → …" is Android's own Settings app, not Marquee's.
+                if (!item.answer.substring(0, at).endsWith("TV's ")) {
+                    val section = sections.filter { rest.startsWith(it) }.maxByOrNull { it.length }
+                    if (section == null) bad += "section in '${rest.take(30)}' (${item.question})"
+                    else if (rest.startsWith("$section → ")) {
+                        val row = rest.substring(section.length + 3)
+                        if (literals.none { row.startsWith(it) }) bad += "row '${row.take(30)}' (${item.question})"
+                    }
+                }
+                at = item.answer.indexOf(arrow, at + 1)
+            }
+        }
+        org.junit.Assert.assertEquals("", bad.joinToString("\n"))
+    }
+}

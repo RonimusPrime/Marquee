@@ -8,6 +8,9 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(134, listOf(
+            "Help: Settings → Help explains every feature, what each remote button does, and fixes for common problems, in 14 topics. On the tablet you can search it.",
+        )),
         Entry(133, listOf(
             "New TV side menu: outline icons, and the menu widens with labels (Search, Home, Movies, Shows, My List…) whenever you move into it, then tucks back to icons when you go back to the posters.",
         )),

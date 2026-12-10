@@ -63,6 +63,7 @@ sealed interface Screen {
     data object Stats : Screen
     data object History : Screen
     data object Wanted : Screen
+    data object Help : Screen
     /** The tablet as a remote for Marquee on a TV. */
     data class Remote(val device: com.ronimus.marquee.data.RemoteLink.Device) : Screen
 }

@@ -298,6 +298,7 @@ class MainActivity : ComponentActivity() {
                             Screen.Stats -> com.ronimus.marquee.ui.StatsScreen(vm)
                             Screen.History -> com.ronimus.marquee.ui.HistoryScreen(vm)
                             Screen.Wanted -> com.ronimus.marquee.ui.WantedScreen(vm)
+                            Screen.Help -> com.ronimus.marquee.ui.HelpScreen(vm)
                             // Keyed so a new request (next film in a marathon) gets a fresh player, not the old one.
                             is Screen.Player -> androidx.compose.runtime.key(screen.request) { PlayerScreen(vm, screen.request) }
                         }
