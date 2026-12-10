@@ -112,10 +112,13 @@ class UserStateStore(
         return id
     }
 
-    fun toggleInCollection(collectionId: String, titleId: String) = mutate { s ->
-        val c = s.collections[collectionId] ?: return@mutate s
-        val ids = if (titleId in c.titleIds) c.titleIds - titleId else c.titleIds + titleId
-        s.copy(collections = s.collections + (collectionId to c.copy(titleIds = ids, updatedMs = System.currentTimeMillis())))
+    fun toggleInCollection(collectionId: String, titleId: String, name: String = "") = mutate { s ->
+        // A TMDB collection gets its "added by you" entry the first time something is added to it.
+        val c = s.collections[collectionId]?.takeIf { !it.deleted || collectionId.startsWith("tmdb:") }
+            ?: if (collectionId.startsWith("tmdb:")) CustomCollection(name, emptyList(), 0) else return@mutate s
+        val cc = c.copy(deleted = false)
+        val ids = if (titleId in cc.titleIds) cc.titleIds - titleId else cc.titleIds + titleId
+        s.copy(collections = s.collections + (collectionId to cc.copy(titleIds = ids, updatedMs = System.currentTimeMillis())))
     }
 
     fun renameCollection(collectionId: String, name: String) = mutate { s ->

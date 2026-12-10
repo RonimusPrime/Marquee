@@ -393,6 +393,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun openTitleMenu(t: Title) { _titleMenu.value = t }
     fun closeTitleMenu() { _titleMenu.value = null }
 
+    /** A poster-menu action that opens on the film's page (its dialogs live there). */
+    private var detailsAction: Pair<String, String>? = null
+    fun openDetailsFor(titleId: String, action: String) { detailsAction = titleId to action; navigate(Screen.Details(titleId)) }
+    fun takeDetailsAction(titleId: String): String? = detailsAction?.takeIf { it.first == titleId }?.second.also { detailsAction = null }
+
     /** Delete from the poster menu: the same two-step dialog as on the film's page. */
     private val _deleteRequest = MutableStateFlow<Movie?>(null)
     val deleteRequest: StateFlow<Movie?> = _deleteRequest.asStateFlow()
@@ -400,7 +405,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun closeDelete() { _deleteRequest.value = null }
 
     fun createCollection(name: String, firstTitleId: String?) = c.userState.createCollection(name, firstTitleId)
-    fun toggleInCollection(collectionId: String, titleId: String) = c.userState.toggleInCollection(collectionId, titleId)
+    fun toggleInCollection(collectionId: String, titleId: String, name: String = "") = c.userState.toggleInCollection(collectionId, titleId, name)
     fun renameCollection(collectionId: String, name: String) = c.userState.renameCollection(collectionId, name)
     fun deleteCollection(collectionId: String) {
         c.userState.deleteCollection(collectionId)

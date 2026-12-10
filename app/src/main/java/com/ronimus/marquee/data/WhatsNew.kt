@@ -8,6 +8,10 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(121, listOf(
+            "Poster menu (hold OK): Fix Info / artwork… for a wrong match or poster, and Add to collection….",
+            "Add to collection now lists your film series too (e.g. add Hellboy 2019 to the Hellboy Collection). The film joins that series on Home and in marathons.",
+        )),
         Entry(120, listOf(
             "Back to the same poster everywhere else too: a collection's page, an actor's page, and search results all keep your place when you come back from a film.",
         )),

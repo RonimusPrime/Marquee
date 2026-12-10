@@ -38,6 +38,20 @@ class MarathonTest {
         assertEquals("aliens", Rows.nextInCollection(alien, Rows.collectionOf(alien, lib, all), all)?.id)
     }
 
+    @Test fun filmsAddedToATmdbCollectionJoinIt() {
+        val reboot = m("alienrb", 2026, coll = null)
+        val lib2 = Library(listOf(alien, aliens, alien3, heat, reboot), emptyList())
+        val st = UserState(collections = mapOf("tmdb:8091" to com.ronimus.marquee.model.CustomCollection("Alien Collection", listOf("alienrb"), 1)))
+        val c = Rows.collections(lib2, st).first { it.id == "tmdb:8091" }
+        assertEquals(listOf("alien", "aliens", "alien3", "alienrb"), c.titles.map { it.id })
+        // The added-to entry isn't listed as a separate user collection.
+        assertEquals(1, Rows.collections(lib2, st).count { it.name.startsWith("Alien") })
+        // A TMDB collection with one owned film plus one added film appears too.
+        val solo = Library(listOf(m("hb", 2004, coll = 17235), m("hb19", 2019, coll = null)), emptyList())
+        val st2 = UserState(collections = mapOf("tmdb:17235" to com.ronimus.marquee.model.CustomCollection("Hellboy Collection", listOf("hb19"), 1)))
+        assertEquals(listOf("hb", "hb19"), Rows.collections(solo, st2).single().titles.map { it.id })
+    }
+
     @Test fun shuffleKeepsEveryEpisodeAndIsStablePerSeed() {
         val show = Show("s", "S", 2000, (1..12).map { Episode(1, it, f("e$it")) }, null)
         val a = Rows.shuffled(show, 42)

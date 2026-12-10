@@ -104,6 +104,13 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
     val playFocus = remember { FocusRequester() }
     var fixing by remember { mutableStateOf(false) }
     var collecting by remember { mutableStateOf(false) }
+    // Opened from the poster menu with a job to do: Fix Info / artwork, or Add to collection.
+    LaunchedEffect(titleId) {
+        when (vm.takeDetailsAction(titleId)) {
+            "fix" -> fixing = true
+            "collect" -> collecting = true
+        }
+    }
     var missingOpen by remember(title.id) { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -592,21 +599,39 @@ fun formatSize(bytes: Long): String = when {
 private fun AddToCollectionDialog(vm: AppViewModel, titleId: String, state: UserState, onClose: () -> Unit) {
     var naming by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
-    val mine = state.collections.filterValues { !it.deleted }.toList().sortedBy { it.second.name.lowercase() }
+    val mine = state.collections.filterKeys { !it.startsWith("tmdb:") }.filterValues { !it.deleted }.toList().sortedBy { it.second.name.lowercase() }
+    // Film series from TMDB that you own at least one film of (e.g. Hellboy), so a film TMDB keeps
+    // apart — a reboot, a spin-off — can join it. Its own series isn't offered.
+    val library by vm.library.collectAsState()
+    val own = (library.find(titleId) as? Movie)?.meta?.collectionId
+    val series = remember(library) {
+        library.movies.mapNotNull { m -> m.meta?.collectionId?.let { id -> id to ((m.meta?.collectionName ?: m.displayTitle).removeSuffix(" Collection").trim() + " Collection") } }
+            .distinctBy { it.first }.filter { it.first != own }.sortedBy { it.second.lowercase() }
+    }
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onClose,
         title = { Text(if (naming) "New collection" else "Add to collection") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (naming) {
                     androidx.compose.material3.OutlinedTextField(name, { name = it }, label = { Text("Name, e.g. Star Trek") }, singleLine = true)
                 } else {
-                    if (mine.isEmpty()) Text("You haven't made any collections yet.", color = TextDim)
+                    Text("Your collections", fontWeight = FontWeight.Bold)
+                    if (mine.isEmpty()) Text("You haven't made any yet.", color = TextDim)
                     mine.forEach { (id, c) ->
                         val inIt = titleId in c.titleIds
                         ActionButton((if (inIt) "✓  " else "+  ") + c.name + "  (${c.titleIds.size})", null, { vm.toggleInCollection(id, titleId) }, primary = inIt)
                     }
                     ActionButton("New collection…", null, { naming = true })
+                    if (series.isNotEmpty()) {
+                        Text("Film series", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp))
+                        Text("Add it to a series you already have, e.g. a reboot TMDB lists separately.", color = TextDim, fontSize = 12.sp)
+                        series.forEach { (cid, cname) ->
+                            val key = "tmdb:$cid"
+                            val inIt = state.collections[key]?.let { !it.deleted && titleId in it.titleIds } == true
+                            ActionButton((if (inIt) "✓  " else "+  ") + cname, null, { vm.toggleInCollection(key, titleId, cname) }, primary = inIt)
+                        }
+                    }
                 }
             }
         },

@@ -191,20 +191,27 @@ object Rows {
 
     /** TMDB collections with 2+ films in the library, then the user's own collections. */
     fun collections(library: Library, state: UserState): List<MovieCollection> {
+        val byId = library.titles.associateBy { it.id }
+        // Titles the user added to a TMDB collection (e.g. a reboot TMDB keeps apart), stored under "tmdb:<id>".
+        val added = state.collections.filterKeys { it.startsWith("tmdb:") }.filterValues { !it.deleted }
         val tmdb = library.movies.filter { it.meta?.collectionId != null && !state.isHidden(it.id) }
             .groupBy { it.meta!!.collectionId!! }
+            .mapValues { (id, movies) ->
+                val extra = added["tmdb:$id"]?.titleIds.orEmpty().mapNotNull { byId[it] }.filterNot { state.isHidden(it.id) }
+                (movies + extra).distinctBy { it.id }
+            }
             .filterValues { it.size >= 2 }
-            .map { (id, movies) ->
-                val m = movies.first().meta!!
+            .map { (id, titles) ->
+                val first = titles.firstOrNull { it.meta?.collectionId == id } ?: titles.first()
+                val m = first.meta!!
                 MovieCollection(
-                    "tmdb:$id", (m.collectionName ?: movies.first().displayTitle).removeSuffix(" Collection").trim() + " Collection",
-                    m.collectionPoster ?: movies.first().posterUrl, m.collectionBackdrop,
-                    movies.sortedBy { it.displayYear ?: 9999 },
+                    "tmdb:$id", (m.collectionName ?: first.displayTitle).removeSuffix(" Collection").trim() + " Collection",
+                    m.collectionPoster ?: first.posterUrl, m.collectionBackdrop,
+                    titles.sortedBy { it.displayYear ?: 9999 },
                 )
             }
             .sortedWith(compareByDescending<MovieCollection> { it.titles.size }.thenBy { it.name })
-        val byId = library.titles.associateBy { it.id }
-        val user = state.collections.filterValues { !it.deleted }.map { (id, c) ->
+        val user = state.collections.filterKeys { !it.startsWith("tmdb:") }.filterValues { !it.deleted }.map { (id, c) ->
             val titles = c.titleIds.mapNotNull { byId[it] }.filterNot { state.isHidden(it.id) }
             MovieCollection(id, c.name, titles.firstOrNull()?.posterUrl, titles.firstOrNull()?.backdropUrl, titles)
         }.sortedBy { it.name.lowercase() }

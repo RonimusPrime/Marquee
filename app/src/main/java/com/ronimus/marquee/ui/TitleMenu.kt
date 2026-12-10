@@ -54,6 +54,8 @@ fun TitleMenu(vm: AppViewModel, title: Title) {
             SettingRow(if (watched) "Mark unwatched" else "Mark watched", if (title is Show) "Every episode" else "") { close(); vm.setWatched(title, !watched) }
             SettingRow(if (state.isFavorite(title.id)) "Remove from My List" else "Add to My List", "") { close(); vm.toggleFavorite(title.id) }
             if (inContinue) SettingRow("Remove from Continue Watching", "Comes back when you play it again") { close(); vm.dismissFromContinue(title.id) }
+            if (!kids) SettingRow("Fix Info / artwork…", "Wrong film, wrong poster or backdrop") { close(); vm.openDetailsFor(title.id, "fix") }
+            if (!kids) SettingRow("Add to collection…", "Your own collections, or a film series you have") { close(); vm.openDetailsFor(title.id, "collect") }
             if (!kids) SettingRow("Hide", "From rows and search; Settings → Library brings hidden titles back") { close(); vm.setHidden(title.id, true) }
             if (!kids && title is Movie) SettingRow("Delete…", "Removes the film from the NAS: its folder, versions, artwork and leftovers. Asks twice.") { close(); vm.askDelete(title) }
         }
