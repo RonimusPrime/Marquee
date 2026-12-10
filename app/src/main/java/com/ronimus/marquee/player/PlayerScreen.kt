@@ -821,6 +821,28 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
             },
         )
 
+        // Time left and when it ends, while the controls show (Settings → Playback → Time left).
+        var showTimeLeft by remember { mutableStateOf(settings.showTimeLeft) }
+        if (showTimeLeft && controllerVisible && panel == null && !activity.inPip) {
+            var line by remember { mutableStateOf("") }
+            val timeFormat = remember { android.text.format.DateFormat.getTimeFormat(context) }
+            LaunchedEffect(Unit) {
+                while (true) {
+                    val dur = player.duration
+                    line = if (dur == C.TIME_UNSET || dur <= 0) "" else {
+                        val rest = (dur - player.currentPosition).coerceAtLeast(0)
+                        // Ends at: by wall clock, from now at the current speed.
+                        val speed = player.playbackParameters.speed.takeIf { it > 0f } ?: 1f
+                        com.ronimus.marquee.data.TimeLeft.left(rest) + "  ·  ends " + timeFormat.format(java.util.Date(System.currentTimeMillis() + (rest / speed).toLong()))
+                    }
+                    delay(1_000)
+                }
+            }
+            if (line.isNotEmpty()) Text(line, color = Color.White, fontSize = if (isTv) 18.sp else 14.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = if (isTv) 46.dp else 20.dp)
+                    .background(Color(0x99000000), RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 6.dp))
+        }
+
         if (controllerVisible && panel == null && !activity.inPip) {
             Focusable(onClick = { panel = Panel.MAIN }, shape = RoundedCornerShape(16.dp), modifier = Modifier.align(Alignment.TopEnd).padding(if (isTv) 40.dp else 16.dp)) {
                 Text("Options", color = Color.White, modifier = Modifier.background(Color(0x99000000)).padding(horizontal = 14.dp, vertical = 8.dp))
@@ -836,7 +858,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
         }
 
         scrubTarget?.let { target ->
-            ScrubOverlay(target, player.duration, thumbs?.second, com.ronimus.marquee.data.MkvChapters.at(chapters, target)?.title, chapters.map { it.startMs }, Modifier.align(Alignment.BottomCenter).padding(horizontal = if (isTv) 48.dp else 16.dp, vertical = if (isTv) 40.dp else 20.dp))
+            ScrubOverlay(target, player.duration, thumbs?.second, com.ronimus.marquee.data.MkvChapters.at(chapters, target)?.title, chapters.map { it.startMs }, showTimeLeft, Modifier.align(Alignment.BottomCenter).padding(horizontal = if (isTv) 48.dp else 16.dp, vertical = if (isTv) 40.dp else 20.dp))
         }
 
         upNextSeconds?.let { secs ->
@@ -976,6 +998,8 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                 },
                 statsOn = statsOn,
                 onStats = { statsOn = !statsOn; panel = null },
+                timeLeftOn = showTimeLeft,
+                onTimeLeft = { showTimeLeft = !showTimeLeft; vm.updateSettings { s -> s.copy(showTimeLeft = showTimeLeft) }; panel = null },
                 subStyle = SubStyle(subColor, subEdge, subPos, subFileStyles) { st ->
                     subColor = st.color; subEdge = st.edge; subPos = st.position; subFileStyles = st.fileStyles
                 },
@@ -1105,6 +1129,8 @@ private fun OptionsPanel(
     onCredits: (Boolean) -> Unit,
     statsOn: Boolean,
     onStats: () -> Unit,
+    timeLeftOn: Boolean,
+    onTimeLeft: () -> Unit,
     subStyle: SubStyle,
     modifier: Modifier,
 ) {
@@ -1160,6 +1186,7 @@ private fun OptionsPanel(
                     OptionRow("Reset picture", "") { tweaks.brightness = 0f; tweaks.contrast = 0f; tweaks.saturation = 0f }
                 }
                 OptionRow("Sleep timer", sleepLabel(tweaks)) { onNavigate(Panel.SLEEP) }
+                OptionRow("Time left", if (timeLeftOn) "Shown with the controls: time left and when it ends" else "Off", onClick = onTimeLeft)
                 OptionRow("Playback info", if (statsOn) "Shown: codecs, bitrate, buffer, dropped frames, display mode" else "Off", onClick = onStats)
                 OptionRow("Screenshot", "Saved to Pictures/Marquee", onClick = onScreenshot)
                 if (introKey != null) {
@@ -1486,7 +1513,7 @@ private fun nightModeEffect(session: Int): android.media.audiofx.DynamicsProcess
 
 /** Scrub preview: thumbnail and time above a progress bar with the target marked. */
 @Composable
-private fun ScrubOverlay(target: Long, duration: Long, thumbs: SeekThumbnails?, chapterTitle: String?, chapterStarts: List<Long>, modifier: Modifier) {
+private fun ScrubOverlay(target: Long, duration: Long, thumbs: SeekThumbnails?, chapterTitle: String?, chapterStarts: List<Long>, timeLeft: Boolean, modifier: Modifier) {
     val latest by (thumbs?.latest ?: kotlinx.coroutines.flow.MutableStateFlow(null)).collectAsState()
     val problem by (thumbs?.problem ?: kotlinx.coroutines.flow.MutableStateFlow(null)).collectAsState()
     val exact = thumbs?.frameFor(target)
@@ -1517,7 +1544,8 @@ private fun ScrubOverlay(target: Long, duration: Long, thumbs: SeekThumbnails?, 
                         )
                     }
                 }
-                Text(fmt(target) + (if (duration > 0) "  /  ${fmt(duration)}" else ""), color = Color.White, fontSize = 16.sp,
+                Text(fmt(target) + (if (duration > 0) "  /  ${fmt(duration)}" else "") +
+                    (if (timeLeft && duration > 0) "   ·   " + com.ronimus.marquee.data.TimeLeft.left(duration - target) + " from here" else ""), color = Color.White, fontSize = 16.sp,
                     modifier = Modifier.padding(top = 6.dp).background(Color(0x99000000), RoundedCornerShape(4.dp)).padding(horizontal = 8.dp, vertical = 2.dp))
                 chapterTitle?.let {
                     Text(it, color = Color(0xFFDDDDDD), fontSize = 13.sp, maxLines = 1,

@@ -69,3 +69,13 @@ class WatchAgainTest {
         org.junit.Assert.assertTrue(HomeLayout.isOptIn(HomeLayout.AGAIN))
     }
 }
+
+class TimeLeftTest {
+    @org.junit.Test fun wording() {
+        org.junit.Assert.assertEquals("1 h 12 min left", TimeLeft.left(72 * 60_000L))
+        org.junit.Assert.assertEquals("52 min left", TimeLeft.left(52 * 60_000L + 10_000))
+        org.junit.Assert.assertEquals("2 h left", TimeLeft.left(120 * 60_000L))
+        org.junit.Assert.assertEquals("under a minute left", TimeLeft.left(20_000))
+        org.junit.Assert.assertEquals("ending", TimeLeft.left(0))
+    }
+}

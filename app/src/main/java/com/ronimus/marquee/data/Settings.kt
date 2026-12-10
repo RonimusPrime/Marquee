@@ -47,6 +47,8 @@ data class AppSettings(
     val prepareSubtitlesPerDay: Int = 5,
     /** Jump past a season's marked intro by itself instead of showing Skip Intro. */
     val autoSkipIntro: Boolean = false,
+    /** Player: "1 h 12 min left · ends 10:47 PM" with the controls, and "left from here" while scrubbing. */
+    val showTimeLeft: Boolean = true,
     val viewMode: ViewMode = ViewMode.ROWS,
     val sortOrder: SortOrder = SortOrder.ADDED,
     val watchFilter: WatchFilter = WatchFilter.ALL,

@@ -8,6 +8,9 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(132, listOf(
+            "Player: time left and when it ends (\"1 h 12 min left · ends 10:47 PM\") at the top whenever the controls show, and \"52 min left from here\" while skipping. Turn it off in Settings → Playback → Time left, or in the player's Options.",
+        )),
         Entry(131, listOf(
             "Settings → Subtitles → Prepare subtitles in the background (TV, off by default): while Marquee is open it fetches missing subtitles for your films a few a day, newest first, so films start with them ready. Choose how many a day; 2 OpenSubtitles downloads are always left for films you start.",
         )),

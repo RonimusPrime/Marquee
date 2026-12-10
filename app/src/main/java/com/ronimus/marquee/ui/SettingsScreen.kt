@@ -317,6 +317,11 @@ fun SettingsScreen(vm: AppViewModel) {
         }
         item { SettingRow("Skip forward/back", "${settings.skipSeconds} seconds") { dialog = SettingsDialog.Skip } }
         item {
+            SettingRow("Time left", if (settings.showTimeLeft) "On: the player shows \"1 h 12 min left · ends 10:47 PM\" with its controls, and time left while skipping" else "Off") {
+                vm.updateSettings { it.copy(showTimeLeft = !it.showTimeLeft) }
+            }
+        }
+        item {
             SettingRow("Skip intros automatically", if (settings.autoSkipIntro) "On: episodes jump past the season's marked intro (mark it once with Options → Intro starts/ends here)" else "Off: a Skip Intro button appears instead") {
                 vm.updateSettings { it.copy(autoSkipIntro = !it.autoSkipIntro) }
             }
