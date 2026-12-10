@@ -1057,6 +1057,7 @@ fun ArtworkCheckDialog(vm: AppViewModel) {
                                 }
                             }
                         }
+                        if (r.suspect.isNotEmpty()) TextButton(onClick = { vm.useTmdbPostersForSuspects() }) { Text("Use the TMDB poster for all ${r.suspect.size} below") }
                         block("Poster looks wrong", r.suspect)
                         block("No poster", r.noPoster)
                         block("No backdrop", r.noBackdrop)

@@ -1398,6 +1398,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun closeArtwork() { artworkJob?.cancel(); _artwork.value = null }
 
+    /** "Use TMDB posters": for every wrong-shaped NAS poster, use the TMDB poster instead (NAS files untouched). */
+    fun useTmdbPostersForSuspects() {
+        val r = (_artwork.value as? ArtworkUi.Done)?.report ?: return
+        val lib = c.library.library.value
+        var n = 0
+        r.suspect.forEach { i -> lib.find(i.titleId)?.meta?.poster?.let { c.library.setArtwork(i.titleId, it, null); n++ } }
+        _artwork.value = ArtworkUi.Done(r.copy(suspect = r.suspect.filter { i -> lib.find(i.titleId)?.meta?.poster == null }))
+        showMessage(if (n == 0) "None of these has a TMDB poster to use" else "Using the TMDB poster for $n title${if (n == 1) "" else "s"}")
+    }
+
     fun saveArtworkReport() = viewModelScope.launch {
         val r = (_artwork.value as? ArtworkUi.Done)?.report ?: return@launch
         _message.value = runCatching {

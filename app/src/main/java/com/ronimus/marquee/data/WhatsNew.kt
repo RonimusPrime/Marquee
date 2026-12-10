@@ -8,6 +8,9 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(124, listOf(
+            "Artwork check: one button switches every wrong-shaped NAS poster to the TMDB poster (the NAS files aren't touched; Fix Info can change any of them back).",
+        )),
         Entry(123, listOf(
             "Settings → Library → Artwork check: lists titles with no poster, a NAS poster that's really a film still (wrong shape), or no backdrop, each with a Fix button. Save to NAS, or Print on the tablet.",
         )),

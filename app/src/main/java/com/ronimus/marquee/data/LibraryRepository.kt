@@ -123,7 +123,13 @@ class LibraryRepository(
         if (add.isNotEmpty()) { overrides = overrides + add; overridesStore.write(overrides) }
     }
 
-    private fun pushNasMatches() {
+    // One background thread: callers (e.g. choosing artwork) may be on the main thread, and pushes
+    // run in order so a later choice never lands before an earlier one.
+    private val matchesPusher = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    private fun pushNasMatches() = matchesPusher.execute { pushNasMatchesNow() }
+
+    private fun pushNasMatchesNow() {
         val t = matchesHome() ?: return
         runCatching {
             val merged = (readNasMatches() ?: emptyMap()) + overrides
