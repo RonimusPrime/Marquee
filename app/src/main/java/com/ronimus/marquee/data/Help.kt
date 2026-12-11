@@ -203,6 +203,12 @@ object Help {
                     "Settings → Library → Artwork check finds missing, tiny or wrongly shaped posters and can replace them with TMDB's.",
                 ),
                 Item(
+                    "A title has no backdrop and Fix doesn't offer one",
+                    "TMDB simply has no backdrop for some titles, often small documentaries and old films. In Settings → Library → Artwork check, " +
+                        "choose From the video next to the title and pick a moment from the film; it's saved beside the video as a new \"-fanart.jpg\" picture. " +
+                        "You can also put your own picture there named like the video with -fanart, -backdrop or -landscape at the end, or fanart.jpg in a film's own folder, then Rescan.",
+                ),
+                Item(
                     "Hiding a title",
                     "Hold OK → Hide. Bring hidden titles back with Settings → Playback → Show hidden titles again (listed only while something is hidden).",
                 ),

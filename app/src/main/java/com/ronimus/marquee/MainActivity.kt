@@ -384,6 +384,7 @@ class MainActivity : ComponentActivity() {
                     titleMenu?.let { t -> com.ronimus.marquee.ui.TitleMenu(vm, t) }
                     val picking by vm.profilePicker.collectAsState()
                     if (picking && stack.last() !is Screen.Player) com.ronimus.marquee.ui.ProfilePickerDialog(vm)
+                    if (stack.last() !is Screen.Player) com.ronimus.marquee.ui.FramePickDialog(vm)
 
                     prompt?.let { p ->
                         val players = remember(p) { vm.playerOptions(includeBuiltIn = p.includeBuiltIn, includeAsk = false) }

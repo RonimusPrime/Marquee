@@ -296,7 +296,7 @@ class LibraryRepository(
         val nfoNames = files.filter { it.name.endsWith(".nfo", ignoreCase = true) }.associateBy { it.name.lowercase() }
         fun rel(name: String) = if (dir.isEmpty()) name else "$dir/$name"
         val showNfo = nfoNames["tvshow.nfo"]?.let { rel(it.name) }
-        val here = Art(image("poster", "folder", "cover", "show"), image("fanart", "backdrop", "background", "art"), showNfo)
+        val here = Art(image("poster", "folder", "cover", "show"), image("fanart", "backdrop", "background", "art", "landscape"), showNfo)
         val isTv = src.kind == SourceKind.TV
         // Videos in this folder's Extras/Featurettes… folders. A film gets them when it has the folder to
         // itself; a show gets them from its own folder and from season folders (passed down to episodes).
@@ -331,7 +331,7 @@ class LibraryRepository(
                 // Folder-level art only counts for movies when this folder holds a single film.
                 val single = singleVideo && dir.isNotEmpty()
                 (image("$lstem-poster", lstem) ?: here.poster?.takeIf { single }) to
-                    (image("$lstem-fanart", "$lstem-backdrop") ?: here.backdrop?.takeIf { single })
+                    (image("$lstem-fanart", "$lstem-backdrop", "$lstem-background", "$lstem-landscape", "$lstem-art") ?: here.backdrop?.takeIf { single })
             }
             out += src to VideoFile(
                 key = "${src.share}/$path".lowercase(),

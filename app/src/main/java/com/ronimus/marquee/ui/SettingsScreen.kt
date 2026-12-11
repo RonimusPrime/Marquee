@@ -1069,7 +1069,7 @@ fun ArtworkCheckDialog(vm: AppViewModel) {
                     val r = u.report
                     Column(Modifier.heightIn(max = 460.dp).widthIn(max = 680.dp).verticalScroll(rememberScrollState())) {
                         if (r.noPoster.isEmpty() && r.suspect.isEmpty() && r.noBackdrop.isEmpty()) Text("Every title has a poster and a backdrop, and none looks wrong.")
-                        else Text("Fix opens the title's page with Fix Info / Change artwork ready.", color = TextDim, fontSize = 12.sp)
+                        else Text("Fix opens the title's page with Fix Info / Change artwork ready. When TMDB has no backdrop for a title, From the video lets you pick a moment from the film instead.", color = TextDim, fontSize = 12.sp)
                         @Composable fun block(name: String, list: List<AppViewModel.ArtIssue>) {
                             if (list.isEmpty()) return
                             Text("$name (${list.size})", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp))
@@ -1079,6 +1079,7 @@ fun ArtworkCheckDialog(vm: AppViewModel) {
                                         Text(i.label, fontSize = 14.sp)
                                         if (i.why.isNotEmpty()) Text(i.why, color = TextDim, fontSize = 12.sp)
                                     }
+                                    if (list === r.noBackdrop) TextButton(onClick = { vm.pickBackdropFrame(i.titleId) }) { Text("From the video") }
                                     TextButton(onClick = { vm.closeArtwork(); vm.openDetailsFor(i.titleId, "fix") }) { Text("Fix") }
                                 }
                             }

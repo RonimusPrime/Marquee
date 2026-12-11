@@ -220,3 +220,47 @@ fun probeVideoHeight(fs: MediaFs, file: VideoFile): Int? {
         runCatching { src.close() }
     }
 }
+
+/**
+ * One-off full-size frames (for choosing a backdrop): decodes each of [positionsMs] at [height] px from
+ * the nearest keyframe, on a private Looper thread as the extractor requires. Hardware first, then
+ * software if the hardware decoder refuses. Positions that fail are skipped; never throws.
+ */
+@OptIn(UnstableApi::class)
+suspend fun grabFrames(context: Context, url: String, positionsMs: List<Long>, height: Int = 720, onFrame: (Int) -> Unit = {}): List<Pair<Long, Bitmap>> {
+    val thread = HandlerThread("GrabFrames").apply { start() }
+    try {
+        return kotlinx.coroutines.withContext(Handler(thread.looper).asCoroutineDispatcher()) {
+            val out = mutableListOf<Pair<Long, Bitmap>>()
+            for (software in listOf(false, true)) {
+                val ex = ExperimentalFrameExtractor(
+                    context.applicationContext,
+                    ExperimentalFrameExtractor.Configuration.Builder()
+                        .setSeekParameters(SeekParameters.CLOSEST_SYNC)
+                        .setMediaCodecSelector(if (software) MediaCodecSelector.PREFER_SOFTWARE else MediaCodecSelector.DEFAULT)
+                        .build(),
+                )
+                try {
+                    ex.setMediaItem(MediaItem.fromUri(url), listOf(Presentation.createForHeight(height)))
+                    for (ms in positionsMs) {
+                        val bmp = try {
+                            withTimeoutOrNull(15_000L) { ex.getFrame(ms).await().bitmap }
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Log.w("GrabFrames", "frame at $ms failed (software=$software)", e); null
+                        } ?: continue
+                        out += ms to bmp
+                        onFrame(out.size)
+                    }
+                } finally {
+                    runCatching { ex.release() }
+                }
+                if (out.isNotEmpty()) break
+            }
+            out
+        }
+    } finally {
+        thread.quitSafely()
+    }
+}

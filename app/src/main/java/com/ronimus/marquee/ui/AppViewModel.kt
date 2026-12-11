@@ -1610,6 +1610,74 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun closeArtwork() { artworkJob?.cancel(); _artwork.value = null }
 
+    // --- Backdrop from a video frame: for titles TMDB has no backdrop for (obscure documentaries, old shorts).
+    sealed interface FramePickUi {
+        val label: String
+        data class Loading(override val label: String, val got: Int, val total: Int) : FramePickUi
+        data class Ready(override val label: String, val titleId: String, val frames: List<android.graphics.Bitmap>) : FramePickUi
+        data class Saving(override val label: String) : FramePickUi
+        data class Failed(override val label: String, val why: String) : FramePickUi
+    }
+    private val _framePick = MutableStateFlow<FramePickUi?>(null)
+    val framePick: StateFlow<FramePickUi?> = _framePick.asStateFlow()
+    private var framePickJob: kotlinx.coroutines.Job? = null
+
+    private fun frameSource(t: Title): VideoFile? = when (t) {
+        is Movie -> t.file
+        is Show -> t.episodes.firstOrNull()?.file
+    }
+
+    fun pickBackdropFrame(titleId: String) {
+        val t = c.library.library.value.find(titleId) ?: return
+        val label = t.displayTitle
+        val f = frameSource(t) ?: run { _framePick.value = FramePickUi.Failed(label, "No video file found for this title."); return }
+        if (f.host == com.ronimus.marquee.smb.LocalFs.HOST) { _framePick.value = FramePickUi.Failed(label, "Only titles on the NAS can be given a backdrop this way."); return }
+        val minutes = t.meta?.runtimeMin ?: if (t is Show) 40 else 90
+        val positions = com.ronimus.marquee.data.BackdropFile.positions(minutes * 60_000L)
+        framePickJob?.cancel()
+        _framePick.value = FramePickUi.Loading(label, 0, positions.size)
+        framePickJob = viewModelScope.launch {
+            val url = c.streamServer.urlFor(f.host, f.share, f.path).toString()
+            val frames = com.ronimus.marquee.player.grabFrames(getApplication(), url, positions) { n ->
+                _framePick.value = FramePickUi.Loading(label, n, positions.size)
+            }.map { it.second }
+            _framePick.value = if (frames.isEmpty()) FramePickUi.Failed(label, "Couldn't read pictures from the video.")
+            else FramePickUi.Ready(label, titleId, frames)
+        }
+    }
+
+    /** Saves the chosen frame next to the video as a new file (never overwrites) and uses it as the backdrop. */
+    fun saveBackdropFrame(index: Int) {
+        val ready = _framePick.value as? FramePickUi.Ready ?: return
+        val t = c.library.library.value.find(ready.titleId) ?: return
+        val f = frameSource(t) ?: return
+        val bmp = ready.frames.getOrNull(index) ?: return
+        _framePick.value = FramePickUi.Saving(ready.label)
+        framePickJob = viewModelScope.launch(Dispatchers.IO) {
+            val result = runCatching {
+                val path = com.ronimus.marquee.data.BackdropFile.target(f.path, t is Show) { c.smb.exists(f.host, f.share, it) }
+                    ?: throw IllegalStateException("A fanart and a backdrop picture already exist there; nothing was overwritten.")
+                val soft = if (bmp.config == android.graphics.Bitmap.Config.HARDWARE) bmp.copy(android.graphics.Bitmap.Config.ARGB_8888, false) else bmp
+                val bytes = java.io.ByteArrayOutputStream().use { out -> soft.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, out); out.toByteArray() }
+                c.smb.writeAtomically(f.host, f.share, path, bytes)
+                val uri = com.ronimus.marquee.smb.SmbUri.build(f.host, f.share, path).toString()
+                withContext(Dispatchers.Main) { c.library.setArtwork(t.id, null, uri) }
+                path
+            }
+            result.onSuccess { path ->
+                _framePick.value = null
+                (_artwork.value as? ArtworkUi.Done)?.let { d ->
+                    _artwork.value = ArtworkUi.Done(d.report.copy(noBackdrop = d.report.noBackdrop.filter { it.titleId != t.id }))
+                }
+                showMessage("Backdrop saved: ${path.substringAfterLast('/')}")
+            }.onFailure { e ->
+                _framePick.value = FramePickUi.Failed(ready.label, "Couldn't save it: ${e.message ?: e.javaClass.simpleName}")
+            }
+        }
+    }
+
+    fun closeFramePick() { framePickJob?.cancel(); _framePick.value = null }
+
     /** "Use TMDB posters": for every wrong-shaped NAS poster, use the TMDB poster instead (NAS files untouched). */
     fun useTmdbPostersForSuspects() {
         val r = (_artwork.value as? ArtworkUi.Done)?.report ?: return

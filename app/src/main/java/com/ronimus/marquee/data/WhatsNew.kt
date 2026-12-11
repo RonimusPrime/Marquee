@@ -8,6 +8,10 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(136, listOf(
+            "Artwork check: titles with no backdrop now have From the video. Pick a moment from the film and it becomes the backdrop, saved beside the video as a new -fanart.jpg. For titles TMDB has no backdrop for.",
+            "Backdrop pictures named -background, -landscape or -art (and landscape.jpg in a film's folder) are now recognised too.",
+        )),
         Entry(135, listOf(
             "TV side menu: smaller labels, so it opens narrower. Settings → Library → Side menu labels turns the labels off and keeps the menu as icons only.",
             "Help now says voice works with the mic key inside Marquee, not through the Shield's Assistant.",

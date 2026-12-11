@@ -124,3 +124,26 @@ class HelpTest {
         org.junit.Assert.assertEquals("", bad.joinToString("\n"))
     }
 }
+
+class BackdropFileTest {
+    @org.junit.Test fun filmsGoBesideTheVideo() {
+        org.junit.Assert.assertEquals("Movies/Nintendo Quest (2015)/Nintendo Quest (2015)-fanart.jpg",
+            BackdropFile.target("Movies/Nintendo Quest (2015)/Nintendo Quest (2015).mkv", false) { false })
+        org.junit.Assert.assertEquals("Movies/A (1946)-backdrop.jpg",
+            BackdropFile.target("/Movies/A (1946).mp4", false) { it.endsWith("-fanart.jpg") })
+        org.junit.Assert.assertEquals(null, BackdropFile.target("Movies/A.mkv", false) { true })
+    }
+
+    @org.junit.Test fun showsGoInTheShowFolder() {
+        org.junit.Assert.assertEquals("TV/Show/fanart.jpg", BackdropFile.target("TV/Show/Season 01/Show - S01E01.mkv", true) { false })
+        org.junit.Assert.assertEquals("TV/Show/fanart.jpg", BackdropFile.target("TV/Show/Show - S01E01.mkv", true) { false })
+        org.junit.Assert.assertEquals(null, BackdropFile.target("Show - S01E01.mkv", true) { false })
+    }
+
+    @org.junit.Test fun positionsStayInTheMiddle() {
+        val p = BackdropFile.positions(100 * 60_000L)
+        org.junit.Assert.assertEquals(6, p.size)
+        org.junit.Assert.assertEquals(12 * 60_000L, p.first())
+        org.junit.Assert.assertEquals(72 * 60_000L, p.last())
+    }
+}
