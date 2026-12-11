@@ -8,6 +8,9 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(139, listOf(
+            "Settings → Library → Collections order: yours first (as before), A–Z, most titles first, or newest additions first.",
+        )),
         Entry(138, listOf(
             "Mosaic collection tiles now show the collection's name and count in a fade along the bottom.",
         )),

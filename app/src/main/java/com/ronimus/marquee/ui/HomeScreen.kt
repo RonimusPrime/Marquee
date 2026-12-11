@@ -143,9 +143,10 @@ fun HomeScreen(vm: AppViewModel, tab: HomeTab) {
 
     val open: (Title) -> Unit = { vm.navigate(Screen.Details(it.id)) }
     val memory = vm.homeMemory("$tab|$mode|$genre|$watch")
-    val collections = remember(library, state, tab, genre, watch) {
+    val collections = remember(library, state, tab, genre, watch, settings.collectionOrder) {
         if ((tab == HomeTab.HOME || tab == HomeTab.MOVIES) && genre == null && watch == WatchFilter.ALL)
-            vm.homeCached("collections", library, state) { Rows.collections(library, state) } else emptyList()
+            Rows.sortCollections(vm.homeCached("collections", library, state) { Rows.collections(library, state) }, settings.collectionOrder)
+        else emptyList()
     }
     // Home follows the user's row order and hidden rows (Settings → Home rows); other tabs keep their own.
     val arranged = remember(rows, collections, tab, genre, watch, settings.homeOrder, settings.homeHidden) {

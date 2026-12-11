@@ -51,6 +51,7 @@ data class AppSettings(
     val showTimeLeft: Boolean = true,
     /** TV: the side menu widens with labels when focus enters it; off keeps it icons-only. */
     val railLabels: Boolean = true,
+    val collectionOrder: CollectionOrder = CollectionOrder.YOURS_FIRST,
     val viewMode: ViewMode = ViewMode.ROWS,
     val sortOrder: SortOrder = SortOrder.ADDED,
     val watchFilter: WatchFilter = WatchFilter.ALL,

@@ -78,6 +78,12 @@ object Help {
                         "hold OK on it → Add to collection…. Settings → Library → Missing from collections lists the films you don't have yet.",
                 ),
                 Item(
+                    "What order are collections in?",
+                    "By default your own collections come first (A–Z), then film series with the most films first. " +
+                        "Settings → Library → Collections order switches between that, A–Z, most titles first and newest additions first. " +
+                        "Inside a collection, film series are in release order and your own collections in the order you added titles.",
+                ),
+                Item(
                     "Making a Favorites row",
                     "Make a collection (hold OK on a film → Add to collection… → New collection), call it Favorites, and add titles to it. " +
                         "Open the collection and press Show on Home: it becomes its own row on Home, right after My List. Any collection can be shown this way.",

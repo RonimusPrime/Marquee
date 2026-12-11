@@ -240,6 +240,12 @@ fun SettingsScreen(vm: AppViewModel) {
             val hiddenCount = settings.homeHidden.size
             SettingRow("Home rows", "Show, hide and reorder the rows on Home for ${settings.currentProfile.name}" + if (hiddenCount > 0) " · $hiddenCount hidden" else "") { editingRows = true }
         }
+        item {
+            SettingRow("Collections order", settings.collectionOrder.label) {
+                val all = com.ronimus.marquee.data.CollectionOrder.entries
+                vm.updateSettings { it.copy(collectionOrder = all[(all.indexOf(it.collectionOrder) + 1) % all.size]) }
+            }
+        }
         if (onTv) item {
             SettingRow("Side menu labels", if (settings.railLabels) "On: the side menu widens to show names when you move into it" else "Off: the side menu stays as icons only") {
                 vm.updateSettings { it.copy(railLabels = !it.railLabels) }

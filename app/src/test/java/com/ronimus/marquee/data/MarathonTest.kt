@@ -101,3 +101,17 @@ class CollectionArtTest {
         org.junit.Assert.assertTrue(Rows.pinnedCollections(lib, UserState(collections = mapOf("user:1" to cc(emptyList(), onHome = true)))).isEmpty())
     }
 }
+
+class CollectionOrderTest {
+    private fun f(k: String) = VideoFile(k, "s", "h", "Media", "$k.mkv", 1, 0)
+    private fun m(id: String, added: Long) = Movie(id, id, 2000, VideoFile(id, "s", "h", "Media", "$id.mkv", 1, added), null)
+    private fun c(name: String, vararg t: Movie) = MovieCollection(name, name, null, null, t.toList())
+    private val list = listOf(c("Zed", m("a", 5)), c("Alpha", m("b", 1), m("c", 2)), c("The Matrix", m("d", 9), m("e", 3), m("f", 4)))
+
+    @Test fun orders() {
+        assertEquals(list, Rows.sortCollections(list, CollectionOrder.YOURS_FIRST))
+        assertEquals(listOf("Alpha", "The Matrix", "Zed"), Rows.sortCollections(list, CollectionOrder.TITLE).map { it.name })
+        assertEquals(listOf("The Matrix", "Alpha", "Zed"), Rows.sortCollections(list, CollectionOrder.SIZE).map { it.name })
+        assertEquals(listOf("The Matrix", "Zed", "Alpha"), Rows.sortCollections(list, CollectionOrder.RECENT).map { it.name })
+    }
+}

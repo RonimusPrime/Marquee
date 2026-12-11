@@ -15,6 +15,11 @@ enum class ViewMode(val label: String) { ROWS("Rows"), GRID("Poster grid"), LIST
 
 enum class WatchFilter(val label: String) { ALL("All"), UNWATCHED("Unwatched"), WATCHED("Watched") }
 
+/** Order of the Collections shelf (Settings → Library → Collections order). */
+enum class CollectionOrder(val label: String) {
+    YOURS_FIRST("Yours first, then the biggest series"), TITLE("A–Z"), SIZE("Most titles first"), RECENT("Newest additions first"),
+}
+
 enum class SortOrder(val label: String, val needsScores: Boolean = false) {
     ADDED("Recently added"), TITLE("A–Z"), YEAR("Year (newest)"), RATING("Rating (TMDB)"),
     IMDB("IMDb score", true), ROTTEN("Rotten Tomatoes", true), METACRITIC("Metacritic", true),
@@ -246,6 +251,14 @@ object Rows {
             MovieCollection(id, c.name, c.poster ?: auto, c.backdrop ?: titles.firstNotNullOfOrNull { it.backdropUrl }, titles, c.onHome)
         }.sortedBy { it.name.lowercase() }
         return user + tmdb
+    }
+
+    /** [list] as Rows.collections builds it (yours A–Z, then TMDB series by size), reordered for [order]. */
+    fun sortCollections(list: List<MovieCollection>, order: CollectionOrder): List<MovieCollection> = when (order) {
+        CollectionOrder.YOURS_FIRST -> list
+        CollectionOrder.TITLE -> list.sortedBy { sortKey(it.name) }
+        CollectionOrder.SIZE -> list.sortedWith(compareByDescending<MovieCollection> { it.titles.size }.thenBy { sortKey(it.name) })
+        CollectionOrder.RECENT -> list.sortedWith(compareByDescending<MovieCollection> { c -> c.titles.maxOfOrNull { it.addedMs } ?: 0L }.thenBy { sortKey(it.name) })
     }
 
     fun sortKey(title: String): String =
