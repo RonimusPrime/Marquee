@@ -49,6 +49,8 @@ data class AppSettings(
     val autoSkipIntro: Boolean = false,
     /** Player: "1 h 12 min left · ends 10:47 PM" with the controls, and "left from here" while scrubbing. */
     val showTimeLeft: Boolean = true,
+    /** TV: the side menu widens with labels when focus enters it; off keeps it icons-only. */
+    val railLabels: Boolean = true,
     val viewMode: ViewMode = ViewMode.ROWS,
     val sortOrder: SortOrder = SortOrder.ADDED,
     val watchFilter: WatchFilter = WatchFilter.ALL,

@@ -240,6 +240,11 @@ fun SettingsScreen(vm: AppViewModel) {
             val hiddenCount = settings.homeHidden.size
             SettingRow("Home rows", "Show, hide and reorder the rows on Home for ${settings.currentProfile.name}" + if (hiddenCount > 0) " · $hiddenCount hidden" else "") { editingRows = true }
         }
+        if (onTv) item {
+            SettingRow("Side menu labels", if (settings.railLabels) "On: the side menu widens to show names when you move into it" else "Off: the side menu stays as icons only") {
+                vm.updateSettings { it.copy(railLabels = !it.railLabels) }
+            }
+        }
         item {
             SettingRow("Screensaver", "Marquee can be your TV's screensaver, showing backdrops from your library. Opens the TV's screensaver settings: choose Marquee there.") {
                 // Android TV keeps this under Device Preferences; some builds have no direct link.

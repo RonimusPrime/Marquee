@@ -534,18 +534,19 @@ private fun Hero(title: Title?, state: UserState, height: Int, onPlay: ((Title) 
 
 /** Collapsed rail width; the home content is inset by this so the expanded rail overlays instead of reflowing it. */
 private val RAIL_COLLAPSED = 80.dp
-private val RAIL_EXPANDED = 220.dp
+private val RAIL_EXPANDED = 184.dp
 
 @Composable
 private fun TvNavRail(vm: AppViewModel, tab: HomeTab) {
     // Google TV style: icons only until focus enters the rail, then it widens over the content with labels.
-    var expanded by remember { mutableStateOf(false) }
-    val width by androidx.compose.animation.core.animateDpAsState(if (expanded) RAIL_EXPANDED else RAIL_COLLAPSED, label = "rail")
     val settings by vm.settings.collectAsState()
+    var focusInside by remember { mutableStateOf(false) }
+    val expanded = focusInside && settings.railLabels
+    val width by androidx.compose.animation.core.animateDpAsState(if (expanded) RAIL_EXPANDED else RAIL_COLLAPSED, label = "rail")
     BoxWithConstraints(
         Modifier.fillMaxHeight().width(width)
             .background(Brush.horizontalGradient(listOf(Color(0xFF0B0B0B), Color(0xF20B0B0B))))
-            .onFocusChanged { expanded = it.hasFocus },
+            .onFocusChanged { focusInside = it.hasFocus },
     ) {
         // Size rows from the real height so all of them fit on any TV; scrolling is only a backstop.
         val rows = 9
@@ -559,7 +560,7 @@ private fun TvNavRail(vm: AppViewModel, tab: HomeTab) {
         ) {
             Row(Modifier.height(44.dp).padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("M", color = Accent, fontSize = 28.sp, fontWeight = FontWeight.Black)
-                if (expanded) Text("ARQUEE", color = Accent, fontSize = 22.sp, fontWeight = FontWeight.Black, maxLines = 1, softWrap = false)
+                if (expanded) Text("ARQUEE", color = Accent, fontSize = 20.sp, fontWeight = FontWeight.Black, maxLines = 1, softWrap = false)
             }
             RailRow(null, settings.currentProfile.name, false, size, expanded, avatar = { ProfileAvatar(settings.currentProfile, 30.dp) }) { vm.openProfilePicker() }
             RailRow(RailIcons.search, "Search", false, size, expanded) { vm.navigate(Screen.Search) }
@@ -602,10 +603,10 @@ private fun RailRow(
                 if (avatar != null) avatar() else Icon(icon!!, contentDescription = label, tint = tint, modifier = Modifier.size(26.dp))
             }
             if (expanded) {
-                Spacer(Modifier.width(14.dp))
+                Spacer(Modifier.width(10.dp))
                 Text(
                     label, color = if (focused) Color.Black else if (selected) Accent else Color(0xFFE6E6E6),
-                    fontSize = 17.sp, fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
+                    fontSize = 14.sp, fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     modifier = Modifier.padding(end = 8.dp),
                 )

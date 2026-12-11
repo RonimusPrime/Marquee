@@ -8,6 +8,10 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(135, listOf(
+            "TV side menu: smaller labels, so it opens narrower. Settings → Library → Side menu labels turns the labels off and keeps the menu as icons only.",
+            "Help now says voice works with the mic key inside Marquee, not through the Shield's Assistant.",
+        )),
         Entry(134, listOf(
             "Help: Settings → Help explains every feature, what each remote button does, and fixes for common problems, in 14 topics. On the tablet you can search it.",
         )),

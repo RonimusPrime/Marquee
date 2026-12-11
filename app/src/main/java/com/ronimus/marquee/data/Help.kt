@@ -45,7 +45,7 @@ object Help {
                 Item(
                     "Browsing",
                     "Arrows move, OK opens. Press Left from the posters to open the side menu; it widens with labels and tucks away " +
-                        "when you move back to the posters. Back steps back one screen and returns you to the poster you came from.",
+                        "when you move back to the posters (Settings → Library → Side menu labels keeps it icons-only). Back steps back one screen and returns you to the poster you came from.",
                 ),
                 Item(
                     "Hold OK on a poster",
@@ -104,9 +104,8 @@ object Help {
                 ),
                 Item(
                     "Can I use voice?",
-                    "Press the mic key on the on-screen keyboard. From the Google TV home screen you can also say \"Play The Matrix on Marquee\" " +
-                        "or \"Search for Alien on Marquee\". Whether Google passes these to Marquee depends on the Shield's Assistant, so if one is ignored, " +
-                        "open Marquee and use the mic key.",
+                    "Yes, inside Marquee: press the mic key on the on-screen keyboard and say the title. " +
+                        "Asking the Shield's Assistant to play something \"on Marquee\" from the home screen doesn't work, because Google doesn't pass those requests to Marquee.",
                 ),
                 Item(
                     "Can I type from the tablet?",
