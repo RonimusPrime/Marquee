@@ -329,12 +329,24 @@ fun CollectionCard(c: MovieCollection, cardWidth: Int, modifier: Modifier = Modi
         Focusable(onClick = onClick, onFocused = onFocused, modifier = Modifier.width(cardWidth.dp).height((cardWidth * 1.5f).dp)) {
             Box(Modifier.fillMaxSize().background(SurfaceRaised)) {
                 Text(c.name, color = Color.White, fontWeight = FontWeight.SemiBold, modifier = Modifier.align(Alignment.Center).padding(8.dp), maxLines = 4)
-                if (c.isMosaic) CollectionMosaic(c.mosaic, Modifier.fillMaxSize())
-                else c.poster?.let { AsyncImage(com.ronimus.marquee.ArtworkWarmer.cardUrl(it), c.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
-                Text(
-                    c.countLabel, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp).background(Color(0xCC000000), RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
-                )
+                if (c.isMosaic) {
+                    CollectionMosaic(c.mosaic, Modifier.fillMaxSize())
+                    // A mosaic has no title of its own: name it in a fade along the bottom, under the lower posters only.
+                    Column(
+                        Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xD9000000)), startY = 0f))
+                            .padding(start = 8.dp, end = 8.dp, top = 22.dp, bottom = 7.dp),
+                    ) {
+                        Text(c.name, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 17.sp)
+                        Text(c.countLabel, color = Color(0xFFD0D0D0), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                } else {
+                    c.poster?.let { AsyncImage(com.ronimus.marquee.ArtworkWarmer.cardUrl(it), c.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+                    Text(
+                        c.countLabel, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp).background(Color(0xCC000000), RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
             }
         }
     }

@@ -8,6 +8,9 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(138, listOf(
+            "Mosaic collection tiles now show the collection's name and count in a fade along the bottom.",
+        )),
         Entry(137, listOf(
             "Collections can now be their own row on Home: open a collection (for example a Favorites one) and press Show on Home.",
             "Collection artwork: open any collection and press Artwork to choose its poster and backdrop: a 4-poster mosaic, a film's artwork, or your own picture from the NAS's .marquee\\collections folder.",
