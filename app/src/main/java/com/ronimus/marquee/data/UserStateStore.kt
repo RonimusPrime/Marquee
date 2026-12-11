@@ -126,6 +126,18 @@ class UserStateStore(
         s.copy(collections = s.collections + (collectionId to c.copy(name = name.trim(), updatedMs = System.currentTimeMillis())))
     }
 
+    /** Sets or clears ([poster]/[backdrop] = null) chosen artwork; a TMDB collection gets an entry for it if needed. */
+    fun setCollectionArt(collectionId: String, name: String, poster: String?, backdrop: String?) = mutate { s ->
+        val c = s.collections[collectionId]
+            ?: if (collectionId.startsWith("tmdb:")) CustomCollection(name, emptyList(), 0) else return@mutate s
+        s.copy(collections = s.collections + (collectionId to c.copy(poster = poster, backdrop = backdrop, updatedMs = System.currentTimeMillis())))
+    }
+
+    fun setCollectionOnHome(collectionId: String, onHome: Boolean) = mutate { s ->
+        val c = s.collections[collectionId]?.takeIf { !it.deleted } ?: return@mutate s
+        s.copy(collections = s.collections + (collectionId to c.copy(onHome = onHome, updatedMs = System.currentTimeMillis())))
+    }
+
     fun deleteCollection(collectionId: String) = mutate { s ->
         val c = s.collections[collectionId] ?: return@mutate s
         s.copy(collections = s.collections + (collectionId to c.copy(deleted = true, titleIds = emptyList(), updatedMs = System.currentTimeMillis())))

@@ -8,6 +8,11 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(137, listOf(
+            "Collections can now be their own row on Home: open a collection (for example a Favorites one) and press Show on Home.",
+            "Collection artwork: open any collection and press Artwork to choose its poster and backdrop: a 4-poster mosaic, a film's artwork, or your own picture from the NAS's .marquee\\collections folder.",
+            "Your own collections now show a 4-poster mosaic by default once they hold four titles.",
+        )),
         Entry(136, listOf(
             "Artwork check: titles with no backdrop now have From the video. Pick a moment from the film and it becomes the backdrop, saved beside the video as a new -fanart.jpg. For titles TMDB has no backdrop for.",
             "Backdrop pictures named -background, -landscape or -art (and landscape.jpg in a film's folder) are now recognised too.",

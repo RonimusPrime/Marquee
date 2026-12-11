@@ -26,8 +26,14 @@ data class Row(val title: String, val items: List<Title>)
  * A group of titles: a TMDB movie collection ("tmdb:<id>") or one the user made ("user:<id>"),
  * which can mix movies and shows.
  */
-data class MovieCollection(val id: String, val name: String, val poster: String?, val backdrop: String?, val titles: List<Title>) {
+data class MovieCollection(
+    val id: String, val name: String, val poster: String?, val backdrop: String?, val titles: List<Title>,
+    val onHome: Boolean = false,
+) {
     val isUser: Boolean get() = id.startsWith("user:")
+    val isMosaic: Boolean get() = poster == com.ronimus.marquee.model.CustomCollection.MOSAIC
+    /** Posters for the 2×2 mosaic card. */
+    val mosaic: List<String> get() = titles.mapNotNull { it.posterUrl }.take(4)
     val countLabel: String get() = when {
         titles.all { it is Movie } -> "${titles.size} films"
         titles.all { it is Show } -> "${titles.size} shows"
@@ -78,6 +84,7 @@ object Rows {
         val rows = mutableListOf<Row>()
         continueWatching(pool, state).takeIf { it.isNotEmpty() }?.let { rows += Row("Continue Watching", it) }
         favorites(pool, state).takeIf { it.isNotEmpty() }?.let { rows += Row("My List", it) }
+        if (tab == HomeTab.HOME) pinnedCollections(library, state).forEach { rows += it }
         if (tab == HomeTab.HOME || tab == HomeTab.SHOWS) upcoming(pool, nextAirs, today)?.let { rows += it }
         fun topRated(list: List<Title>) = list.filter { (it.meta?.rating ?: 0.0) > 0 }
             .sortedByDescending { it.meta!!.rating }.take(ROW_LIMIT).takeIf { it.size >= 5 }
@@ -197,6 +204,18 @@ object Rows {
             .thenBy { sortKey(it.displayTitle) }
     }
 
+    /** The user's collections marked "Show on Home", each as a row right after My List, in name order. */
+    fun pinnedCollections(library: Library, state: UserState): List<Row> {
+        val byId = library.titles.associateBy { it.id }
+        val reserved = setOf("Continue Watching", "My List", "Recently Added", "Collections", "A–Z")
+        return state.collections.filter { (id, c) -> !id.startsWith("tmdb:") && !c.deleted && c.onHome }
+            .values.sortedBy { it.name.lowercase() }
+            .mapNotNull { c ->
+                val titles = c.titleIds.mapNotNull { byId[it] }.filterNot { state.isHidden(it.id) }
+                if (titles.isEmpty()) null else Row(if (c.name in reserved) "${c.name} (collection)" else c.name, titles)
+            }
+    }
+
     /** TMDB collections with 2+ films in the library, then the user's own collections. */
     fun collections(library: Library, state: UserState): List<MovieCollection> {
         val byId = library.titles.associateBy { it.id }
@@ -212,16 +231,19 @@ object Rows {
             .map { (id, titles) ->
                 val first = titles.firstOrNull { it.meta?.collectionId == id } ?: titles.first()
                 val m = first.meta!!
+                val chosen = added["tmdb:$id"]
                 MovieCollection(
                     "tmdb:$id", (m.collectionName ?: first.displayTitle).removeSuffix(" Collection").trim() + " Collection",
-                    m.collectionPoster ?: first.posterUrl, m.collectionBackdrop,
+                    chosen?.poster ?: m.collectionPoster ?: first.posterUrl, chosen?.backdrop ?: m.collectionBackdrop,
                     titles.sortedBy { it.displayYear ?: 9999 },
                 )
             }
             .sortedWith(compareByDescending<MovieCollection> { it.titles.size }.thenBy { it.name })
         val user = state.collections.filterKeys { !it.startsWith("tmdb:") }.filterValues { !it.deleted }.map { (id, c) ->
             val titles = c.titleIds.mapNotNull { byId[it] }.filterNot { state.isHidden(it.id) }
-            MovieCollection(id, c.name, titles.firstOrNull()?.posterUrl, titles.firstOrNull()?.backdropUrl, titles)
+            // Automatic art: a mosaic once there are four posters to fill it, else the first title's.
+            val auto = if (titles.count { it.posterUrl != null } >= 4) com.ronimus.marquee.model.CustomCollection.MOSAIC else titles.firstOrNull()?.posterUrl
+            MovieCollection(id, c.name, c.poster ?: auto, c.backdrop ?: titles.firstNotNullOfOrNull { it.backdropUrl }, titles, c.onHome)
         }.sortedBy { it.name.lowercase() }
         return user + tmdb
     }

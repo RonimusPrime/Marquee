@@ -306,6 +306,20 @@ private fun CollectionsShelf(
     }
 }
 
+/** Up to four posters as a 2×2 grid; gaps stay dark. */
+@Composable
+fun CollectionMosaic(posters: List<String>, modifier: Modifier = Modifier) {
+    Column(modifier) {
+        for (r in 0 until 2) Row(Modifier.weight(1f).fillMaxWidth()) {
+            for (col in 0 until 2) Box(Modifier.weight(1f).fillMaxHeight().background(Color(0xFF1C1C1C))) {
+                posters.getOrNull(r * 2 + col)?.let {
+                    AsyncImage(com.ronimus.marquee.ArtworkWarmer.cardUrl(it), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                }
+            }
+        }
+    }
+}
+
 /** HomeMemory's row name for the Collections shelf. */
 private const val COLLECTIONS_ROW = "\u0000collections"
 
@@ -315,7 +329,8 @@ fun CollectionCard(c: MovieCollection, cardWidth: Int, modifier: Modifier = Modi
         Focusable(onClick = onClick, onFocused = onFocused, modifier = Modifier.width(cardWidth.dp).height((cardWidth * 1.5f).dp)) {
             Box(Modifier.fillMaxSize().background(SurfaceRaised)) {
                 Text(c.name, color = Color.White, fontWeight = FontWeight.SemiBold, modifier = Modifier.align(Alignment.Center).padding(8.dp), maxLines = 4)
-                c.poster?.let { AsyncImage(com.ronimus.marquee.ArtworkWarmer.cardUrl(it), c.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+                if (c.isMosaic) CollectionMosaic(c.mosaic, Modifier.fillMaxSize())
+                else c.poster?.let { AsyncImage(com.ronimus.marquee.ArtworkWarmer.cardUrl(it), c.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
                 Text(
                     c.countLabel, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp).background(Color(0xCC000000), RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 2.dp),

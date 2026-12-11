@@ -60,3 +60,44 @@ class MarathonTest {
         assertNotEquals(show.episodes, a)
     }
 }
+
+class CollectionArtTest {
+    private fun f(k: String) = VideoFile(k, "s", "h", "Media", "$k.mkv", 1, 0)
+    private fun m(id: String, coll: Int? = null) = Movie(id, id, 2000, f(id), Meta(tmdbId = id.hashCode(), poster = "p/$id", backdrop = "b/$id", collectionId = coll, collectionName = "Alien"))
+    private val films = listOf("a", "b", "c", "d", "e").map { m(it) }
+    private val lib = Library(films + listOf(m("x", 8091), m("y", 8091)), emptyList())
+    private fun cc(ids: List<String>, poster: String? = null, backdrop: String? = null, onHome: Boolean = false) =
+        com.ronimus.marquee.model.CustomCollection("Favorites", ids, 1, poster = poster, backdrop = backdrop, onHome = onHome)
+
+    @Test fun automaticArtIsMosaicFromFourPosters() {
+        val three = Rows.collections(lib, UserState(collections = mapOf("user:1" to cc(listOf("a", "b", "c"))))).first { it.id == "user:1" }
+        assertEquals("p/a", three.poster)
+        val four = Rows.collections(lib, UserState(collections = mapOf("user:1" to cc(listOf("a", "b", "c", "d", "e"))))).first { it.id == "user:1" }
+        org.junit.Assert.assertTrue(four.isMosaic)
+        assertEquals(listOf("p/a", "p/b", "p/c", "p/d"), four.mosaic)
+    }
+
+    @Test fun chosenArtWinsForUserAndTmdbCollections() {
+        val st = UserState(collections = mapOf(
+            "user:1" to cc(listOf("a", "b"), poster = "smb://h/Media/.marquee/collections/fav.jpg", backdrop = "b/b"),
+            "tmdb:8091" to com.ronimus.marquee.model.CustomCollection("Alien Collection", emptyList(), 1, poster = "p/mine"),
+        ))
+        val all = Rows.collections(lib, st)
+        assertEquals("smb://h/Media/.marquee/collections/fav.jpg", all.first { it.id == "user:1" }.poster)
+        assertEquals("b/b", all.first { it.id == "user:1" }.backdrop)
+        assertEquals("p/mine", all.first { it.id == "tmdb:8091" }.poster)
+        assertEquals(listOf("x", "y"), all.first { it.id == "tmdb:8091" }.titles.map { it.id })
+    }
+
+    @Test fun pinnedCollectionBecomesAHomeRowAfterMyList() {
+        val st = UserState(
+            favorites = mapOf("e" to com.ronimus.marquee.model.Favorite(true, 1)),
+            collections = mapOf("user:1" to cc(listOf("c", "a"), onHome = true), "user:2" to cc(listOf("b")).copy(name = "Other")),
+        )
+        val rows = Rows.build(lib, st, HomeTab.HOME).map { it.title }
+        assertEquals(rows.indexOf("My List") + 1, rows.indexOf("Favorites"))
+        org.junit.Assert.assertFalse("Other" in rows)
+        assertEquals(listOf("c", "a"), Rows.pinnedCollections(lib, st).single().items.map { it.id })
+        org.junit.Assert.assertTrue(Rows.pinnedCollections(lib, UserState(collections = mapOf("user:1" to cc(emptyList(), onHome = true)))).isEmpty())
+    }
+}

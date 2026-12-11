@@ -409,6 +409,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun createCollection(name: String, firstTitleId: String?) = c.userState.createCollection(name, firstTitleId)
     fun toggleInCollection(collectionId: String, titleId: String, name: String = "") = c.userState.toggleInCollection(collectionId, titleId, name)
     fun renameCollection(collectionId: String, name: String) = c.userState.renameCollection(collectionId, name)
+    fun setCollectionArt(collectionId: String, name: String, poster: String?, backdrop: String?) =
+        c.userState.setCollectionArt(collectionId, name, poster, backdrop)
+    fun setCollectionOnHome(collectionId: String, onHome: Boolean) = c.userState.setCollectionOnHome(collectionId, onHome)
+
+    /** Where your own collection pictures go: <first NAS share>/.marquee/collections, created on first look. */
+    data class CollectionArtFolder(val display: String, val images: List<String>)
+
+    suspend fun collectionArtFolder(): CollectionArtFolder? = withContext(Dispatchers.IO) {
+        val src = c.settings.current.sources.firstOrNull { it.type == com.ronimus.marquee.model.SourceType.SMB } ?: return@withContext null
+        val dir = ".marquee/collections"
+        val display = "\\\\${src.host}\\${src.share}\\.marquee\\collections"
+        runCatching {
+            if (!c.smb.folderExists(src.host, src.share, dir)) {
+                if (!c.smb.folderExists(src.host, src.share, ".marquee")) c.smb.mkdir(src.host, src.share, ".marquee")
+                c.smb.mkdir(src.host, src.share, dir)
+            }
+            val images = c.smb.list(src.host, src.share, dir)
+                .filter { !it.isDirectory && it.name.substringAfterLast('.', "").lowercase() in setOf("jpg", "jpeg", "png", "webp") }
+                .sortedBy { it.name.lowercase() }
+                .map { com.ronimus.marquee.smb.SmbUri.build(src.host, src.share, "$dir/${it.name}").toString() }
+            CollectionArtFolder(display, images)
+        }.getOrElse { e ->
+            android.util.Log.w("Marquee", "collection art folder", e)
+            CollectionArtFolder(display, emptyList())
+        }
+    }
     fun deleteCollection(collectionId: String) {
         c.userState.deleteCollection(collectionId)
         back()

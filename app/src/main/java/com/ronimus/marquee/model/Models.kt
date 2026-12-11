@@ -180,7 +180,17 @@ data class CustomCollection(
     val titleIds: List<String> = emptyList(),
     val updatedMs: Long,
     val deleted: Boolean = false,
-)
+    /** Chosen card artwork: an image URL, or [MOSAIC]; null = automatic. Also used on "tmdb:" entries. */
+    val poster: String? = null,
+    val backdrop: String? = null,
+    /** User collections only: shown as its own row on Home. */
+    val onHome: Boolean = false,
+) {
+    companion object {
+        /** [poster] value meaning "draw the first four posters as a 2×2 grid". */
+        const val MOSAIC = "mosaic:"
+    }
+}
 
 /** Where a season's intro runs, marked once by the user in the player. */
 @Serializable

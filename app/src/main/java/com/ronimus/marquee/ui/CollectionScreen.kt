@@ -28,6 +28,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Brush
@@ -49,6 +50,8 @@ fun CollectionScreen(vm: AppViewModel, id: String) {
         ?: return EmptyState("Collection not found", "Its films may have been removed or re-matched.", "Back") { vm.back() }
     val isTv = LocalIsTv.current
     var renaming by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var choosingArt by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    if (choosingArt) CollectionArtDialog(vm, collection) { choosingArt = false }
     if (renaming) {
         var name by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(collection.name) }
         androidx.compose.material3.AlertDialog(
@@ -89,8 +92,12 @@ fun CollectionScreen(vm: AppViewModel, id: String) {
                     TopNav(vm)
                     Text(collection.name, color = Color.White, fontSize = sized(24.sp, 30.sp, 34.sp), fontWeight = FontWeight.Black, modifier = Modifier.padding(top = 12.dp))
                     Text("${collection.countLabel} in your library", color = TextDim, fontSize = 14.sp)
-                    androidx.compose.foundation.layout.Row(Modifier.padding(top = 14.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    androidx.compose.foundation.layout.Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(top = 14.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (next != null) ActionButton("Play ${next.displayTitle}", Icons.Filled.PlayArrow, { vm.play(next) }, primary = true)
+                        if (collection.isUser) {
+                            ActionButton(if (collection.onHome) "On Home ✓" else "Show on Home", null, { vm.setCollectionOnHome(collection.id, !collection.onHome) })
+                        }
+                        ActionButton("Artwork", null, { choosingArt = true })
                         if (collection.isUser) {
                             ActionButton("Rename", null, { renaming = true })
                             ActionButton("Delete collection", null, { vm.deleteCollection(collection.id) })

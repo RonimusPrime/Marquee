@@ -78,6 +78,18 @@ object Help {
                         "hold OK on it → Add to collection…. Settings → Library → Missing from collections lists the films you don't have yet.",
                 ),
                 Item(
+                    "Making a Favorites row",
+                    "Make a collection (hold OK on a film → Add to collection… → New collection), call it Favorites, and add titles to it. " +
+                        "Open the collection and press Show on Home: it becomes its own row on Home, right after My List. Any collection can be shown this way.",
+                ),
+                Item(
+                    "Changing a collection's artwork",
+                    "Open the collection and press Artwork. Choose Poster or Backdrop, then pick Automatic, Mosaic (four posters in a grid), " +
+                        "any of its films' artwork, or your own picture. For your own, copy JPG or PNG files into the .marquee\\collections folder " +
+                        "at the top of your NAS share (Marquee creates it the first time you open Artwork), then open Artwork again. " +
+                        "This works for film series like The Matrix too, and the choice is shared with the tablet.",
+                ),
+                Item(
                     "How does My List work?",
                     "Add titles from the title menu or the Details page. Each profile has its own list. With Trakt, your Trakt watchlist can be imported too.",
                 ),
