@@ -192,8 +192,10 @@ fun HomeScreen(vm: AppViewModel, tab: HomeTab) {
                 LaunchedEffect(titles.isNotEmpty()) {
                     if (titles.any { it.id == memory.focusId }) { kotlinx.coroutines.delay(60); runCatching { restore.requestFocus() } }
                 }
+                val jump = rememberAlphaJump(titles, sort, vm) { i -> gridState.scrollToItem(i) }
+                Row(Modifier.fillMaxSize()) {
                 LazyVerticalGrid(
-                    GridCells.Adaptive(cardWidth.dp), Modifier.fillMaxSize(), state = gridState,
+                    GridCells.Adaptive(cardWidth.dp), Modifier.weight(1f).fillMaxHeight(), state = gridState,
                     contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 48.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
@@ -201,22 +203,34 @@ fun HomeScreen(vm: AppViewModel, tab: HomeTab) {
                         Column {
                             PosterCard(t, cardWidth.dp, progressFor(t, state), onClick = { open(t) }, watched = isWatched(t, state),
                                 onFocused = { memory.focusId = t.id },
-                                modifier = if (t.id == memory.focusId) Modifier.focusRequester(restore) else Modifier)
+                                modifier = when (t.id) {
+                                    jump.targetId -> Modifier.focusRequester(jump.focus)
+                                    memory.focusId -> Modifier.focusRequester(restore)
+                                    else -> Modifier
+                                })
                             Text(t.displayTitle, color = Color.White, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
                             t.displayYear?.let { Text(it.toString(), color = TextDim, fontSize = 11.sp) }
                         }
                     }
                 }
+                AlphaJumpBar(jump, if (sort == SortOrder.TITLE) titles.getOrNull(gridState.firstVisibleItemIndex)?.let { com.ronimus.marquee.data.AlphaIndex.letterOf(it.displayTitle) } else null)
+                }
                 }
                 mode == ViewMode.LIST -> {
                 val listModeState = androidx.compose.foundation.lazy.rememberLazyListState(memory.listIndex, memory.listOffset)
                 DisposableEffect(listModeState) { onDispose { memory.listIndex = listModeState.firstVisibleItemIndex; memory.listOffset = listModeState.firstVisibleItemScrollOffset } }
+                val jump = rememberAlphaJump(titles, sort, vm) { i -> listModeState.scrollToItem(i) }
+                Row(Modifier.fillMaxSize()) {
                 LazyColumn(
-                    Modifier.fillMaxSize(), state = listModeState,
+                    Modifier.weight(1f).fillMaxHeight(), state = listModeState,
                     contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 48.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    items(titles, key = { it.id }) { t -> TitleListRow(t, progressFor(t, state), isTv) { open(t) } }
+                    items(titles, key = { it.id }) { t ->
+                        Box(if (t.id == jump.targetId) Modifier.focusRequester(jump.focus) else Modifier) { TitleListRow(t, progressFor(t, state), isTv) { open(t) } }
+                    }
+                }
+                AlphaJumpBar(jump, if (sort == SortOrder.TITLE) titles.getOrNull(listModeState.firstVisibleItemIndex)?.let { com.ronimus.marquee.data.AlphaIndex.letterOf(it.displayTitle) } else null)
                 }
                 }
                 isTv -> BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -304,6 +318,63 @@ private fun CollectionsShelf(
                 ) { onOpen(c) }
             }
         }
+    }
+}
+
+/** State for the A–Z bar beside a grid or list: the letters, and which item to focus after a jump. */
+class AlphaJump(val letters: List<Char>, val onJump: (Char) -> Unit, val focus: FocusRequester, val targetId: String?)
+
+/**
+ * Letters come from an A–Z ordering of [titles] so the bar works whatever the sort; picking a letter
+ * switches the sort to A–Z first if needed, then scrolls there and focuses the first title with it.
+ */
+@Composable
+fun rememberAlphaJump(titles: List<Title>, sort: SortOrder, vm: AppViewModel, scrollTo: suspend (Int) -> Unit): AlphaJump {
+    val letters = remember(titles) { com.ronimus.marquee.data.AlphaIndex.starts(Rows.filterSort(titles, null, SortOrder.TITLE)).map { it.first }.sorted() }
+    var pending by remember { mutableStateOf<Char?>(null) }
+    var targetId by remember { mutableStateOf<String?>(null) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(pending, titles, sort) {
+        val letter = pending ?: return@LaunchedEffect
+        if (sort != SortOrder.TITLE) return@LaunchedEffect // wait for the switch to A–Z to land
+        val i = com.ronimus.marquee.data.AlphaIndex.starts(titles).firstOrNull { it.first == letter }?.second
+        pending = null
+        if (i != null) {
+            targetId = titles[i].id
+            scrollTo(i)
+            kotlinx.coroutines.delay(60)
+            runCatching { focus.requestFocus() }
+        }
+    }
+    return AlphaJump(letters, { letter ->
+        if (sort != SortOrder.TITLE) vm.updateSettings { it.copy(sortOrder = SortOrder.TITLE) }
+        pending = letter
+    }, focus, targetId)
+}
+
+/** Narrow column of letters at the right edge; hidden for short lists. */
+@Composable
+fun AlphaJumpBar(jump: AlphaJump, current: Char?) {
+    if (jump.letters.size < 4) return
+    BoxWithConstraints(Modifier.fillMaxHeight().width(34.dp).padding(vertical = 8.dp)) {
+    // Fit every letter in the height available (27 of them on a 1080p TV under the toolbar).
+    val rowH = (maxHeight / jump.letters.size).coerceIn(12.dp, 24.dp)
+    val font = (rowH.value * 0.62f).coerceIn(9f, 13f).sp
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+        jump.letters.forEach { letter ->
+            Focusable(onClick = { jump.onJump(letter) }, shape = RoundedCornerShape(50), focusScale = 1.25f) { focused ->
+                Box(
+                    Modifier.size(width = 28.dp, height = rowH).background(if (focused) Color.White else Color.Transparent),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        letter.toString(), fontSize = font, fontWeight = FontWeight.Bold,
+                        color = when { focused -> Color.Black; letter == current -> Accent; else -> TextDim },
+                    )
+                }
+            }
+        }
+    }
     }
 }
 

@@ -104,6 +104,11 @@ object Help {
                     "It picks something unwatched for you. Use it from the side menu, or from the toolbar on Movies and Shows to choose within your current filters.",
                 ),
                 Item(
+                    "Jumping to a letter",
+                    "On Movies or Shows, switch the view to Poster grid or Detailed list with the toolbar. A column of letters appears at the right edge: " +
+                        "press Right to reach it, pick a letter and press OK. If the sort isn't A–Z, it changes to A–Z first. \"The\" and \"A\" are ignored, so The Matrix is under M; numbers are under #.",
+                ),
+                Item(
                     "How do I filter or sort?",
                     "On Movies and Shows, the toolbar at the top switches grid or rows view, and filters by genre or watched state and sorts.",
                 ),

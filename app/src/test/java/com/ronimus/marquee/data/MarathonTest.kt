@@ -115,3 +115,22 @@ class CollectionOrderTest {
         assertEquals(listOf("The Matrix", "Zed", "Alpha"), Rows.sortCollections(list, CollectionOrder.RECENT).map { it.name })
     }
 }
+
+class AlphaIndexTest {
+    private fun f(k: String) = VideoFile(k, "s", "h", "Media", "$k.mkv", 1, 0)
+    private fun m(name: String) = Movie(name, name, 2000, f(name), null)
+
+    @Test fun lettersIgnoreArticlesAndGroupDigits() {
+        assertEquals('M', AlphaIndex.letterOf("The Matrix"))
+        assertEquals('Q', AlphaIndex.letterOf("A Quiet Place"))
+        assertEquals(AlphaIndex.OTHER, AlphaIndex.letterOf("1917"))
+        assertEquals('E', AlphaIndex.letterOf("Ébène"))
+    }
+
+    @Test fun startsFollowTheSortedList() {
+        val sorted = Rows.filterSort(listOf(m("Zodiac"), m("The Matrix"), m("1917"), m("Alien"), m("Aliens"), m("Mad Max")), null, SortOrder.TITLE, WatchFilter.ALL, UserState(), { null })
+        val starts = AlphaIndex.starts(sorted)
+        starts.forEach { (letter, i) -> assertEquals(letter, AlphaIndex.letterOf(sorted[i].displayTitle)) }
+        assertEquals(starts.map { it.first }.toSet().size, starts.size)
+    }
+}
