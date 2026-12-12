@@ -648,7 +648,13 @@ private fun TvNavRail(vm: AppViewModel, tab: HomeTab) {
     // Google TV style: icons only until focus enters the rail, then it widens over the content with labels.
     val settings by vm.settings.collectAsState()
     var focusInside by remember { mutableStateOf(false) }
-    val expanded = focusInside && settings.railLabels
+    // Widen only once focus has stayed in the rail a moment: coming back to Home, focus can pass through the
+    // rail on its way to the poster it's restored to, and widening for that made the rail jump (build 147).
+    var settled by remember { mutableStateOf(false) }
+    LaunchedEffect(focusInside) {
+        if (focusInside) { kotlinx.coroutines.delay(180); settled = true } else settled = false
+    }
+    val expanded = focusInside && settled && settings.railLabels
     val width by androidx.compose.animation.core.animateDpAsState(if (expanded) RAIL_EXPANDED else RAIL_COLLAPSED, label = "rail")
     BoxWithConstraints(
         Modifier.fillMaxHeight().width(width)

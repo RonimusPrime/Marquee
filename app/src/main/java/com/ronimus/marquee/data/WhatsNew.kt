@@ -8,6 +8,9 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(148, listOf(
+            "Fixed: the side menu jumped as if to open when you came back to Home.",
+        )),
         Entry(147, listOf(
             "Show pages pick seasons by their posters, with a progress bar and how many episodes you've seen under each.",
         )),
