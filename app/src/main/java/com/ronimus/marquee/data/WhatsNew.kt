@@ -8,6 +8,9 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(145, listOf(
+            "Fixed: a stripe of the banner picture showed across the posters in the row under it.",
+        )),
         Entry(144, listOf(
             "Film pages show picture and sound labels read from the file itself: 4K, Dolby Vision, HDR10, Atmos, TrueHD 7.1, DTS-HD MA and so on, instead of guessing from the file name.",
             "Search results are grouped: Films, Shows, Collections and People.",

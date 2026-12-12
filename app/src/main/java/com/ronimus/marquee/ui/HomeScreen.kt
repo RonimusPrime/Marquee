@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.BoxWithConstraintsScope
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -790,7 +791,9 @@ val TV_SAFE_H = 48.dp
 private fun BoxWithConstraintsScope.TvHeroBackdrop(vm: AppViewModel, heroState: androidx.compose.runtime.State<Title?>, fallback: Title?) {
     val settings by vm.settings.collectAsState()
     val image = com.ronimus.marquee.data.TmdbImages.backdrop((heroState.value ?: fallback)?.backdropUrl, LocalIsTv.current) ?: return
-    Box(Modifier.fillMaxWidth().height(maxHeight * 0.72f)) {
+    // Clipped: the drift scales the picture past its box, and without the clip its bottom edge showed as a
+    // stripe across the poster row below the fade (build 143).
+    Box(Modifier.fillMaxWidth().height(maxHeight * 0.72f).clipToBounds()) {
         // A slow drift (6% zoom and a small pan over 40 s, back and forth) keeps the banner alive without
         // distracting; stopped while Home is covered by another screen or when turned off in Settings.
         val moving = settings.movingBanner && !LocalHomeCovered.current
@@ -806,7 +809,7 @@ private fun BoxWithConstraintsScope.TvHeroBackdrop(vm: AppViewModel, heroState: 
                 val p = drift?.value ?: 0f
                 val scale = 1f + 0.06f * p
                 scaleX = scale; scaleY = scale
-                translationX = -size.width * 0.02f * p
+                translationX = -size.width * 0.015f * p
                 transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.7f, 0.3f)
             })
         }
