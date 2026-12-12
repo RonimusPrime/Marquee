@@ -87,6 +87,7 @@ import com.ronimus.marquee.model.UserState
 
 @Composable
 fun HomeScreen(vm: AppViewModel, tab: HomeTab) {
+    val homeCovered = LocalHomeCovered.current
     val library by vm.library.collectAsState()
     val state by vm.userState.collectAsState()
     val settings by vm.settings.collectAsState()
@@ -190,7 +191,7 @@ fun HomeScreen(vm: AppViewModel, tab: HomeTab) {
                 val restore = remember { FocusRequester() }
                 DisposableEffect(gridState) { onDispose { memory.listIndex = gridState.firstVisibleItemIndex; memory.listOffset = gridState.firstVisibleItemScrollOffset } }
                 LaunchedEffect(titles.isNotEmpty()) {
-                    if (titles.any { it.id == memory.focusId }) { kotlinx.coroutines.delay(60); runCatching { restore.requestFocus() } }
+                    if (titles.any { it.id == memory.focusId }) { kotlinx.coroutines.delay(60); if (!homeCovered) runCatching { restore.requestFocus() } }
                 }
                 val jump = rememberAlphaJump(titles, sort, vm) { i -> gridState.scrollToItem(i) }
                 Row(Modifier.fillMaxSize()) {
@@ -320,6 +321,9 @@ private fun CollectionsShelf(
         }
     }
 }
+
+/** True while Home is kept alive underneath another screen: it must not grab focus then. */
+val LocalHomeCovered = androidx.compose.runtime.staticCompositionLocalOf { false }
 
 /** State for the A–Z bar beside a grid or list: the letters, and which item to focus after a jump. */
 class AlphaJump(val letters: List<Char>, val onJump: (Char) -> Unit, val focus: FocusRequester, val targetId: String?)
@@ -580,7 +584,8 @@ private fun ShelfList(
         if (isTv) item(key = "tail") { Spacer(Modifier.fillParentMaxHeight(0.6f)) }
     }
     }
-    if (requestInitialFocus) LaunchedEffect(rows.isNotEmpty()) {
+    val homeCovered = LocalHomeCovered.current
+    if (requestInitialFocus && !homeCovered) LaunchedEffect(rows.isNotEmpty()) {
         val canRestore = rows.any { r -> r.title == memory.focusRow && r.items.any { it.id == memory.focusId } } ||
             (memory.focusRow == COLLECTIONS_ROW && collections.any { it.id == memory.focusId })
         if (canRestore) {

@@ -33,6 +33,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
@@ -287,8 +293,15 @@ class MainActivity : ComponentActivity() {
                     }
 
                     Box(Modifier.fillMaxSize()) {
-                        when (val screen = stack.last()) {
-                            is Screen.Home -> HomeScreen(vm, screen.tab)
+                        // Home stays composed underneath the screens opened from it, so Back is instant instead of
+                        // rebuilding every row, poster and the hero. It's dropped only while the player runs.
+                        val top = stack.last()
+                        val homeIndex = stack.indexOfLast { it is Screen.Home }
+                        if (homeIndex >= 0 && top !is Screen.Player) {
+                            KeptHome(vm, (stack[homeIndex] as Screen.Home).tab, covered = homeIndex != stack.lastIndex)
+                        }
+                        if (top !is Screen.Home) Box(Modifier.fillMaxSize().background(com.ronimus.marquee.ui.Surface)) { when (val screen = top) {
+                            is Screen.Home -> Unit
                             is Screen.Details -> DetailsScreen(vm, screen.titleId)
                             Screen.Search -> SearchScreen(vm)
                             Screen.Settings -> if (vm.settingsLocked()) com.ronimus.marquee.ui.SettingsPinGate(vm) else SettingsScreen(vm)
@@ -301,7 +314,7 @@ class MainActivity : ComponentActivity() {
                             Screen.Help -> com.ronimus.marquee.ui.HelpScreen(vm)
                             // Keyed so a new request (next film in a marathon) gets a fresh player, not the old one.
                             is Screen.Player -> androidx.compose.runtime.key(screen.request) { PlayerScreen(vm, screen.request) }
-                        }
+                        } }
                         if (stack.last() !is Screen.Player) ScanBanner(vm)
                     }
                     // TV: a phone or tablet is pairing; show the code to type in there.
@@ -515,5 +528,45 @@ class MainActivity : ComponentActivity() {
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         inPip = isInPictureInPictureMode
+    }
+}
+
+/**
+ * Home kept alive under other screens. While covered it isn't drawn and focus can't wander into it
+ * from the screen on top; uncovered, focus goes back to the poster that was focused before.
+ */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@androidx.compose.runtime.Composable
+private fun KeptHome(vm: AppViewModel, tab: com.ronimus.marquee.data.HomeTab, covered: Boolean) {
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val homeFocus = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
+    var hasFocus by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var wasCovered by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(covered) }
+    androidx.compose.runtime.LaunchedEffect(covered) {
+        if (covered) {
+            // The screen on top normally takes focus itself; if it didn't, don't leave it on a hidden poster.
+            kotlinx.coroutines.delay(150)
+            if (hasFocus) focusManager.clearFocus(force = true)
+        } else if (wasCovered) {
+            kotlinx.coroutines.delay(30)
+            runCatching { homeFocus.requestFocus() }
+        }
+        wasCovered = covered
+    }
+    Box(
+        Modifier.fillMaxSize()
+            .drawWithContent { if (!covered) drawContent() }
+            .focusProperties { if (covered) enter = { androidx.compose.ui.focus.FocusRequester.Cancel } }
+            .focusGroup(),
+    ) {
+        Box(
+            Modifier.fillMaxSize()
+                .onFocusChanged { hasFocus = it.hasFocus }
+                .focusRequester(homeFocus)
+                .focusRestorer()
+                .focusGroup(),
+        ) {
+            androidx.compose.runtime.CompositionLocalProvider(com.ronimus.marquee.ui.LocalHomeCovered provides covered) { HomeScreen(vm, tab) }
+        }
     }
 }

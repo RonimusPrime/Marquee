@@ -8,6 +8,9 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(141, listOf(
+            "Back to Home is instant: Home now stays ready underneath while you're on a film's page, a collection, Search or Settings, instead of being rebuilt every time you come back.",
+        )),
         Entry(140, listOf(
             "A–Z jump bar: on Movies and Shows in Poster grid or Detailed list view, a column of letters on the right takes you straight to that letter (and switches the sort to A–Z if needed).",
         )),
