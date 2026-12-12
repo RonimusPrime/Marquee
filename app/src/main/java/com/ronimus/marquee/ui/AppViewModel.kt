@@ -36,6 +36,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.Job
 import com.ronimus.marquee.data.NfoWriter
 import com.ronimus.marquee.data.LibraryRepository
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -1423,6 +1424,31 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     init { refreshUpcoming() }
+
+    // --- Title logos (TMDB's transparent title art) for the Home banner and film pages. Fetched once per
+    // title when first shown, one at a time; "" records "TMDB has none" so it isn't asked again.
+    @kotlinx.serialization.Serializable
+    data class Logos(val urls: Map<String, String> = emptyMap())
+    private val logosFile = com.ronimus.marquee.data.JsonFile(java.io.File(getApplication<Application>().filesDir, "logos.json"), Logos.serializer())
+    private val _logos = MutableStateFlow(logosFile.read()?.urls ?: emptyMap())
+    val logos: StateFlow<Map<String, String>> = _logos.asStateFlow()
+    private val logoLock = kotlinx.coroutines.sync.Mutex()
+
+    fun requestLogo(t: Title) {
+        if (t.id in _logos.value || !settings.value.titleLogos) return
+        val tmdbId = t.meta?.tmdbId?.takeIf { it > 0 } ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            logoLock.withLock {
+                if (t.id in _logos.value) return@withLock
+                val tmdb = c.library.tmdbClient() ?: return@withLock
+                val url = runCatching { tmdb.logo(tmdbId, t is Show) }
+                    .onFailure { android.util.Log.w("Marquee", "logo for ${t.id}", it) }
+                    .getOrElse { return@withLock } // network trouble: try again next time it's shown
+                _logos.value = _logos.value + (t.id to (url ?: ""))
+                logosFile.write(Logos(_logos.value))
+            }
+        }
+    }
 
     // --- Audio & subtitles check: reads each MKV film's track list (header only, a few KB) and lists
     // foreign-language films with no subtitles in your languages, and films with stereo-only audio.

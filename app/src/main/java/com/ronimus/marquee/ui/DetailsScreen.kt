@@ -151,9 +151,12 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
                             val longTitle = title.displayTitle.length > 32
                             var titleLines by remember(titleId) { mutableIntStateOf(1) }
                             var factLines by remember(titleId) { mutableIntStateOf(1) }
-                            Text(title.displayTitle, color = Color.White, fontSize = if (longTitle) sized(22.sp, 26.sp, 30.sp) else sized(24.sp, 30.sp, 36.sp), fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                lineHeight = if (longTitle) sized(26.sp, 30.sp, 34.sp) else androidx.compose.ui.unit.TextUnit.Unspecified,
-                                onTextLayout = { titleLines = it.lineCount })
+                            // A logo stands in for a two-line title in the fitting below.
+                            TitleLogo(vm, title, maxWidth = sized(260.dp, 340.dp, 400.dp), maxHeight = sized(64.dp, 84.dp, 100.dp), onLogoShown = { if (it) titleLines = 2 }) {
+                                Text(title.displayTitle, color = Color.White, fontSize = if (longTitle) sized(22.sp, 26.sp, 30.sp) else sized(24.sp, 30.sp, 36.sp), fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                    lineHeight = if (longTitle) sized(26.sp, 30.sp, 34.sp) else androidx.compose.ui.unit.TextUnit.Unspecified,
+                                    onTextLayout = { titleLines = it.lineCount })
+                            }
                             FactsLine(title, target, state, scores, onLines = { factLines = it })
                             Badges(vm, title)
                             if (title is Show) {

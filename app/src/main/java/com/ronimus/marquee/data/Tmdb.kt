@@ -190,8 +190,21 @@ class Tmdb(private val http: OkHttpClient, private val key: String) {
         )
     }
 
-    @Serializable private data class Image(@SerialName("file_path") val path: String = "", @SerialName("vote_average") val votes: Double = 0.0)
-    @Serializable private data class Images(val posters: List<Image> = emptyList(), val backdrops: List<Image> = emptyList())
+    @Serializable private data class Image(
+        @SerialName("file_path") val path: String = "", @SerialName("vote_average") val votes: Double = 0.0,
+        @SerialName("iso_639_1") val language: String? = null,
+    )
+    @Serializable private data class Images(
+        val posters: List<Image> = emptyList(), val backdrops: List<Image> = emptyList(), val logos: List<Image> = emptyList(),
+    )
+
+    /** The title's logo (transparent PNG), English first, then language-neutral; null if TMDB has none. */
+    fun logo(tmdbId: Int, isShow: Boolean): String? {
+        val i = get<Images>(if (isShow) "tv/$tmdbId/images" else "movie/$tmdbId/images", "include_image_language" to "en,null")
+        return i.logos.filter { it.path.endsWith(".png", ignoreCase = true) }
+            .sortedWith(compareBy<Image> { if (it.language == "en") 0 else 1 }.thenByDescending { it.votes })
+            .firstOrNull()?.let { image(it.path, "w500") }
+    }
 
     /** Alternative artwork for the picker: (posters, backdrops) as full URLs. */
     fun images(tmdbId: Int, isShow: Boolean): Pair<List<String>, List<String>> {

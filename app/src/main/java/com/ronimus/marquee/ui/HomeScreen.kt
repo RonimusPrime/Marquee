@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.BoxWithConstraintsScope
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -240,9 +241,9 @@ fun HomeScreen(vm: AppViewModel, tab: HomeTab) {
                     val heroH = if (tab == HomeTab.HOME) maxHeight * 0.45f else 0.dp
                     val cardH = ((maxHeight - heroH) * 0.62f).coerceIn(140.dp, 320.dp)
                     val tvCard = (cardH.value / 1.5f).toInt()
-                    if (tab == HomeTab.HOME) TvHeroBackdrop(heroState, heroTitle)
+                    if (tab == HomeTab.HOME) TvHeroBackdrop(vm, heroState, heroTitle)
                     Column(Modifier.fillMaxSize()) {
-                        if (tab == HomeTab.HOME) TvHeroText(heroState, heroTitle, state, heroH)
+                        if (tab == HomeTab.HOME) TvHeroText(vm, heroState, heroTitle, state, heroH)
                         ShelfList(shownRows, state, memory, cardWidth = tvCard, onOpen = open, onFocused = { pendingHero.value = it },
                             contentPadding = PaddingValues(bottom = TV_SAFE_V), requestInitialFocus = true,
                             collections = collections, onOpenCollection = openCollection, collectionsBefore = collectionsBefore)
@@ -785,11 +786,28 @@ val TV_SAFE_H = 48.dp
 
 /** Full-bleed backdrop for the TV hero, anchored to the top so faces aren't cut off. */
 @Composable
-private fun BoxWithConstraintsScope.TvHeroBackdrop(heroState: androidx.compose.runtime.State<Title?>, fallback: Title?) {
+private fun BoxWithConstraintsScope.TvHeroBackdrop(vm: AppViewModel, heroState: androidx.compose.runtime.State<Title?>, fallback: Title?) {
+    val settings by vm.settings.collectAsState()
     val image = com.ronimus.marquee.data.TmdbImages.backdrop((heroState.value ?: fallback)?.backdropUrl, LocalIsTv.current) ?: return
     Box(Modifier.fillMaxWidth().height(maxHeight * 0.72f)) {
+        // A slow drift (6% zoom and a small pan over 40 s, back and forth) keeps the banner alive without
+        // distracting; stopped while Home is covered by another screen or when turned off in Settings.
+        val moving = settings.movingBanner && !LocalHomeCovered.current
+        val drift = if (moving) {
+            val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "drift")
+            t.animateFloat(0f, 1f, androidx.compose.animation.core.infiniteRepeatable(
+                androidx.compose.animation.core.tween(40_000, easing = androidx.compose.animation.core.LinearEasing),
+                androidx.compose.animation.core.RepeatMode.Reverse,
+            ), label = "driftValue")
+        } else null
         androidx.compose.animation.Crossfade(image, animationSpec = androidx.compose.animation.core.tween(450), label = "heroBackdrop") { img ->
-            AsyncImage(img, null, contentScale = ContentScale.Crop, alignment = Alignment.TopCenter, modifier = Modifier.fillMaxSize())
+            AsyncImage(img, null, contentScale = ContentScale.Crop, alignment = Alignment.TopCenter, modifier = Modifier.fillMaxSize().graphicsLayer {
+                val p = drift?.value ?: 0f
+                val scale = 1f + 0.06f * p
+                scaleX = scale; scaleY = scale
+                translationX = -size.width * 0.02f * p
+                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.7f, 0.3f)
+            })
         }
         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Surface, 0.45f to Surface.copy(alpha = 0.55f), 1f to Color.Transparent)))
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to Surface)))
@@ -797,21 +815,23 @@ private fun BoxWithConstraintsScope.TvHeroBackdrop(heroState: androidx.compose.r
 }
 
 @Composable
-private fun TvHeroText(heroState: androidx.compose.runtime.State<Title?>, fallback: Title?, state: UserState, height: androidx.compose.ui.unit.Dp) {
+private fun TvHeroText(vm: AppViewModel, heroState: androidx.compose.runtime.State<Title?>, fallback: Title?, state: UserState, height: androidx.compose.ui.unit.Dp) {
     val current = heroState.value ?: fallback
     androidx.compose.animation.AnimatedContent(
         current, label = "heroText",
         transitionSpec = { androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(260)) togetherWith androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(160)) },
         contentKey = { it?.id },
-    ) { title -> TvHeroTextContent(title, state, height) }
+    ) { title -> TvHeroTextContent(vm, title, state, height) }
 }
 
 @Composable
-private fun TvHeroTextContent(title: Title?, state: UserState, height: androidx.compose.ui.unit.Dp) {
+private fun TvHeroTextContent(vm: AppViewModel, title: Title?, state: UserState, height: androidx.compose.ui.unit.Dp) {
     Box(Modifier.fillMaxWidth().height(height).padding(start = 24.dp, end = TV_SAFE_H, top = TV_SAFE_V, bottom = 4.dp)) {
         if (title == null) return@Box
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth(0.55f)) {
-            Text(title.displayTitle, color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            TitleLogo(vm, title, maxWidth = 360.dp, maxHeight = 96.dp) {
+                Text(title.displayTitle, color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
             Text(title.subtitleLine(), color = Color(0xFFDDDDDD), fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp))
             if (title is Show) {
                 val next = Rows.nextUp(title, state)

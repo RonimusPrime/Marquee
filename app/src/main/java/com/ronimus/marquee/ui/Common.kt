@@ -34,6 +34,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -336,4 +339,31 @@ fun rememberRestoringGrid(memory: AppViewModel.HomeMemory): androidx.compose.fou
         onDispose { memory.listIndex = state.firstVisibleItemIndex; memory.listOffset = state.firstVisibleItemScrollOffset }
     }
     return state
+}
+
+/**
+ * A title's TMDB logo when there is one (and Settings → Library → Title logos is on), else [text].
+ * The text shows until the logo has actually loaded, so there's never a blank gap.
+ */
+@Composable
+fun TitleLogo(
+    vm: AppViewModel, title: Title, maxWidth: Dp, maxHeight: Dp,
+    onLogoShown: (Boolean) -> Unit = {}, text: @Composable () -> Unit,
+) {
+    val settings by vm.settings.collectAsState()
+    val logos by vm.logos.collectAsState()
+    LaunchedEffect(title.id) { vm.requestLogo(title) }
+    val url = logos[title.id]?.takeIf { it.isNotEmpty() && settings.titleLogos }
+    if (url == null) { text(); LaunchedEffect(Unit) { onLogoShown(false) }; return }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val request = remember(url) { coil.request.ImageRequest.Builder(context).data(url).size(coil.size.Size.ORIGINAL).build() }
+    val painter = coil.compose.rememberAsyncImagePainter(request)
+    val shown = painter.state is coil.compose.AsyncImagePainter.State.Success
+    LaunchedEffect(shown) { onLogoShown(shown) }
+    if (shown) {
+        androidx.compose.foundation.Image(
+            painter, title.displayTitle, contentScale = ContentScale.Fit, alignment = Alignment.BottomStart,
+            modifier = Modifier.sizeIn(maxWidth = maxWidth, maxHeight = maxHeight),
+        )
+    } else text()
 }

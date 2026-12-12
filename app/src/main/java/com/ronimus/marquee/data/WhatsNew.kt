@@ -8,6 +8,10 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(142, listOf(
+            "Title logos: the Home banner and film pages show each title's logo artwork instead of plain text, where TMDB has one (Settings → Library → Title logos).",
+            "The picture at the top of Home now drifts slowly (Settings → Library → Moving banner).",
+        )),
         Entry(141, listOf(
             "Back to Home is instant: Home now stays ready underneath while you're on a film's page, a collection, Search or Settings, instead of being rebuilt every time you come back.",
         )),

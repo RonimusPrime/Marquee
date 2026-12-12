@@ -113,6 +113,11 @@ object Help {
                     "On Movies and Shows, the toolbar at the top switches grid or rows view, and filters by genre or watched state and sorts.",
                 ),
                 Item(
+                    "Logos instead of titles",
+                    "The banner at the top of Home and each film's page show the title's logo artwork from TMDB when there is one. " +
+                        "Settings → Library → Title logos switches back to plain text; Moving banner turns off the slow drift of the Home picture.",
+                ),
+                Item(
                     "What does the NEW badge mean?",
                     "The file appeared on the NAS recently. New arrivals also show up first in Recently Added.",
                 ),

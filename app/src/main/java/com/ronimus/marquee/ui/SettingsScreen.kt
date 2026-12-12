@@ -241,6 +241,16 @@ fun SettingsScreen(vm: AppViewModel) {
             SettingRow("Home rows", "Show, hide and reorder the rows on Home for ${settings.currentProfile.name}" + if (hiddenCount > 0) " · $hiddenCount hidden" else "") { editingRows = true }
         }
         item {
+            SettingRow("Title logos", if (settings.titleLogos) "On: films and shows show their logo artwork instead of a plain title, where TMDB has one" else "Off: plain titles") {
+                vm.updateSettings { it.copy(titleLogos = !it.titleLogos) }
+            }
+        }
+        if (onTv) item {
+            SettingRow("Moving banner", if (settings.movingBanner) "On: the picture at the top of Home drifts slowly" else "Off: the picture stays still") {
+                vm.updateSettings { it.copy(movingBanner = !it.movingBanner) }
+            }
+        }
+        item {
             SettingRow("Collections order", settings.collectionOrder.label) {
                 val all = com.ronimus.marquee.data.CollectionOrder.entries
                 vm.updateSettings { it.copy(collectionOrder = all[(all.indexOf(it.collectionOrder) + 1) % all.size]) }
