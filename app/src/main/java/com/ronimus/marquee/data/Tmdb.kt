@@ -238,7 +238,10 @@ class Tmdb(private val http: OkHttpClient, private val key: String) {
     fun findPerson(name: String): Int? =
         get<PersonSearch>("search/person", "query" to name).results.filter { it.name.equals(name, true) }.maxByOrNull { it.popularity }?.id
 
-    @Serializable private data class SeasonSummary(@SerialName("season_number") val number: Int = 0, @SerialName("episode_count") val count: Int = 0)
+    @Serializable private data class SeasonSummary(
+        @SerialName("season_number") val number: Int = 0, @SerialName("episode_count") val count: Int = 0,
+        @SerialName("poster_path") val poster: String? = null,
+    )
     @Serializable private data class ShowSeasons(val seasons: List<SeasonSummary> = emptyList())
 
     @Serializable data class NextEpisode(
@@ -259,6 +262,10 @@ class Tmdb(private val http: OkHttpClient, private val key: String) {
     /** Episode count per regular season (specials, season 0, left out). */
     fun seasonCounts(tvId: Int): Map<Int, Int> =
         get<ShowSeasons>("tv/$tvId").seasons.filter { it.number > 0 }.associate { it.number to it.count }
+
+    /** Each season's poster (Specials = 0), from the show's details. */
+    fun seasonPosters(tvId: Int): Map<Int, String> =
+        get<ShowSeasons>("tv/$tvId").seasons.mapNotNull { s -> image(s.poster, "w342")?.let { s.number to it } }.toMap()
 
     fun season(tvId: Int, season: Int): List<TmdbEpisode> =
         runCatching { get<Season>("tv/$tvId/season/$season").episodes }.getOrElse { if (it is TmdbAuthException) throw it else emptyList() }

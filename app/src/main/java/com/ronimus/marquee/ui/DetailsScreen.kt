@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -276,21 +278,37 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
 
             if (show != null) {
                 item {
-                    LazyRow(Modifier.padding(top = 24.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // Season posters (TMDB) with progress under each; the show's own poster where a season has none.
+                    val seasonArt by vm.seasonPosters.collectAsState()
+                    LaunchedEffect(show.id) { vm.requestSeasonPosters(show) }
+                    val posters = seasonArt.byShow[show.id].orEmpty()
+                    val w = sized(78.dp, 92.dp, 100.dp)
+                    LazyRow(Modifier.padding(top = 24.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 6.dp, horizontal = 4.dp)) {
                         items(show.seasons) { s ->
-                            Focusable(onClick = { season = s }, shape = RoundedCornerShape(16.dp), onFocused = if (isTv) ({ season = s }) else null) { focused ->
-                                val eps = show.episodes.filter { it.season == s }
-                                val seen = eps.count { state.progress[it.file.key]?.watched == true }
+                            val eps = show.episodes.filter { it.season == s }
+                            val seen = eps.count { state.progress[it.file.key]?.watched == true }
+                            val selected = s == season
+                            Column(Modifier.width(w)) {
+                                Focusable(onClick = { season = s }, shape = RoundedCornerShape(8.dp), focusScale = 1.08f, onFocused = if (isTv) ({ season = s }) else null) { focused ->
+                                    Box(
+                                        Modifier.width(w).height(w * 1.5f).background(SurfaceRaised)
+                                            .then(if (selected && !focused) Modifier.border(2.dp, Accent, RoundedCornerShape(8.dp)) else Modifier),
+                                    ) {
+                                        (posters[s] ?: show.posterUrl)?.let { AsyncImage(it, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+                                        if (seen > 0) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Color(0x66FFFFFF))) {
+                                            Box(Modifier.fillMaxHeight().fillMaxWidth(seen.toFloat() / eps.size.coerceAtLeast(1)).background(Accent))
+                                        }
+                                    }
+                                }
                                 Text(
-                                    (if (s == 0) "Specials" else "Season $s") + when {
-                                        seen == eps.size -> " · ✓"
-                                        seen > 0 -> " · $seen/${eps.size}"
-                                        else -> " · ${eps.size}"
-                                    },
-                                    color = if (s == season || focused) Color.Black else Color.White,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.background(if (focused) Color.White else if (s == season) Color(0xFFDDDDDD) else Color(0x33FFFFFF))
-                                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                                    if (s == 0) "Specials" else "Season $s",
+                                    color = if (selected) Color.White else TextDim, fontSize = 13.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, maxLines = 1,
+                                    modifier = Modifier.padding(top = 6.dp),
+                                )
+                                Text(
+                                    when { seen == eps.size -> "✓ Watched"; seen > 0 -> "$seen of ${eps.size}"; else -> "${eps.size} episodes" },
+                                    color = TextDim, fontSize = 11.sp, maxLines = 1,
                                 )
                             }
                         }

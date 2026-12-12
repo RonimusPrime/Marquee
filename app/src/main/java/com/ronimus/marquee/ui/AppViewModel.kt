@@ -1473,6 +1473,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // --- Season posters for show pages, from TMDB, cached per show in filesDir/seasonposters.json (refreshed
+    // after a week so a new season's poster turns up).
+    @kotlinx.serialization.Serializable
+    data class SeasonPosters(val byShow: Map<String, Map<Int, String>> = emptyMap(), val fetchedMs: Map<String, Long> = emptyMap())
+    private val seasonPosterFile = com.ronimus.marquee.data.JsonFile(java.io.File(getApplication<Application>().filesDir, "seasonposters.json"), SeasonPosters.serializer())
+    private val _seasonPosters = MutableStateFlow(seasonPosterFile.read() ?: SeasonPosters())
+    val seasonPosters: StateFlow<SeasonPosters> = _seasonPosters.asStateFlow()
+
+    fun requestSeasonPosters(show: Show) {
+        val tmdbId = show.meta?.tmdbId?.takeIf { it > 0 } ?: return
+        val age = System.currentTimeMillis() - (_seasonPosters.value.fetchedMs[show.id] ?: 0L)
+        if (age < 7 * 86_400_000L) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val tmdb = c.library.tmdbClient() ?: return@launch
+            val posters = runCatching { tmdb.seasonPosters(tmdbId) }.onFailure { android.util.Log.w("Marquee", "season posters ${show.id}", it) }.getOrNull() ?: return@launch
+            val cur = _seasonPosters.value
+            val next = SeasonPosters(cur.byShow + (show.id to posters), cur.fetchedMs + (show.id to System.currentTimeMillis()))
+            _seasonPosters.value = next
+            seasonPosterFile.write(next)
+        }
+    }
+
     // --- Title logos (TMDB's transparent title art) for the Home banner and film pages. Fetched once per
     // title when first shown, one at a time; "" records "TMDB has none" so it isn't asked again.
     @kotlinx.serialization.Serializable
