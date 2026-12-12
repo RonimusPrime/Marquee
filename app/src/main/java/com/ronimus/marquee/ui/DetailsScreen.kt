@@ -419,10 +419,15 @@ private fun FactsLine(title: Title, target: PlayTarget, state: com.ronimus.marqu
 
 @Composable
 private fun Badges(vm: AppViewModel, title: Title) {
-    val tags = when (title) {
-        is Movie -> MediaTags.parse(title.file.fileName)
-        is Show -> title.episodes.firstOrNull()?.let { MediaTags.parse(it.file.fileName) }.orEmpty()
+    // Labels read from the file itself (exact: Dolby Vision, HDR10, Atmos, TrueHD 7.1…); the file name's
+    // tags stand in until that read finishes, and for files it can't read.
+    val file = when (title) {
+        is Movie -> title.file
+        is Show -> title.episodes.firstOrNull()?.file
     }
+    var read by remember(title.id) { mutableStateOf(file?.let { vm.cachedProbedTags(it) }) }
+    if (file != null && read == null && file.host != com.ronimus.marquee.smb.LocalFs.HOST) LaunchedEffect(title.id) { read = runCatching { vm.probedTags(file) }.getOrNull() }
+    val tags = read?.takeIf { it.isNotEmpty() } ?: file?.let { MediaTags.parse(it.fileName) }.orEmpty()
     // Several versions: name them all, so it's clear Play will ask.
     val movie = (title as? Movie)?.takeIf { it.versions.isNotEmpty() }
     var probed by remember(title.id) { mutableStateOf<List<String>?>(null) }

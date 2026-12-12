@@ -990,6 +990,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return listOfNotNull(ed, quality).joinToString(" · ").ifEmpty { "Standard" }
     }
 
+    /** Picture/sound labels read from the file, or null if it hasn't been read yet. */
+    fun cachedProbedTags(f: VideoFile): List<String>? = trackPrefs.getString("t:${f.key}", null)?.split('|')?.filter { it.isNotEmpty() }
+
+    /** Reads the file's header once (a few seconds over SMB) and returns its labels; cached per file. */
+    suspend fun probedTags(f: VideoFile): List<String>? = withContext(Dispatchers.IO) {
+        cachedProbedTags(f) ?: run { probeVideoSize(getApplication(), f); cachedProbedTags(f) }
+    }
+
     /** Saves a file's video size; wide (scope) films count by width, so a 3840×1600 film is 4K. */
     fun rememberVideoSize(fileKey: String, width: Int, height: Int) {
         if (width <= 0 || height <= 0) return
@@ -1014,8 +1022,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             androidx.media3.exoplayer.source.DefaultMediaSourceFactory(com.ronimus.marquee.smb.SmbDataSource.Factory(ctx, c.fs)),
             androidx.media3.common.MediaItem.fromUri(com.ronimus.marquee.smb.SmbUri.build(f.host, f.share, f.path)),
         ).get(15, java.util.concurrent.TimeUnit.SECONDS)
-        val v = (0 until groups.length).map { groups[it] }.flatMap { g -> (0 until g.length).map { g.getFormat(it) } }
-            .filter { androidx.media3.common.MimeTypes.isVideo(it.sampleMimeType) && it.height > 0 }
+        val formats = (0 until groups.length).map { groups[it] }.flatMap { g -> (0 until g.length).map { g.getFormat(it) } }
+        // Picture and sound labels for the film page, from the same read.
+        val tags = com.ronimus.marquee.data.ProbedTags.tags(formats.map {
+            com.ronimus.marquee.data.ProbedTags.Stream(it.sampleMimeType, it.codecs, it.width, it.height, it.colorInfo?.colorTransfer ?: -1, it.channelCount, it.label)
+        })
+        trackPrefs.edit().putString("t:${f.key}", tags.joinToString("|")).apply()
+        val v = formats.filter { androidx.media3.common.MimeTypes.isVideo(it.sampleMimeType) && it.height > 0 }
             .maxByOrNull { it.height } ?: return@runCatching false
         rememberVideoSize(f.key, v.width, v.height)
         true

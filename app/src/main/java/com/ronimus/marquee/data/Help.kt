@@ -113,6 +113,11 @@ object Help {
                     "On Movies and Shows, the toolbar at the top switches grid or rows view, and filters by genre or watched state and sorts.",
                 ),
                 Item(
+                    "The picture and sound labels on a film's page",
+                    "Labels such as 4K, Dolby Vision, HDR10, Atmos and TrueHD 7.1 are read from the file itself the first time you open its page, " +
+                        "so they're exact rather than guessed from the file name. Until then, and for files that can't be read, the file name's tags are shown.",
+                ),
+                Item(
                     "Logos instead of titles",
                     "The banner at the top of Home and each film's page show the title's logo artwork from TMDB when there is one. " +
                         "Settings → Library → Title logos switches back to plain text; Moving banner turns off the slow drift of the Home picture.",
@@ -129,6 +134,10 @@ object Help {
                 Item(
                     "What can I search for?",
                     "Titles, actors and directors. Your recent searches are kept for quick reuse. Results you don't own can be added to the Wanted list.",
+                ),
+                Item(
+                    "How are results arranged?",
+                    "In groups: Films, Shows, Collections (film series and your own) and People whose name matches. Selecting a person shows their films and shows in your library.",
                 ),
                 Item(
                     "Can I use voice?",

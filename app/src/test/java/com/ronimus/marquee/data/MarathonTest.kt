@@ -134,3 +134,47 @@ class AlphaIndexTest {
         assertEquals(starts.map { it.first }.toSet().size, starts.size)
     }
 }
+
+class ProbedTagsTest {
+    private fun s(mime: String, w: Int = 0, h: Int = 0, ct: Int = -1, ch: Int = 0, label: String? = null, codecs: String? = null) =
+        ProbedTags.Stream(mime, codecs, w, h, ct, ch, label)
+
+    @Test fun dolbyVisionRemuxWithAtmos() {
+        val tags = ProbedTags.tags(listOf(
+            s("video/dolby-vision", 3840, 1600, ct = 6, codecs = "dvhe.08.06"),
+            s("audio/true-hd", ch = 8, label = "TrueHD Atmos 7.1"),
+            s("audio/ac3", ch = 6),
+        ))
+        assertEquals(listOf("4K", "Dolby Vision", "Atmos", "TrueHD 7.1"), tags)
+    }
+
+    @Test fun hdr10WithDtsHd() {
+        assertEquals(listOf("4K", "HDR10", "DTS-HD MA 5.1"), ProbedTags.tags(listOf(s("video/hevc", 3840, 2160, ct = 6), s("audio/vnd.dts.hd", ch = 6))))
+    }
+
+    @Test fun plainHdWithStereo() {
+        assertEquals(listOf("1080p", "AAC 2.0"), ProbedTags.tags(listOf(s("video/avc", 1920, 1080), s("audio/mp4a-latm", ch = 2))))
+        assertEquals(emptyList<String>(), ProbedTags.tags(emptyList()))
+    }
+}
+
+class GroupedSearchTest {
+    private fun f(k: String) = VideoFile(k, "s", "h", "Media", "$k.mkv", 1, 0)
+    private val weaver = com.ronimus.marquee.model.CastMember(10205, "Sigourney Weaver", photo = "w.jpg")
+    private fun m(id: String, name: String, cast: List<com.ronimus.marquee.model.CastMember> = emptyList()) =
+        Movie(id, name, 1986, f(id), Meta(tmdbId = 1, people = cast))
+
+    @Test fun splitsKindsAndFindsPeopleAndCollections() {
+        val alien = m("a", "Alien", listOf(weaver)); val aliens = m("b", "Aliens", listOf(weaver)); val avatar = m("c", "Avatar", listOf(weaver))
+        val show = Show("s", "Alien Nation", 1989, listOf(Episode(1, 1, f("e"))), null)
+        val coll = MovieCollection("tmdb:8091", "Alien Collection", null, null, listOf(alien, aliens))
+        val g = LibrarySearch.grouped(listOf(alien, aliens, avatar, show), listOf(coll), "alien")
+        assertEquals(setOf("a", "b"), g.movies.map { it.id }.toSet())
+        assertEquals(listOf("s"), g.shows.map { it.id })
+        assertEquals(listOf("tmdb:8091"), g.collections.map { it.id })
+        org.junit.Assert.assertTrue(g.people.isEmpty())
+        val p = LibrarySearch.grouped(listOf(alien, aliens, avatar), emptyList(), "weaver")
+        assertEquals(listOf(10205), p.people.map { it.id })
+        assertEquals(3, p.movies.size)
+    }
+}

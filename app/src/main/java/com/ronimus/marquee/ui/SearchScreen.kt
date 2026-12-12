@@ -40,7 +40,11 @@ fun SearchScreen(vm: AppViewModel) {
     val library by vm.library.collectAsState()
     val state by vm.userState.collectAsState()
     val query by vm.searchQuery.collectAsState()
-    val results = remember(library, query, state) { LibrarySearch.search(library.titles.filterNot { state.isHidden(it.id) }, query) }
+    val groups = remember(library, query, state) {
+        val visible = library.titles.filterNot { state.isHidden(it.id) }
+        LibrarySearch.grouped(visible, if (query.isBlank()) emptyList() else com.ronimus.marquee.data.Rows.collections(library, state), query)
+    }
+    val results = remember(groups) { groups.movies + groups.shows }
     val isTv = LocalIsTv.current
     // TMDB titles that aren't on the NAS, so they can go on the Wanted list. Asked once typing pauses.
     var outside by remember { mutableStateOf<List<Pair<com.ronimus.marquee.data.Tmdb.Candidate, Boolean>>>(emptyList()) }
@@ -81,7 +85,7 @@ fun SearchScreen(vm: AppViewModel) {
                     }
                 }
             }
-        } else if (query.isNotBlank() && results.isEmpty() && outside.isEmpty()) {
+        } else if (query.isNotBlank() && groups.isEmpty && outside.isEmpty()) {
             Box(mod, contentAlignment = Alignment.Center) { Text("No matches for \"$query\"", color = TextDim) }
         } else {
             LazyVerticalGrid(
@@ -89,10 +93,36 @@ fun SearchScreen(vm: AppViewModel) {
                 contentPadding = PaddingValues(16.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                items(results, key = { it.id }) { t ->
+                // Grouped like Infuse: films, shows, collections, people. Headers span the grid.
+                fun header(text: String) = item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }, key = "h:$text") {
+                    Text(text, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+                }
+                fun titles(list: List<com.ronimus.marquee.model.Title>) = items(list, key = { it.id }) { t ->
                     PosterCard(t, card, progressFor(t, state), onClick = { vm.rememberSearch(query); vm.navigate(Screen.Details(t.id)) },
                         onFocused = { searchMemory.focusId = t.id },
                         modifier = if (t.id == searchMemory.focusId) Modifier.focusRequester(searchRestore) else Modifier)
+                }
+                if (groups.movies.isNotEmpty()) { header("Films · ${groups.movies.size}"); titles(groups.movies) }
+                if (groups.shows.isNotEmpty()) { header("Shows · ${groups.shows.size}"); titles(groups.shows) }
+                if (groups.collections.isNotEmpty()) {
+                    header("Collections · ${groups.collections.size}")
+                    items(groups.collections, key = { "c:" + it.id }) { c ->
+                        CollectionCard(c, card.value.toInt()) { vm.rememberSearch(query); vm.navigate(Screen.Collection(c.id)) }
+                    }
+                }
+                if (groups.people.isNotEmpty()) {
+                    header("People · ${groups.people.size}")
+                    items(groups.people, key = { "p:" + it.id }) { p ->
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Focusable(onClick = { vm.rememberSearch(query); vm.navigate(Screen.Person(p.id, p.name)) }, shape = androidx.compose.foundation.shape.CircleShape, focusScale = 1.08f) {
+                                Box(Modifier.size(card * 0.8f).background(SurfaceRaised, androidx.compose.foundation.shape.CircleShape), contentAlignment = Alignment.Center) {
+                                    if (p.photo != null) coil.compose.AsyncImage(p.photo, p.name, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                    else Text(p.name.split(' ').mapNotNull { it.firstOrNull() }.take(2).joinToString(""), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            Text(p.name, color = Color.White, fontSize = 12.sp, maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(top = 6.dp).width(card))
+                        }
+                    }
                 }
                 if (outside.isNotEmpty()) {
                     item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {

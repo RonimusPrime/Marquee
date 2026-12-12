@@ -2,6 +2,7 @@ package com.ronimus.marquee.data
 
 import com.ronimus.marquee.model.Show
 import com.ronimus.marquee.model.Title
+import com.ronimus.marquee.model.CastMember
 
 /**
  * Ranked search over titles, years, genres and episode names. Every query word must match
@@ -40,6 +41,36 @@ object LibrarySearch {
             results.size == 1 -> results.single()
             else -> null
         }
+    }
+
+    /** Search results by kind, for the grouped results page. */
+    data class Grouped(
+        val movies: List<Title>, val shows: List<Title>,
+        val collections: List<MovieCollection>, val people: List<CastMember>,
+    ) {
+        val isEmpty get() = movies.isEmpty() && shows.isEmpty() && collections.isEmpty() && people.isEmpty()
+    }
+
+    /**
+     * [search] split into films and shows, plus collections whose name matches every word, and people in
+     * the library (cast, top-billed) whose name does: most films first.
+     */
+    fun grouped(titles: List<Title>, collections: List<MovieCollection>, query: String): Grouped {
+        val hits = search(titles, query)
+        val words = join(FilenameParser.normalize(query)).split(' ').filter { it.isNotEmpty() }
+        fun nameMatches(name: String): Boolean {
+            val parts = FilenameParser.normalize(name).split(' ').filter { it.isNotEmpty() }
+            return words.isNotEmpty() && words.all { w -> parts.any { it == w || (w.length >= 2 && it.startsWith(w)) } }
+        }
+        val colls = collections.filter { nameMatches(it.name.removeSuffix(" Collection")) }
+        val people = titles.asSequence()
+            .flatMap { t -> t.meta?.people.orEmpty().take(10).asSequence() }
+            .filter { it.id > 0 && nameMatches(it.name) }
+            .groupBy { it.id }
+            .values.sortedByDescending { it.size }
+            .take(12)
+            .map { group -> group.firstOrNull { it.photo != null } ?: group.first() }
+        return Grouped(hits.filterIsInstance<com.ronimus.marquee.model.Movie>(), hits.filterIsInstance<Show>(), colls, people)
     }
 
     fun search(titles: List<Title>, query: String, limit: Int = 60): List<Title> {
