@@ -593,12 +593,33 @@ private suspend fun posterTint(context: Context, url: String?): Color? {
     }
 }
 
+/**
+ * Opens the trailer in SmartTube if it's installed, else the YouTube app (TV, then phone), each asked
+ * directly by package with a plain watch link, which both understand; any other YouTube handler last.
+ * Before 145 this sent "vnd.youtube:" to whatever claimed it, which the TV apps can accept and then ignore.
+ */
 private fun openTrailer(context: Context, key: String) {
-    try {
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("vnd.youtube:$key")))
-    } catch (_: ActivityNotFoundException) {
-        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$key"))) }
+    val watch = Uri.parse("https://www.youtube.com/watch?v=$key")
+    val preferred = listOf(
+        "com.teamsmart.videomanager.tv", "com.liskovsoft.smarttubetv.beta", "com.liskovsoft.smarttubetv",
+        "org.smarttube.stable", "org.smarttube.beta",
+        "com.google.android.youtube.tv", "com.google.android.youtube",
+    )
+    val attempts = preferred.map { pkg -> Intent(Intent.ACTION_VIEW, watch).setPackage(pkg) } +
+        Intent(Intent.ACTION_VIEW, Uri.parse("vnd.youtube:$key")) + Intent(Intent.ACTION_VIEW, watch)
+    for (intent in attempts) {
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (intent.`package` != null && intent.resolveActivity(context.packageManager) == null) continue
+        try {
+            context.startActivity(intent)
+            return
+        } catch (e: ActivityNotFoundException) {
+            android.util.Log.w("Marquee", "trailer: ${intent.`package` ?: intent.data} not available", e)
+        } catch (e: SecurityException) {
+            android.util.Log.w("Marquee", "trailer: ${intent.`package`} refused", e)
+        }
     }
+    android.widget.Toast.makeText(context, "No app here can play YouTube trailers. Install SmartTube or YouTube.", android.widget.Toast.LENGTH_LONG).show()
 }
 
 fun formatSize(bytes: Long): String = when {

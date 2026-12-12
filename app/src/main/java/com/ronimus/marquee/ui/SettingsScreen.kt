@@ -346,8 +346,13 @@ fun SettingsScreen(vm: AppViewModel) {
             }
         }
         item {
-            SettingRow("Skip intros automatically", if (settings.autoSkipIntro) "On: episodes jump past the season's marked intro (mark it once with Options → Intro starts/ends here)" else "Off: a Skip Intro button appears instead") {
+            SettingRow("Skip intros automatically", if (settings.autoSkipIntro) "On: intros and recaps are skipped by themselves" else "Off: a Skip Intro / Skip Recap button appears instead") {
                 vm.updateSettings { it.copy(autoSkipIntro = !it.autoSkipIntro) }
+            }
+        }
+        item {
+            SettingRow("Community skip times", if (settings.communitySkips) "On: intro, recap and credits times come from IntroDB (introdb.app) where you haven't marked your own" else "Off: only intros and credits you mark yourself") {
+                vm.updateSettings { it.copy(communitySkips = !it.communitySkips) }
             }
         }
         item {

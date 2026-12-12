@@ -8,6 +8,10 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(146, listOf(
+            "Skip Intro, Skip Recap and Up Next at the credits now work without marking anything, using community times from IntroDB (Settings → Playback → Community skip times). Your own marks still win.",
+            "Trailers open in SmartTube when it's installed, otherwise the YouTube app; if neither can, you're told instead of nothing happening.",
+        )),
         Entry(145, listOf(
             "Fixed: a stripe of the banner picture showed across the posters in the row under it.",
         )),

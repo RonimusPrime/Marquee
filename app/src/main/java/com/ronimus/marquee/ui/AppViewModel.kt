@@ -1438,6 +1438,41 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     init { refreshUpcoming() }
 
+    // --- Community skip times (IntroDB). Cached per episode/film in filesDir/segments.json: found times
+    // for 30 days, "nothing known" for 3 days (the community may have added it since). IMDb ids are cached too.
+    @kotlinx.serialization.Serializable
+    data class CachedSegments(val fetchedMs: Long, val segments: com.ronimus.marquee.data.IntroDb.Segments)
+    @kotlinx.serialization.Serializable
+    data class SegmentCache(val entries: Map<String, CachedSegments> = emptyMap(), val imdb: Map<String, String> = emptyMap())
+    private val segmentFile = com.ronimus.marquee.data.JsonFile(java.io.File(getApplication<Application>().filesDir, "segments.json"), SegmentCache.serializer())
+    private val segmentLock = kotlinx.coroutines.sync.Mutex()
+    private val introDb by lazy { com.ronimus.marquee.data.IntroDb(c.http) }
+
+    /** Intro/recap/credits for this episode (or film when [season] is null); null when off, unknown or offline. */
+    suspend fun communitySegments(t: Title, season: Int?, episode: Int?): com.ronimus.marquee.data.IntroDb.Segments? = withContext(Dispatchers.IO) {
+        if (!settings.value.communitySkips) return@withContext null
+        val tmdbId = t.meta?.tmdbId?.takeIf { it > 0 } ?: return@withContext null
+        segmentLock.withLock {
+            var cache = segmentFile.read() ?: SegmentCache()
+            val imdbKey = "${if (t is Show) "tv" else "movie"}:$tmdbId"
+            val imdb = cache.imdb[imdbKey] ?: run {
+                val id = runCatching { c.library.tmdbClient()?.imdbId(tmdbId, t is Show) }.getOrNull() ?: return@withLock null
+                cache = cache.copy(imdb = cache.imdb + (imdbKey to id)); segmentFile.write(cache); id
+            }
+            val key = if (season != null && episode != null) "$imdb|$season|$episode" else "$imdb|movie"
+            val now = System.currentTimeMillis()
+            cache.entries[key]?.let { hit ->
+                val ttl = if (hit.segments.isEmpty) 3 * 86_400_000L else 30 * 86_400_000L
+                if (now - hit.fetchedMs < ttl) return@withLock hit.segments
+            }
+            val fresh = runCatching { if (season != null && episode != null) introDb.episode(imdb, season, episode) else introDb.movie(imdb) }
+                .onFailure { android.util.Log.w("Marquee", "IntroDB $key", it) }
+                .getOrNull() ?: return@withLock cache.entries[key]?.segments // offline: use what we had
+            segmentFile.write(cache.copy(entries = cache.entries + (key to CachedSegments(now, fresh))))
+            fresh
+        }
+    }
+
     // --- Title logos (TMDB's transparent title art) for the Home banner and film pages. Fetched once per
     // title when first shown, one at a time; "" records "TMDB has none" so it isn't asked again.
     @kotlinx.serialization.Serializable

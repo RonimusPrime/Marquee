@@ -159,8 +159,10 @@ object Help {
                 ),
                 Item(
                     "Skipping intros and credits",
-                    "When an intro is known, a Skip Intro button appears; press OK. To skip automatically, turn on Settings → Playback → Skip intros automatically. " +
-                        "If a show has no intro marks, open Options in the player and mark where this season's intro starts and ends, or where the credits begin.",
+                    "Skip Intro and Skip Recap buttons appear on their own for shows the community has timed: Marquee looks up each episode's times in IntroDB, a free community database " +
+                        "(Settings → Playback → Community skip times). The same data starts Up Next when the credits roll. To skip without pressing anything, " +
+                        "turn on Settings → Playback → Skip intros automatically. If a show isn't in IntroDB or its times are off, open Options in the player " +
+                        "and mark where this season's intro starts and ends, or where the credits begin; your own marks always win.",
                 ),
                 Item(
                     "Up Next",

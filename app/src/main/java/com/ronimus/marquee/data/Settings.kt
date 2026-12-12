@@ -47,6 +47,8 @@ data class AppSettings(
     val prepareSubtitlesPerDay: Int = 5,
     /** Jump past a season's marked intro by itself instead of showing Skip Intro. */
     val autoSkipIntro: Boolean = false,
+    /** Look up intro, recap and credits times from IntroDB (introdb.app) when you haven't marked them. */
+    val communitySkips: Boolean = true,
     /** Player: "1 h 12 min left · ends 10:47 PM" with the controls, and "left from here" while scrubbing. */
     val showTimeLeft: Boolean = true,
     /** TV: the side menu widens with labels when focus enters it; off keeps it icons-only. */

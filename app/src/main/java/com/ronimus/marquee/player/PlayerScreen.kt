@@ -654,36 +654,63 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
         val ep = st.episodes.firstOrNull { it.file.key == f.key } ?: return null
         return "${st.id}|${ep.season}"
     }
-    // Credits: an "End Credits" chapter, or for shows the season's marked credits (kept as time before the end).
+    // Community times (IntroDB) for the item playing now: used wherever you haven't marked your own.
+    var playingIdx by remember { mutableIntStateOf(-1) }
+    var community by remember { mutableStateOf<com.ronimus.marquee.data.IntroDb.Segments?>(null) }
+    LaunchedEffect(playingIdx) {
+        community = null
+        if (playingIdx < 0 || isExtra) return@LaunchedEffect
+        val f = queue.getOrNull(playingIdx) ?: return@LaunchedEffect
+        community = when (title) {
+            is Show -> title.episodes.firstOrNull { it.file.key == f.key }?.let { vm.communitySegments(title, it.season, it.episode) }
+            is Movie -> vm.communitySegments(title, null, null)
+        }
+    }
+    // Credits: an "End Credits" chapter, the season's marked credits (kept as time before the end), else IntroDB's.
     fun creditsAt(): Long? {
         val dur = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: return null
         com.ronimus.marquee.data.MkvChapters.creditsStart(chapters, dur)?.let { return it }
-        val mark = introKey()?.let { vm.userState.value.intros["$it|credits"] } ?: return null
-        return (dur - mark.startMs).takeIf { it > dur / 2 }
+        introKey()?.let { vm.userState.value.intros["$it|credits"] }?.let { mark -> return (dur - mark.startMs).takeIf { it > dur / 2 } }
+        return community?.outro?.startMs?.takeIf { it > dur / 2 && it < dur }
+    }
+    /** Your season mark wins (with slack for cold opens); otherwise this episode's IntroDB intro, which is exact. */
+    fun introRange(): Triple<Long, Long, Long>? {
+        introKey()?.let { k -> vm.userState.value.intros[k] }?.takeIf { it.endMs > it.startMs }?.let { return Triple(it.startMs, it.endMs, 20_000L) }
+        return community?.intro?.let { Triple(it.startMs, it.endMs, 2_000L) }
     }
     var skipIntroTo by remember { mutableStateOf<Long?>(null) }
+    var skipLabel by remember { mutableStateOf("Skip Intro") }
+    var recapAutoSkippedFor by remember { mutableIntStateOf(-1) }
     var introAutoSkippedFor by remember { mutableIntStateOf(-1) }
     var speedBoosted by remember { mutableStateOf(false) }
     LaunchedEffect(player) {
         while (true) {
             delay(500)
             val idx = player.currentMediaItemIndex
+            if (idx != playingIdx) playingIdx = idx
             val dur = player.duration
-            skipIntroTo = introKey()?.let { k -> vm.userState.value.intros[k] }?.takeIf { it.endMs > it.startMs }?.let { m ->
-                val pos = player.currentPosition
-                // A little slack before the mark: cold opens differ by a few seconds between episodes.
-                if (pos in (m.startMs - 20_000).coerceAtLeast(0)..(m.endMs - 3_000)) m.endMs else null
+            val intro = introRange()
+            val recap = community?.recap
+            val here = player.currentPosition
+            // A little slack before your own mark: cold opens differ by a few seconds between episodes.
+            val inIntro = intro != null && here in (intro.first - intro.third).coerceAtLeast(0)..(intro.second - 3_000)
+            val inRecap = recap != null && here in (recap.startMs - 2_000).coerceAtLeast(0)..(recap.endMs - 3_000)
+            skipIntroTo = when {
+                inIntro -> { skipLabel = "Skip Intro"; intro!!.second }
+                inRecap -> { skipLabel = "Skip Recap"; recap!!.endMs }
+                else -> null
             }
-            // Skip intros automatically (setting): once per episode, only once the marked intro itself
-            // starts (not in the slack before it), so a cold open still plays.
-            if (settings.autoSkipIntro && introAutoSkippedFor != idx && player.isPlaying) {
-                introKey()?.let { k -> vm.userState.value.intros[k] }?.takeIf { it.endMs > it.startMs }?.let { m ->
-                    val pos = player.currentPosition
-                    if (pos in (m.startMs - 1_000).coerceAtLeast(0)..(m.endMs - 3_000)) {
-                        introAutoSkippedFor = idx
-                        player.seekTo(m.endMs)
-                        toast = "Intro skipped"
-                    }
+            // Skip automatically (setting): once per episode, only once the intro itself starts (not in the
+            // slack before it), so a cold open still plays. Recaps too.
+            if (settings.autoSkipIntro && player.isPlaying) {
+                if (intro != null && introAutoSkippedFor != idx && here in (intro.first - 1_000).coerceAtLeast(0)..(intro.second - 3_000)) {
+                    introAutoSkippedFor = idx
+                    player.seekTo(intro.second)
+                    toast = "Intro skipped"
+                } else if (recap != null && recapAutoSkippedFor != idx && here in recap.startMs.coerceAtLeast(0)..(recap.endMs - 3_000)) {
+                    recapAutoSkippedFor = idx
+                    player.seekTo(recap.endMs)
+                    toast = "Recap skipped"
                 }
             }
             val pos = player.currentPosition
@@ -895,7 +922,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
             if (panel == null && upNextSeconds == null) {
                 Focusable(onClick = { player.seekTo(to) }, shape = RoundedCornerShape(8.dp), modifier = Modifier.align(Alignment.BottomEnd).padding(if (isTv) 48.dp else 24.dp)) { f ->
                     Text(
-                        "Skip Intro" + if (isTv) "  (OK)" else "",
+                        skipLabel + if (isTv) "  (OK)" else "",
                         color = if (f) Color.Black else Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.background(if (f) Color.White else Color(0xCC000000)).padding(horizontal = 20.dp, vertical = 12.dp),
                     )
