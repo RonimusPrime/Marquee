@@ -563,9 +563,9 @@ private fun KeptHome(vm: AppViewModel, tab: com.ronimus.marquee.data.HomeTab, co
             Modifier.fillMaxSize()
                 .onFocusChanged { hasFocus = it.hasFocus }
                 .focusRequester(homeFocus)
-                // If the poster can't be restored, don't fall back to the first child (the side rail): Home's own
-                // restore puts focus back on the remembered poster.
-                .focusRestorer { androidx.compose.ui.focus.FocusRequester.Cancel }
+                // Plain restorer: build 148 made a failed restore cancel instead of falling back, which also
+                // cancelled the first focus into Home, so the remote did nothing (looked frozen).
+                .focusRestorer()
                 .focusGroup(),
         ) {
             androidx.compose.runtime.CompositionLocalProvider(com.ronimus.marquee.ui.LocalHomeCovered provides covered) { HomeScreen(vm, tab) }

@@ -8,7 +8,8 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
-        Entry(148, listOf(
+        Entry(149, listOf(
+            "Fixed: build 148 could leave Home not responding to the remote.",
             "Fixed: the side menu jumped as if to open when you came back to Home.",
         )),
         Entry(147, listOf(
