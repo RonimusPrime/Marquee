@@ -8,7 +8,7 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
-        Entry(152, listOf(
+        Entry(153, listOf(
             "Fixed TV version navigation: Right from Play/Resume reaches Select Version, with a dedicated remote-friendly picker.",
             "Opening an alternate copy briefly no longer hides another copy with saved progress. Failed playback no longer saves an empty position.",
             "Removing from Continue Watching asks for confirmation; Restore to Continue brings dismissed titles back with their saved progress.",

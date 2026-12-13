@@ -28,6 +28,7 @@ import androidx.compose.ui.window.Dialog
 import com.ronimus.marquee.data.MediaTags
 import com.ronimus.marquee.model.UserState
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun VersionPickerDialog(vm: AppViewModel, prompt: AppViewModel.VersionPrompt, state: UserState) {
     val files = prompt.movie.allFiles
