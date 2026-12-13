@@ -1035,6 +1035,14 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                 },
                 statsOn = statsOn,
                 onStats = { statsOn = !statsOn; panel = null },
+                onDiagnosticReport = {
+                    val file = queue.getOrNull(player.currentMediaItemIndex)
+                    val lines = playbackInfoLines(player, stats, audioOut,
+                        if (file?.let { container.offline.localVideoUri(it.key) } != null) "Downloaded copy" else "Streaming source",
+                        file?.fileName.orEmpty(), file?.size ?: 0L, displayMode(activity))
+                    vm.saveProblemReport(("Marquee playback diagnostics\n" + lines.joinToString("\n")))
+                    panel = null
+                },
                 timeLeftOn = showTimeLeft,
                 onTimeLeft = { showTimeLeft = !showTimeLeft; vm.updateSettings { s -> s.copy(showTimeLeft = showTimeLeft) }; panel = null },
                 subStyle = SubStyle(subColor, subEdge, subPos, subFileStyles) { st ->
@@ -1173,6 +1181,7 @@ private fun OptionsPanel(
     onCredits: (Boolean) -> Unit,
     statsOn: Boolean,
     onStats: () -> Unit,
+    onDiagnosticReport: () -> Unit,
     timeLeftOn: Boolean,
     onTimeLeft: () -> Unit,
     subStyle: SubStyle,
@@ -1231,7 +1240,8 @@ private fun OptionsPanel(
                 }
                 OptionRow("Sleep timer", sleepLabel(tweaks)) { onNavigate(Panel.SLEEP) }
                 OptionRow("Time left", if (timeLeftOn) "Shown with the controls: time left and when it ends" else "Off", onClick = onTimeLeft)
-                OptionRow("Playback info", if (statsOn) "Shown: codecs, bitrate, buffer, dropped frames, display mode" else "Off", onClick = onStats)
+                OptionRow("Playback Doctor", if (statsOn) "Shown: codecs, bitrate, buffer, dropped frames and diagnostic hints" else "Show live diagnostics", onClick = onStats)
+                OptionRow("Save playback diagnostics", "Save current playback statistics to NAS", onClick = onDiagnosticReport)
                 OptionRow("Screenshot", "Saved to Pictures/Marquee", onClick = onScreenshot)
                 if (introKey != null) {
                     val mark = introMark
@@ -1684,7 +1694,7 @@ private fun PlaybackInfoOverlay(
     display: () -> android.view.Display.Mode?, modifier: Modifier,
 ) {
     var lines by remember { mutableStateOf(emptyList<String>()) }
-    LaunchedEffect(player) {
+    LaunchedEffect(player, audioOut, source, fileName, fileSize) {
         while (true) {
             lines = playbackInfoLines(player, stats, audioOut, source, fileName, fileSize, display())
             delay(1_000)
@@ -1703,7 +1713,7 @@ private fun playbackInfoLines(
     add(fileName.ifEmpty { "–" })
     val dur = player.duration.takeIf { it != C.TIME_UNSET && it > 0 }
     add("Source: $source" + (if (fileSize > 0) " · %.2f GB".format(fileSize / 1e9) else "") +
-        (if (fileSize > 0 && dur != null) " · avg ${mbps(fileSize * 8_000 / dur)}" else ""))
+        (com.ronimus.marquee.data.PlaybackDoctor.averageBitrate(fileSize, dur ?: 0L)?.let { " · avg ${mbps(it)}" } ?: ""))
     player.videoFormat?.let { v ->
         val hdr = when (v.colorInfo?.colorTransfer) {
             C.COLOR_TRANSFER_ST2084 -> " · HDR10 (PQ)"
@@ -1721,6 +1731,8 @@ private fun playbackInfoLines(
     }
     add("Buffer: %.1f s ahead".format(player.totalBufferedDuration / 1000.0) + " · read ${mbps(stats.lastReadBps)} · estimate ${mbps(stats.bandwidth)}")
     mode?.let { add("Display: ${it.physicalWidth}×${it.physicalHeight} @ %.3f Hz".format(it.refreshRate)) }
+    val average = com.ronimus.marquee.data.PlaybackDoctor.averageBitrate(fileSize, dur ?: 0L)
+    addAll(com.ronimus.marquee.data.PlaybackDoctor.hints(average, stats.bandwidth, player.totalBufferedDuration, stats.droppedFrames, player.playbackState == Player.STATE_BUFFERING, source.startsWith("NAS")).map { "Doctor: $it" })
 }
 
 /** The display's current mode; Activity.getDisplay needs API 30, so this uses the older call. */

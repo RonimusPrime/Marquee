@@ -8,6 +8,10 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(157, listOf(
+            "Edition comparison shows estimated average bitrate, source, highest resolution and smallest file without changing version selection.",
+            "Playback Doctor adds diagnostic hints to the live overlay and can save a playback report to the NAS.",
+        )),
         Entry(156, listOf(
             "Fixed TV Settings navigation: each section opens with its own scroll position and restores focus after the target row is composed.",
             "Returning to All settings restores the selected section.",

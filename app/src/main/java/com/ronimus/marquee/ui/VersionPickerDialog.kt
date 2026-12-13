@@ -34,15 +34,23 @@ fun VersionPickerDialog(vm: AppViewModel, prompt: AppViewModel.VersionPrompt, st
     val files = prompt.movie.allFiles
     val focus = remember(prompt) { List(files.size + 1) { FocusRequester() } }
     var labels by remember(prompt) { mutableStateOf(files.map(vm::cachedVersionLabel)) }
+    val highest = files.mapNotNull(vm::knownHeight).maxOrNull()
+    val smallest = files.filter { it.size > 0 }.minOfOrNull { it.size }
     Dialog(onDismissRequest = vm::dismissVersionPrompt) {
         Column(Modifier.ignoreHeldOk().width(460.dp).background(Color(0xFF1C1C1C), RoundedCornerShape(12.dp)).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Select version", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text("Select version · Compare editions", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             Text(prompt.movie.displayTitle, color = TextDim, fontSize = 14.sp)
             Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 files.forEachIndexed { i, file ->
                     val tags = (vm.cachedProbedTags(file) ?: MediaTags.parse(file.fileName)).take(5).joinToString(" · ")
-                    val size = "%.1f GiB".format(file.size / 1_073_741_824.0)
+                    val size = if (file.size > 0) "%.1f GiB".format(file.size / 1_073_741_824.0) else "Size unknown"
+                    val duration = prompt.movie.meta?.runtimeMin?.toLong()?.times(60_000L)
+                    val rate = com.ronimus.marquee.data.PlaybackDoctor.averageBitrate(file.size, duration ?: 0L)
+                    val badges = listOfNotNull(
+                        "Highest resolution".takeIf { highest != null && vm.knownHeight(file) == highest },
+                        "Smallest file".takeIf { smallest != null && file.size == smallest },
+                    ).joinToString(" · ")
                     val progress = state.progress[file.key]
                     val note = when {
                         prompt.fromStart -> "Start from beginning"
@@ -51,7 +59,7 @@ fun VersionPickerDialog(vm: AppViewModel, prompt: AppViewModel.VersionPrompt, st
                         else -> "Play from beginning"
                     }
                     SettingRow(labels.getOrElse(i) { vm.cachedVersionLabel(file) },
-                        listOf(tags, size, note, file.fileName).filter { it.isNotBlank() }.joinToString(" · "),
+                        listOf(tags, size, rate?.let { "Est. avg %.1f Mbit/s".format(it / 1_000_000.0) }.orEmpty(), badges, note, file.fileName, "${file.host}/${file.share}").filter { it.isNotBlank() }.joinToString(" · "),
                         Modifier.focusRequester(focus[i]).focusProperties {
                             up = if (i > 0) focus[i - 1] else FocusRequester.Cancel
                             down = focus[i + 1]
