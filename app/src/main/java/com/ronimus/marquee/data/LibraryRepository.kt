@@ -16,6 +16,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -96,6 +97,9 @@ class LibraryRepository(
         if (!scanLock.tryLock()) return@withContext
         try {
             runScan()
+        } catch (e: CancellationException) {
+            _scan.value = ScanState.Done(listOf("Scan cancelled"))
+            throw e
         } finally {
             scanLock.unlock()
         }
@@ -144,11 +148,15 @@ class LibraryRepository(
         val warnings = mutableListOf<String>()
         val files = mutableListOf<Pair<Source, VideoFile>>()
         val missing = mutableListOf<Source>()
+        val failedSourceIds = mutableSetOf<String>()
         for (src in sources) {
             progress(ScanState.Scanning("Reading ${src.label}", files.size))
             try {
                 walk(src, src.path.trim('/'), 0, files)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
+                failedSourceIds += src.id
                 Log.w(TAG, "scan failed for ${src.label}", e)
                 warnings += "${src.label}: ${e.message}"
                 if (generateSequence<Throwable>(e) { it.cause }.any { it is com.ronimus.marquee.smb.ShareMissingException }) missing += src
@@ -157,9 +165,10 @@ class LibraryRepository(
         _missingShares.value = missing
 
         val previous = _library.value
-        val failedSourceIds = sources.filter { s -> warnings.any { it.startsWith(s.label) } }.map { it.id }.toSet()
         var lib = try {
             assemble(files, previous, failedSourceIds)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "assemble failed", e)
             _scan.value = ScanState.Done(warnings + "Couldn't build the library: ${e.message}")
@@ -256,7 +265,7 @@ class LibraryRepository(
         val movedShows = showRemaps.values.map { it.show }
         val showIds = showRemaps.keys + movedShows.map { it.id }
         val shows = lib.shows.filterNot { it.id in showIds } + movedShows
-        return lib.copy(movies = movies, shows = shows)
+        return lib.copy(movies = movies.toList(), shows = shows.toList())
     }
 
     /** Artwork inherited by sub-folders, so "Show/poster.jpg" covers "Show/Season 1/…". */
@@ -389,7 +398,15 @@ class LibraryRepository(
         }
 
         if (failedSourceIds.isNotEmpty()) {
-            previous.movies.filter { it.file.sourceId in failedSourceIds && it.id !in movies }.forEach { movies[it.id] = it }
+            previous.movies.forEach { old ->
+                val current = movies[old.id]
+                val filesFromFailedSources = old.allFiles.filter { it.sourceId in failedSourceIds }
+                if (filesFromFailedSources.isNotEmpty()) {
+                    val all = (current?.allFiles.orEmpty() + filesFromFailedSources).distinctBy { it.key }
+                        .sortedWith(compareBy<VideoFile> { it.edition != null }.thenByDescending { it.size })
+                    movies[old.id] = (current ?: old).copy(file = all.first(), versions = all.drop(1))
+                }
+            }
             previous.shows.forEach { s ->
                 s.episodes.filter { it.file.sourceId in failedSourceIds }.forEach { e ->
                     showInfo.putIfAbsent(s.id, s.title to s.year)
@@ -419,16 +436,25 @@ class LibraryRepository(
                 progress(ScanState.Scanning("Fetching artwork & info", ++done, total))
                 val o = overrides[movies[i].id]
                 val hintId = if (o == null) exactTmdbId(movies[i].file, isTv = false) else null
-                val meta = runCatching {
+                val meta = try {
                     when {
                         hintId != null -> tmdb.movieById(hintId)
                         o == null -> tmdb.movie(movies[i].title, movies[i].year)
                         o.tmdbId > 0 -> tmdb.movieById(o.tmdbId)
                         else -> Meta(tmdbId = 0, tmdbTitle = o.title, year = o.year)
                     }
-                }.getOrElse { if (it is TmdbAuthException) throw it else null }
+                } catch (e: TmdbAuthException) {
+                    throw e
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "movie metadata lookup failed for ${movies[i].id}", e)
+                    if ("Some metadata lookups failed; they will retry on the next scan." !in warnings)
+                        warnings += "Some metadata lookups failed; they will retry on the next scan."
+                    continue
+                }
                 movies[i] = movies[i].copy(meta = (meta ?: Meta(tmdbId = 0)).withUserArt(o))
-                if (done % 25 == 0) publish(lib.copy(movies = movies, shows = shows))
+                if (done % 25 == 0) publish(lib.copy(movies = movies.toList(), shows = shows.toList()))
             }
             for (i in shows.indices) {
                 val s = shows[i]
@@ -473,7 +499,7 @@ class LibraryRepository(
                 runCatching { tmdb.extras(m, isShow = false) }
                     .onSuccess { movies[i] = movies[i].copy(meta = it.copy(userPoster = m.userPoster, userBackdrop = m.userBackdrop)) }
                     .onFailure { if (it is TmdbAuthException) throw it }
-                if ((n + 1) % 25 == 0) publish(lib.copy(movies = movies, shows = shows))
+                if ((n + 1) % 25 == 0) publish(lib.copy(movies = movies.toList(), shows = shows.toList()))
             }
             // Shows too: kids profiles need their TV rating, and Details reads cast and creator from here.
             val showDetails = shows.indices.filter { shows[it].meta?.let { m -> m.tmdbId > 0 && !m.extrasLoaded } == true }
@@ -488,7 +514,7 @@ class LibraryRepository(
             warnings += "TMDB rejected the API key; library kept without new posters."
         }
         if (total > 0) Log.i(TAG, "metadata pass touched $done of $total titles")
-        return lib.copy(movies = movies, shows = shows)
+        return lib.copy(movies = movies.toList(), shows = shows.toList())
     }
 
     private val nfoCache = HashMap<String, NfoParser.Hint?>()

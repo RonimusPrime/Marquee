@@ -169,13 +169,57 @@ class SmbPool(private val credentialsFor: (host: String) -> SmbCredentials) {
         writeOnce(host, share, path, bytes)
     }
 
-    private fun writeOnce(host: String, share: String, path: String, bytes: ByteArray) {
-        val disk = share(host, share)
+    private fun writeOnce(host: String, share: String, path: String, bytes: ByteArray) =
+        writeOnShare(share(host, share), path, bytes)
+
+    /**
+     * Cross-device read/modify/write for small shared records. An exclusive SMB open is released
+     * by the server when the connection closes, unlike a lock based on a file's existence.
+     * The lock file intentionally remains. Never reconnect/retry a write under a lost lock.
+     * Older app versions do not participate in this protocol.
+     */
+    fun updateRecord(host: String, shareName: String, path: String, transform: (ByteArray?) -> ByteArray?) {
+        val disk = liveShare(host, shareName)
         val target = toSmb(path)
+        ensureParent(disk, target)
+        val lockPath = "$target.lock"
+        for (attempt in 0..5) {
+            val handle = try {
+                disk.openFile(
+                    lockPath,
+                    EnumSet.of(AccessMask.GENERIC_READ, AccessMask.GENERIC_WRITE),
+                    EnumSet.of(FileAttributes.FILE_ATTRIBUTE_NORMAL),
+                    EnumSet.noneOf(SMB2ShareAccess::class.java),
+                    SMB2CreateDisposition.FILE_OPEN_IF,
+                    EnumSet.of(SMB2CreateOptions.FILE_NON_DIRECTORY_FILE),
+                )
+            } catch (e: com.hierynomus.mssmb2.SMBApiException) {
+                if (e.status != com.hierynomus.mserref.NtStatus.STATUS_SHARING_VIOLATION) throw e
+                if (attempt == 5) throw IOException("NAS state is busy on another device; retry later", e)
+                Thread.sleep(150L * (attempt + 1))
+                continue
+            }
+            handle.use {
+                val before = if (disk.fileExists(target)) disk.openFile(
+                    target, EnumSet.of(AccessMask.GENERIC_READ), null, SMB2ShareAccess.ALL,
+                    SMB2CreateDisposition.FILE_OPEN, EnumSet.of(SMB2CreateOptions.FILE_NON_DIRECTORY_FILE),
+                ).use { file -> file.inputStream.use { input -> input.readBytes() } } else null
+                transform(before)?.let { bytes -> writeOnShare(disk, path, bytes) }
+            }
+            return
+        }
+    }
+
+    private fun ensureParent(disk: DiskShare, target: String) {
         val dir = target.substringBeforeLast('\\', "")
         if (dir.isNotEmpty() && !disk.folderExists(dir)) {
             try { disk.mkdir(dir) } catch (e: Exception) { if (!disk.folderExists(dir)) throw e }
         }
+    }
+
+    private fun writeOnShare(disk: DiskShare, path: String, bytes: ByteArray) {
+        val target = toSmb(path)
+        ensureParent(disk, target)
         val tmp = "$target.${java.util.UUID.randomUUID()}.tmp"
         try {
             disk.openFile(

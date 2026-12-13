@@ -8,6 +8,11 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(154, listOf(
+            "NAS state updates coordinate across updated devices, reducing simultaneous sync conflicts.",
+            "Library scans retain alternate movie versions when a source is unavailable; failed movie metadata requests retry on later scans.",
+            "Offline downloads check source size, modification time when available, and final file length before completion.",
+        )),
         Entry(153, listOf(
             "Fixed TV version navigation: Right from Play/Resume reaches Select Version, with a dedicated remote-friendly picker.",
             "Opening an alternate copy briefly no longer hides another copy with saved progress. Failed playback no longer saves an empty position.",

@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CancellationException
 import java.io.File
 
 /**
@@ -49,17 +51,22 @@ class UserStateStore(
         if (id == profileId) return
         pendingSync?.cancel()
         syncNow()
-        syncLock.withLock {
-            local.write(_state.value)
-            profileId = id
-            local = localFile(id)
-            _state.value = local.read() ?: UserState()
+        withContext(Dispatchers.IO) {
+            syncLock.withLock {
+                localWriteLock.withLock {
+                    local.write(_state.value)
+                    profileId = id
+                    local = localFile(id)
+                    _state.value = local.read() ?: UserState()
+                }
+            }
         }
         scope.launch(Dispatchers.IO) { syncNow() }
     }
     val state: StateFlow<UserState> = _state.asStateFlow()
 
     private val syncLock = Mutex()
+    private val localWriteLock = Mutex()
     private var pendingSync: Job? = null
     private val _lastSyncError = MutableStateFlow<String?>(null)
     val lastSyncError: StateFlow<String?> = _lastSyncError.asStateFlow()
@@ -208,13 +215,23 @@ class UserStateStore(
                 val target = s.sources.firstOrNull { it.type == com.ronimus.marquee.model.SourceType.SMB }
                 for (id in others) {
                     runCatching {
-                        val file = localFile(id)
-                        file.read()?.let { file.write(f(it)) }
                         val path = remotePath(id)
-                        if (s.syncViaNas && target != null && pool.exists(target.host, target.share, path)) {
-                            val remote = JsonFile.JSON.decodeFromString(UserState.serializer(), pool.readAll(target.host, target.share, path).decodeToString())
-                            pool.writeAtomically(target.host, target.share, path,
-                                JsonFile.JSON.encodeToString(UserState.serializer(), f(remote)).encodeToByteArray())
+                        localWriteLock.withLock {
+                            if (id == profileId) {
+                                _state.update(f)
+                                local.write(_state.value)
+                            } else {
+                                val file = localFile(id)
+                                file.read()?.let { file.write(f(it)) }
+                            }
+                        }
+                        if (s.syncViaNas && target != null) {
+                            pool.updateRecord(target.host, target.share, path) { bytes ->
+                                bytes?.let {
+                                    val remote = JsonFile.JSON.decodeFromString(UserState.serializer(), it.decodeToString())
+                                    JsonFile.JSON.encodeToString(UserState.serializer(), f(remote)).encodeToByteArray()
+                                }
+                            }
                         }
                     }.onFailure { Log.w(TAG, "couldn't move progress for profile $id", it) }
                 }
@@ -226,7 +243,11 @@ class UserStateStore(
         _state.update(f)
         val file = local
         // Write the latest state, but never into a profile we've since switched away from.
-        scope.launch(Dispatchers.IO) { if (local === file) file.write(_state.value) }
+        scope.launch(Dispatchers.IO) {
+            localWriteLock.withLock {
+                if (local === file) file.write(_state.value)
+            }
+        }
         scheduleSync()
     }
 
@@ -239,31 +260,30 @@ class UserStateStore(
         }
     }
 
-    suspend fun syncNow() = syncLock.withLock {
+    suspend fun syncNow() = withContext(Dispatchers.IO) { syncLock.withLock {
         val s = settings.current
         val remotePath = remotePath(profileId)
         val target = s.sources.firstOrNull { it.type == com.ronimus.marquee.model.SourceType.SMB }
         if (!s.syncViaNas || target == null) return@withLock
         try {
-            val remote = if (pool.exists(target.host, target.share, remotePath)) {
-                // Never overwrite a remote state file we could not successfully read or decode.
-                JsonFile.JSON.decodeFromString(UserState.serializer(), pool.readAll(target.host, target.share, remotePath).decodeToString())
-            } else null
-            val merged = if (remote == null) _state.value else StateMerge.merge(_state.value, remote)
-            // Merge again with the live value: changes made while we were reading must not be lost.
-            _state.update { StateMerge.merge(it, merged) }
-            local.write(_state.value)
-            if (_state.value != remote) {
-                val bytes = JsonFile.JSON.encodeToString(UserState.serializer(), _state.value).encodeToByteArray()
-                pool.writeAtomically(target.host, target.share, remotePath, bytes)
+            pool.updateRecord(target.host, target.share, remotePath) { bytes ->
+                // Never replace a remote document we cannot decode.
+                val remote = bytes?.let { JsonFile.JSON.decodeFromString(UserState.serializer(), it.decodeToString()) }
+                if (remote != null) _state.update { StateMerge.merge(it, remote) }
+                val snapshot = _state.value
+                if (snapshot == remote) null
+                else JsonFile.JSON.encodeToString(UserState.serializer(), snapshot).encodeToByteArray()
             }
+            localWriteLock.withLock { local.write(_state.value) }
             _lastSyncError.value = null
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             // Read-only share or NAS offline: progress is still kept locally.
             Log.w(TAG, "NAS sync failed", e)
             _lastSyncError.value = e.message ?: e.javaClass.simpleName
         }
-    }
+    } }
 
     companion object {
         private const val TAG = "UserStateStore"

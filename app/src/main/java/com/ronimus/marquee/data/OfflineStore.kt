@@ -19,6 +19,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import java.io.File
@@ -71,6 +73,7 @@ class OfflineStore(
         val part: String = "",
         /** File name the finished video gets. */
         val fileName: String = "",
+        val sourceModifiedMs: Long = 0,
     )
 
     /** A running or failed download: how far it got, and why it stopped if it did. */
@@ -79,6 +82,7 @@ class OfflineStore(
     private val resolver: ContentResolver = context.contentResolver
     private val root: File = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: File(context.filesDir, "offline")
     private val store = JsonFile(File(context.filesDir, "offline.json"), ListSerializer(Item.serializer()))
+    private val persistLock = Mutex()
     private val _items = MutableStateFlow(store.read().orEmpty().associateBy { it.key })
     val items: StateFlow<Map<String, Item>> = _items.asStateFlow()
     private val _status = MutableStateFlow<Map<String, Status>>(emptyMap())
@@ -168,13 +172,13 @@ class OfflineStore(
                 val dir = File(root, hash(f.key)).apply { mkdirs() }
                 Item(
                     key = f.key, titleId = titleId, label = label, size = f.size, video = File(dir, name).path,
-                    addedMs = System.currentTimeMillis(), host = f.host, share = f.share, path = f.path,
+                    addedMs = System.currentTimeMillis(), host = f.host, share = f.share, path = f.path, sourceModifiedMs = f.modifiedMs,
                     subtitlePaths = f.subtitles, fileName = name, dir = dir.path,
                 )
             } else Item(
                 // The folder and file are made by the worker (it does the I/O), named after the title.
                 key = f.key, titleId = titleId, label = label, size = f.size, video = "",
-                addedMs = System.currentTimeMillis(), host = f.host, share = f.share, path = f.path,
+                addedMs = System.currentTimeMillis(), host = f.host, share = f.share, path = f.path, sourceModifiedMs = f.modifiedMs,
                 subtitlePaths = f.subtitles, tree = tree, fileName = name,
             )
         }
@@ -237,12 +241,16 @@ class OfflineStore(
         while (true) {
             try {
                 val have = lengthOf(partOf(item))
+                verifySource(item, have)
                 val free = freeAt(item.tree)
                 val needed = item.size - have + RESERVE
                 if (free != null && free < needed) {
                     throw IllegalStateException("Not enough space: needs %.1f GB free, the download folder has %.1f GB".format(needed / 1e9, free / 1e9))
                 }
                 copyVideo(item, have)
+                if (_items.value[item.key] == null) return
+                verifySource(item, lengthOf(partOf(item)))
+                check(lengthOf(partOf(item)) == item.size) { "Incomplete download; retry before playing" }
                 break
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -286,8 +294,16 @@ class OfflineStore(
         return ready
     }
 
+    private fun verifySource(item: Item, partialBytes: Long) {
+        val entry = fs.list(item.host, item.share, item.path.substringBeforeLast('/', ""))
+            .firstOrNull { !it.isDirectory && it.name == item.path.substringAfterLast('/') }
+            ?: throw java.io.IOException("Download source no longer exists")
+        DownloadIntegrity.validate(item.size, item.sourceModifiedMs, entry.size, entry.modifiedMs, partialBytes)
+    }
+
     private suspend fun copyVideo(item: Item, from: Long) {
         fs.open(item.host, item.share, item.path).use { src ->
+            check(src.size == item.size) { "Source size changed; remove this download and queue it again" }
             openForWrite(partOf(item)).use { out ->
                 out.channel.position(from)
                 val buf = ByteArray(CHUNK)
@@ -307,6 +323,7 @@ class OfflineStore(
                         _status.update { it + (item.key to Status(f)) }
                     }
                 }
+                out.channel.force(true)
             }
         }
     }
@@ -317,7 +334,7 @@ class OfflineStore(
         if (part.startsWith("content://")) {
             // The provider may give the renamed document a new URI.
             val renamed = DocumentsContract.renameDocument(resolver, Uri.parse(part), item.fileName)
-            return (renamed ?: Uri.parse(part)).toString()
+            return (renamed ?: throw IllegalStateException("Could not finalize the downloaded file")).toString()
         }
         val target = File(item.video)
         if (!File(part).renameTo(target)) throw IllegalStateException("Couldn't finish ${target.name}")
@@ -374,8 +391,9 @@ class OfflineStore(
         if (item.size <= 0) 0f else (lengthOf(partOf(item)).toFloat() / item.size).coerceIn(0f, 1f)
 
     private fun persist() {
-        val snapshot = _items.value.values.toList()
-        scope.launch(Dispatchers.IO) { store.write(snapshot) }
+        scope.launch(Dispatchers.IO) {
+            persistLock.withLock { store.write(_items.value.values.toList()) }
+        }
     }
 
     companion object {
