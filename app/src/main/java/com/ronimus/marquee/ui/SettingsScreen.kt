@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,6 +29,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -34,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -102,15 +107,25 @@ fun SettingsScreen(vm: AppViewModel) {
     var traktIdDraft by remember { mutableStateOf("") }
     val context = LocalContext.current
     val installed = remember { ExternalPlayers.installed(context) }
-    val first = remember { FocusRequester() }
     val onTv = LocalIsTv.current
     // Settings opens on a list of sections; picking one shows just that section. Back returns to the list.
     var section by remember { mutableStateOf<String?>(null) }
     var lastSection by remember { mutableStateOf<String?>(null) }
+    var lastSectionIndex by remember { mutableStateOf(2) }
     androidx.activity.compose.BackHandler(enabled = section != null) { section = null }
 
+    // A different section is a different list. Reusing the root list's scroll anchor
+    // can leave the initial focus target uncomposed, with no remote focus at all.
+    key(section) {
+    val first = remember { FocusRequester() }
+    val initialIndex = if (section == null) lastSectionIndex else 0
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
+    var listHasFocus by remember { mutableStateOf(false) }
     LazyColumn(
-        Modifier.fillMaxSize().background(Surface).statusBarsPadding(),
+        Modifier.fillMaxSize().background(Surface).statusBarsPadding()
+            .onFocusChanged { listHasFocus = it.hasFocus }
+            .focusGroup(),
+        state = listState,
         contentPadding = if (LocalIsTv.current) PaddingValues(horizontal = TV_SAFE_H, vertical = TV_SAFE_V) else PaddingValues(horizontal = 32.dp, vertical = 24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -121,7 +136,11 @@ fun SettingsScreen(vm: AppViewModel) {
         if (section == null) item(key = "help") {
             SettingRow("Help", "How everything works, what the remote buttons do, and fixes for common problems") { vm.navigate(Screen.Help) }
         }
-        with(SettingsGate(this, section, lastSection, first) { lastSection = it; section = it }) {
+        with(SettingsGate(this, section, lastSection, first) { name, index ->
+            lastSection = name
+            lastSectionIndex = index
+            section = name
+        }) {
 
         section("Media folders")
         settings.sources.forEachIndexed { i, src ->
@@ -518,7 +537,21 @@ fun SettingsScreen(vm: AppViewModel) {
         item { SettingRow("Marquee ${BuildConfig.VERSION_NAME}", "Installed players: " + (installed.joinToString { it.label }.ifEmpty { "none" })) {} }
         }
     }
-    LaunchedEffect(section) { kotlinx.coroutines.delay(30); runCatching { first.requestFocus() } }
+    LaunchedEffect(Unit) {
+        // Scroll first so LazyColumn has actually composed the row that owns the requester.
+        // Retry across layout frames rather than dropping the only focus request on failure.
+        val target = if (section == null) initialIndex else 1
+        listState.scrollToItem(initialIndex)
+        repeat(8) {
+            withFrameNanos { }
+            if (listHasFocus) return@LaunchedEffect
+            if (listState.layoutInfo.visibleItemsInfo.any { it.index == target }) {
+                runCatching { first.requestFocus() }
+            }
+            kotlinx.coroutines.delay(50)
+        }
+    }
+    }
 
     val traktState by vm.trakt.state.collectAsState()
     (traktState as? com.ronimus.marquee.data.TraktState.Activating)?.let { a ->
@@ -1045,7 +1078,7 @@ private class SettingsGate(
     private val open: String?,
     private val focusOn: String?,
     private val first: FocusRequester,
-    private val onOpen: (String) -> Unit,
+    private val onOpen: (String, Int) -> Unit,
 ) : androidx.compose.foundation.lazy.LazyListScope by real {
     private var current: String? = null
     private var listed = 0
@@ -1054,11 +1087,12 @@ private class SettingsGate(
         current = name
         if (open == null) {
             val focus = name == focusOn || (focusOn == null && listed == 0)
+            val index = listed + 2 // TopNav and Help precede the section rows.
             listed++
             val requester = first
             val open = onOpen
             real.item(key = "section:$name") {
-                SettingRow(name, SECTION_HINTS[name] ?: "", if (focus) Modifier.focusRequester(requester) else Modifier) { open(name) }
+                SettingRow(name, SECTION_HINTS[name] ?: "", if (focus) Modifier.focusRequester(requester) else Modifier) { open(name, index) }
             }
         } else if (open == name) real.item(key = "header:$name") { Header(name) }
     }

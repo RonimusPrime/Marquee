@@ -265,14 +265,17 @@ fun ProgressBar(fraction: Float, modifier: Modifier = Modifier) {
 
 @Composable
 fun ActionButton(text: String, icon: ImageVector?, onClick: () -> Unit, primary: Boolean = false, modifier: Modifier = Modifier) {
+    // On TV, white is reserved for actual remote focus, not the default action.
+    val isTv = LocalIsTv.current
     Focusable(onClick = onClick, shape = RoundedCornerShape(6.dp), focusScale = 1.04f, modifier = modifier) { focused ->
+        val highlighted = focused || (primary && !isTv)
         Row(
             Modifier
-                .background(if (primary || focused) Color.White else Color(0x33FFFFFF))
+                .background(if (highlighted) Color.White else Color(0x33FFFFFF))
                 .padding(horizontal = 18.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val fg = if (primary || focused) Color.Black else Color.White
+            val fg = if (highlighted) Color.Black else Color.White
             if (icon != null) {
                 Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))

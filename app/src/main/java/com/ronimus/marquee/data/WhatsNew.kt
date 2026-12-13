@@ -8,6 +8,11 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(156, listOf(
+            "Fixed TV Settings navigation: each section opens with its own scroll position and restores focus after the target row is composed.",
+            "Returning to All settings restores the selected section.",
+            "TV action buttons highlight only when focused; Play and Resume no longer look selected while navigating other buttons.",
+        )),
         Entry(155, listOf(
             "Automatic NAS scans reuse unchanged source listings; manual scans still reconcile the complete library.",
             "Playback takes priority over automatic scans, downloads and artwork warming; network retries no longer block the UI.",
