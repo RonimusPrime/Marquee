@@ -8,6 +8,10 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(164, listOf(
+            "Viewing progress, collections, intro marks, history and Wanted list synchronization now resolve equal timestamps consistently across devices.",
+            "Added regression tests for synchronization convergence and preservation of collection removal records.",
+        )),
         Entry(163, listOf(
             "Update downloads validate their source, respect cancellation and clean temporary APKs and failed installer sessions.",
             "NAS trash restoration validates batch IDs and configured media roots; local trash moves and restoration are serialized.",

@@ -9,23 +9,27 @@ object StateMerge {
         progress = mergeMaps(a.progress, b.progress) { x, y ->
             when {
                 y.updatedMs != x.updatedMs -> if (y.updatedMs > x.updatedMs) y else x
-                else -> if (y.positionMs > x.positionMs) y else x // deterministic tie-break
+                else -> maxOf(x, y, compareBy<com.ronimus.marquee.model.Progress> { it.watched }.thenBy { it.positionMs }.thenBy { it.durationMs })
             }
         },
         favorites = mergeMaps(a.favorites, b.favorites, ::pickFlag),
         hidden = mergeMaps(a.hidden, b.hidden, ::pickFlag),
-        collections = mergeMaps(a.collections, b.collections) { x, y -> if (y.updatedMs > x.updatedMs) y else x },
-        intros = mergeMaps(a.intros, b.intros) { x, y -> if (y.updatedMs > x.updatedMs) y else x },
+        collections = mergeMaps(a.collections, b.collections) { x, y ->
+            maxOf(x, y, compareBy<com.ronimus.marquee.model.CustomCollection> { it.updatedMs }.thenBy { it.deleted }.thenBy { JsonFile.JSON.encodeToString(com.ronimus.marquee.model.CustomCollection.serializer(), it) })
+        },
+        intros = mergeMaps(a.intros, b.intros) { x, y ->
+            maxOf(x, y, compareBy<com.ronimus.marquee.model.IntroMark> { it.updatedMs }.thenBy { it.startMs }.thenBy { it.endMs })
+        },
         dismissed = mergeMaps(a.dismissed, b.dismissed, ::pickFlag),
         // A removal wins over the entry it removes; otherwise the later edit (e.g. a file moved).
         history = mergeMaps(a.history, b.history) { x, y ->
             when {
                 x.deleted != y.deleted -> if (x.deleted) x else y
-                else -> if (y.updatedMs > x.updatedMs) y else x
+                else -> maxOf(x, y, compareBy<com.ronimus.marquee.model.Watch> { it.updatedMs }.thenBy { it.finishedMs }.thenBy { it.durationMs }.thenBy { it.fileKey })
             }
         },
         wanted = mergeMaps(a.wanted, b.wanted) { x, y ->
-            if (y.updatedMs != x.updatedMs) (if (y.updatedMs > x.updatedMs) y else x) else if (y.on) y else x
+            maxOf(x, y, compareBy<com.ronimus.marquee.model.Wanted> { it.updatedMs }.thenBy { it.on }.thenBy { JsonFile.JSON.encodeToString(com.ronimus.marquee.model.Wanted.serializer(), it) })
         },
     )
 
