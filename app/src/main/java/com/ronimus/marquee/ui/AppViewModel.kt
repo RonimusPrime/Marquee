@@ -2101,6 +2101,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     data class VersionPrompt(val movie: Movie, val fromStart: Boolean, val option: PlayerOption?)
     private val _versionPrompt = MutableStateFlow<VersionPrompt?>(null)
     val versionPrompt: StateFlow<VersionPrompt?> = _versionPrompt.asStateFlow()
+    /** Explicit selection must be available even when a movie has saved resume progress. */
+    fun selectVersion(movie: Movie) {
+        val current = library.value.find(movie.id) as? Movie ?: return
+        if (current.versions.isNotEmpty()) _versionPrompt.value = VersionPrompt(current, false, null)
+    }
     fun dismissVersionPrompt() { _versionPrompt.value = null }
 
     fun start(request: PlayRequest, option: PlayerOption, reason: String?, remember: Boolean = false) {

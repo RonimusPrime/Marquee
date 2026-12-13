@@ -8,6 +8,10 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(151, listOf(
+            "Fixed: movie version badges are selectable, and Select Version is always available beside Play or Resume.",
+            "Version picker has visible remote focus, file details and separate resume progress for each copy.",
+        )),
         Entry(150, listOf(
             "Public release updates no longer need a GitHub token; APK package, version and size are checked.",
             "New NAS configuration backups require encryption. Existing backups can still be restored.",

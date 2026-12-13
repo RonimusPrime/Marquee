@@ -446,14 +446,21 @@ private fun Badges(vm: AppViewModel, title: Title) {
     var read by remember(title.id) { mutableStateOf(file?.let { vm.cachedProbedTags(it) }) }
     if (file != null && read == null && file.host != com.ronimus.marquee.smb.LocalFs.HOST) LaunchedEffect(title.id) { read = runCatching { vm.probedTags(file) }.getOrNull() }
     val tags = read?.takeIf { it.isNotEmpty() } ?: file?.let { MediaTags.parse(it.fileName) }.orEmpty()
-    // Several versions: name them all, so it's clear Play will ask.
+    // Make the available versions directly selectable, including when Resume skips the picker.
     val movie = (title as? Movie)?.takeIf { it.versions.isNotEmpty() }
     var probed by remember(title.id) { mutableStateOf<List<String>?>(null) }
     if (movie != null) LaunchedEffect(title.id) { probed = runCatching { vm.versionLabels(movie) }.getOrNull() }
     val versions = probed ?: movie?.allFiles?.map { vm.cachedVersionLabel(it) }.orEmpty()
     if (tags.isEmpty() && versions.isEmpty()) return
     Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (versions.isNotEmpty()) Chip("${versions.size} versions: ${versions.joinToString(", ")}", outlined = true)
+        if (movie != null && versions.isNotEmpty()) {
+            Focusable(onClick = { vm.selectVersion(movie) }, shape = RoundedCornerShape(5.dp), focusScale = 1.02f) { focused ->
+                Text("${versions.size} versions: ${versions.joinToString(", ")}  ›",
+                    color = if (focused) Color.Black else Color.White,
+                    fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
+                    modifier = Modifier.background(if (focused) Color.White else Color(0x33FFFFFF)).padding(horizontal = 7.dp, vertical = 2.dp))
+            }
+        }
         tags.forEach { Chip(it, outlined = false) }
     }
 }
@@ -502,6 +509,9 @@ private fun ActionStrip(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item { ActionButton(resumeLabel, Icons.Filled.PlayArrow, { vm.play(title) }, primary = true, modifier = Modifier.focusRequester(playFocus)) }
+        if (title is Movie && title.versions.isNotEmpty()) item {
+            ActionButton("Select Version", null, { vm.selectVersion(title) })
+        }
         if (target.startMs > 0) item { ActionButton("Start over", Icons.Filled.Refresh, { vm.play(title, fromStart = true) }) }
         if (target.startMs > 0) item {
             ActionButton("Remove from Continue", null, {

@@ -255,28 +255,34 @@ class MainActivity : ComponentActivity() {
                             onDismissRequest = { vm.dismissVersionPrompt() },
                             title = { Text("Which version?") },
                             text = {
-                                androidx.compose.foundation.layout.Column {
+                                var labels by remember(vp.movie) { mutableStateOf(vp.movie.allFiles.map { vm.cachedVersionLabel(it) }) }
+                                LaunchedEffect(vp.movie) {
+                                    labels = vm.versionLabels(vp.movie)
+                                }
+                                Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     vp.movie.allFiles.forEachIndexed { i, f ->
-                                        val tags = com.ronimus.marquee.data.MediaTags.parse(f.fileName).take(4).joinToString(" · ")
-                                        val gb = "%.1f GB".format(f.size / 1_073_741_824.0)
-                                        val p = userState.progress[f.key]
-                                        val note = when { p?.watched == true -> " · watched"; p?.inProgress == true -> " · ${(p.fraction * 100).toInt()}% watched"; else -> "" }
-                                        TextButton(
-                                            onClick = { vm.play(vp.movie, fromStart = vp.fromStart, option = vp.option, version = f) },
-                                            modifier = (if (i == 0) Modifier.focusRequester(first) else Modifier).fillMaxWidth(),
-                                        ) {
-                                            androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth()) {
-                                                Text(vm.cachedVersionLabel(f))
-                                                Text(listOf(tags, gb).filter { it.isNotBlank() }.joinToString(" · ") + note, fontSize = 12.sp, color = Color.Gray)
-                                            }
+                                        val tags = (vm.cachedProbedTags(f) ?: com.ronimus.marquee.data.MediaTags.parse(f.fileName)).take(5).joinToString(" · ")
+                                        val gb = "%.1f GiB".format(f.size / 1_073_741_824.0)
+                                        val progress = userState.progress[f.key]
+                                        val note = when {
+                                            vp.fromStart -> "Start from beginning"
+                                            progress?.inProgress == true -> "Resume · ${(progress.fraction * 100).toInt()}% watched"
+                                            progress?.watched == true -> "Play again · watched"
+                                            else -> "Play from beginning"
                                         }
+                                        com.ronimus.marquee.ui.SettingRow(
+                                            labels.getOrElse(i) { vm.cachedVersionLabel(f) },
+                                            listOf(tags, gb, note, f.fileName).filter { it.isNotBlank() }.joinToString(" · "),
+                                            modifier = if (i == 0) Modifier.focusRequester(first) else Modifier,
+                                        ) { vm.play(vp.movie, fromStart = vp.fromStart, option = vp.option, version = f) }
                                     }
+                                    // Request focus inside the dialog's own composition, once its window is attached.
+                                    LaunchedEffect(vp) { kotlinx.coroutines.delay(80); runCatching { first.requestFocus() } }
                                 }
                             },
                             confirmButton = {},
                             dismissButton = { TextButton(onClick = { vm.dismissVersionPrompt() }) { Text("Cancel") } },
                         )
-                        LaunchedEffect(vp) { runCatching { first.requestFocus() } }
                     }
                     val message by vm.message.collectAsState()
 
