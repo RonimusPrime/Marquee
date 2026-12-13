@@ -256,6 +256,10 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
     }
 
     val playerScope = androidx.compose.runtime.rememberCoroutineScope()
+    DisposableEffect(player) {
+        container.playbackActive.value = true
+        onDispose { container.playbackActive.value = false }
+    }
 
     // Scrubbing (Left/Right with the controls hidden): presses move a preview marker with a thumbnail;
     // the seek happens ~0.8 s after the last press, or at once on OK. A run of presses speeds up.
@@ -775,6 +779,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
         activity.keyInterceptor = handler@{ event ->
             // Back/Stop always leave the player in one press (the Options panel handles its own Back).
             // While scrubbing, Back cancels the preview and OK jumps to it.
+            if (ioError != null) return@handler false // The retry dialog owns its remote keys.
             if (scrubTarget != null && event.keyCode == KeyEvent.KEYCODE_BACK) {
                 if (event.action == KeyEvent.ACTION_UP) { scrubCommit?.cancel(); scrubTarget = null }
                 return@handler true
@@ -1047,14 +1052,21 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                 confirmButton = {
                     TextButton(onClick = {
                         ioError = null
-                        container.smb.invalidate(queue[player.currentMediaItemIndex].host)
-                        val pos = player.currentPosition
-                        player.prepare()
-                        player.seekTo(pos)
-                        player.play()
+                        val idx = player.currentMediaItemIndex.coerceIn(0, queue.lastIndex)
+                        val pos = player.currentPosition.coerceAtLeast(0L)
+                        playerScope.launch {
+                            // Reconnecting can take seconds; never block the TV UI thread.
+                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                if (queue[idx].host != com.ronimus.marquee.smb.LocalFs.HOST)
+                                    container.smb.invalidate(queue[idx].host)
+                            }
+                            player.seekTo(idx, pos)
+                            player.prepare()
+                            player.play()
+                        }
                     }) { Text("Retry") }
                 },
-                dismissButton = { TextButton(onClick = { ioError = null; vm.back() }) { Text("Exit") } },
+                dismissButton = { TextButton(onClick = { ioError = null; exitPlayer() }) { Text("Exit") } },
             )
         }
     }

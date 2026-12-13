@@ -37,16 +37,50 @@ class AppContainer(app: Application) {
     val remote = com.ronimus.marquee.data.RemoteLink(app, settings, scope)
 
     /** Rescans about a minute and a half after the NAS last reported a change (copies report many). */
-    val watcher = com.ronimus.marquee.smb.FolderWatcher(scope, settings::credentialsFor) { rescanSoon() }
+    val playbackActive = kotlinx.coroutines.flow.MutableStateFlow(false)
+    private val changeLock = Any()
+    private val dirtySources = mutableSetOf<String>()
+    private var fullScanRequested = false
+    private var lastChange = 0L
     private var pendingRescan: kotlinx.coroutines.Job? = null
-    @Synchronized
-    fun rescanSoon() {
-        pendingRescan?.cancel()
-        pendingRescan = scope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            kotlinx.coroutines.delay(90_000)
-            // A scan already under way may have started before the change: wait for it, then scan again.
-            while (library.isScanning) kotlinx.coroutines.delay(5_000)
-            runCatching { library.scan(); userState.syncNow() }.onFailure { android.util.Log.w("Marquee", "rescan after NAS change failed", it) }
+    val watcher = com.ronimus.marquee.smb.FolderWatcher(scope, settings::credentialsFor) { rescanSoon(it.id) }
+    fun rescanSoon(sourceId: String? = null) {
+        synchronized(changeLock) {
+            if (sourceId == null) fullScanRequested = true else dirtySources += sourceId
+            lastChange = android.os.SystemClock.elapsedRealtime()
+            if (pendingRescan?.isActive == true) return
+            pendingRescan = scope.launch(Dispatchers.IO) {
+                while (true) {
+                    val wait = synchronized(changeLock) {
+                        (90_000L - (android.os.SystemClock.elapsedRealtime() - lastChange)).coerceAtLeast(0L)
+                    }
+                    if (wait > 0) { kotlinx.coroutines.delay(wait); continue }
+                    if (playbackActive.value || library.isScanning) { kotlinx.coroutines.delay(5_000); continue }
+                    val batch = synchronized(changeLock) {
+                        if (android.os.SystemClock.elapsedRealtime() - lastChange < 90_000L) null
+                        else {
+                            val ids = if (fullScanRequested) emptySet() else dirtySources.toSet()
+                            dirtySources.clear()
+                            fullScanRequested = false
+                            ids
+                        }
+                    } ?: continue
+                    try {
+                        library.scan(batch.takeIf { it.isNotEmpty() })
+                        userState.syncNow()
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        android.util.Log.w("Marquee", "rescan after NAS change failed", e)
+                    }
+                    synchronized(changeLock) {
+                        if (dirtySources.isEmpty() && !fullScanRequested) {
+                            pendingRescan = null
+                            return@launch
+                        }
+                    }
+                }
+            }
         }
     }
     val offline = com.ronimus.marquee.data.OfflineStore(app, fs, scope) { settings.current.downloadFolder.ifEmpty { null } }

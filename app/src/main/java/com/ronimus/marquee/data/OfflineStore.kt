@@ -46,6 +46,7 @@ class OfflineStore(
     private val context: Context,
     private val fs: MediaFs,
     private val scope: CoroutineScope,
+    private val playbackActive: () -> Boolean = { false },
     /** The chosen folder (tree URI) for new downloads, or null for private storage. Read per download. */
     private val folderFor: () -> String?,
 ) {
@@ -311,6 +312,10 @@ class OfflineStore(
                 var lastReport = 0f
                 while (pos < src.size) {
                     coroutineContext.ensureActive()
+                    while (playbackActive()) {
+                        if (_items.value[item.key] == null) return
+                        delay(1_000)
+                    }
                     if (_items.value[item.key] == null) return // removed
                     val n = src.read(buf, pos, 0, minOf(CHUNK.toLong(), src.size - pos).toInt())
                     if (n <= 0) throw java.io.IOException("NAS stopped sending data at $pos of ${src.size}")

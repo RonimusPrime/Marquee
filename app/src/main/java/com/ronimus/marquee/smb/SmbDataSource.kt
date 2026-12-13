@@ -46,7 +46,8 @@ class SmbDataSource(private val pool: SmbPool) : BaseDataSource(/* isNetwork = *
     private var uri: Uri? = null
     private var position = 0L
     private var bytesRemaining = 0L
-    private val buffer = ByteArray(BUFFER)
+    // Allocate only for an actual SMB read, not local/USB/content playback or an unused factory.
+    private var buffer: ByteArray? = null
     private var bufferStart = 0L
     private var bufferLength = 0
     private var opened = false
@@ -63,12 +64,17 @@ class SmbDataSource(private val pool: SmbPool) : BaseDataSource(/* isNetwork = *
             throw DataSourceException(e, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)
         }
         file = f
-        val size = pool.size(f)
+        val size = try { pool.size(f) } catch (e: Exception) {
+            close()
+            throw DataSourceException(e, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)
+        }
         if (dataSpec.position > size) {
+            close()
             throw DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
         }
         position = dataSpec.position
-        bytesRemaining = if (dataSpec.length != C.LENGTH_UNSET.toLong()) dataSpec.length else size - position
+        // A bounded request must not read beyond the actual source.
+        bytesRemaining = if (dataSpec.length != C.LENGTH_UNSET.toLong()) minOf(dataSpec.length, size - position) else size - position
         bufferLength = 0
         opened = true
         transferStarted(dataSpec)
@@ -87,7 +93,7 @@ class SmbDataSource(private val pool: SmbPool) : BaseDataSource(/* isNetwork = *
         }
         val from = (position - bufferStart).toInt()
         val n = minOf(length.toLong(), (bufferLength - from).toLong(), bytesRemaining).toInt()
-        System.arraycopy(buffer, from, target, offset, n)
+        System.arraycopy(checkNotNull(buffer), from, target, offset, n)
         position += n
         bytesRemaining -= n
         bytesTransferred(n)
@@ -95,12 +101,13 @@ class SmbDataSource(private val pool: SmbPool) : BaseDataSource(/* isNetwork = *
     }
 
     private fun fill(f: File, at: Long): Int {
-        val want = minOf(BUFFER.toLong(), bytesRemaining).toInt()
+        val bytes = buffer ?: ByteArray(BUFFER).also { buffer = it }
+        val want = minOf(bytes.size.toLong(), bytesRemaining).toInt()
         var got = 0
         try {
             while (got < want) {
-                val n = f.read(buffer, at + got, got, want - got)
-                if (n <= 0) break
+                val n = f.read(bytes, at + got, got, want - got)
+                if (n <= 0) throw java.io.EOFException("SMB source ended before the expected length")
                 got += n
             }
         } catch (e: Exception) {
@@ -121,6 +128,8 @@ class SmbDataSource(private val pool: SmbPool) : BaseDataSource(/* isNetwork = *
             // Closing a handle on a dropped connection fails; nothing to recover.
         } finally {
             file = null
+            buffer = null
+            bufferLength = 0
             if (opened) {
                 opened = false
                 transferEnded()

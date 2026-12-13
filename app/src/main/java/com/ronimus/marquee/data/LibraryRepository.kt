@@ -61,6 +61,8 @@ class LibraryRepository(
     private val _scan = MutableStateFlow<ScanState>(ScanState.Idle)
     val scan: StateFlow<ScanState> = _scan.asStateFlow()
     private val scanLock = Mutex()
+    // Only successful source walks from this process are eligible for reuse.
+    private val sourceCache = HashMap<Source, List<Pair<Source, VideoFile>>>()
 
     /** User-chosen matches from Fix Match, keyed by title id. Survive rescans. */
     private val overridesStore = JsonFile(File(dir, "overrides.json"), MapSerializer(String.serializer(), MatchOverride.serializer()))
@@ -74,10 +76,11 @@ class LibraryRepository(
 
     private fun recordSeen(lib: Library, complete: Boolean) {
         val keys = lib.movies.flatMap { m -> m.allFiles.map { it.key } } + lib.shows.flatMap { s -> s.episodes.map { it.file.key } }
+        val keySet = keys.toHashSet()
         val old = _firstSeen.value
         val now = System.currentTimeMillis()
         val baseline = old.isEmpty()
-        val next = (if (complete) old.filterKeys { it in keys.toSet() } else old).toMutableMap()
+        val next = (if (complete) old.filterKeys { it in keySet } else old).toMutableMap()
         keys.forEach { k -> if (k !in next) next[k] = if (baseline) 0L else now }
         if (next != old) { _firstSeen.value = next; runCatching { seenStore.write(next) } }
     }
@@ -93,10 +96,12 @@ class LibraryRepository(
 
     val isScanning: Boolean get() = scanLock.isLocked
 
-    suspend fun scan() = withContext(Dispatchers.IO) {
-        if (!scanLock.tryLock()) return@withContext
+    suspend fun scan(changedSourceIds: Set<String>? = null) = withContext(Dispatchers.IO) {
+        if (changedSourceIds == null) {
+            if (!scanLock.tryLock()) return@withContext
+        } else scanLock.lock()
         try {
-            runScan()
+            runScan(changedSourceIds)
         } catch (e: CancellationException) {
             _scan.value = ScanState.Done(listOf("Scan cancelled"))
             throw e
@@ -141,18 +146,29 @@ class LibraryRepository(
         }.onFailure { Log.w(TAG, "sharing matches", it) }
     }
 
-    private suspend fun runScan() {
+    private suspend fun runScan(changedSourceIds: Set<String>?) {
         pullNasMatches()
+        synchronized(nfoCache) { nfoCache.clear() }
         val scanStartedMs = System.currentTimeMillis()
         val sources = settings.current.sources
+        sourceCache.keys.retainAll(sources.toSet())
+        val incremental = changedSourceIds != null && !settings.current.writeNfo && remaps.isEmpty() && showRemaps.isEmpty() && deletedKeys.isEmpty()
+        if (!incremental) sourceCache.clear()
         val warnings = mutableListOf<String>()
         val files = mutableListOf<Pair<Source, VideoFile>>()
         val missing = mutableListOf<Source>()
         val failedSourceIds = mutableSetOf<String>()
         for (src in sources) {
+            coroutineContext.ensureActive()
+            val cached = if (incremental && src.id !in changedSourceIds.orEmpty()) sourceCache[src] else null
+            if (cached != null) { files.addAll(cached); continue }
+            sourceCache.remove(src)
             progress(ScanState.Scanning("Reading ${src.label}", files.size))
             try {
-                walk(src, src.path.trim('/'), 0, files)
+                val scanned = mutableListOf<Pair<Source, VideoFile>>()
+                walk(src, src.path.trim('/'), 0, scanned)
+                sourceCache[src] = scanned.toList()
+                files.addAll(scanned)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -527,9 +543,10 @@ class LibraryRepository(
         val tagged = NfoParser.tmdbIdFromPath(if (isTv) relPath.substringBefore('/') else relPath)
         if (tagged != null) return tagged
         val nfo = f.nfo ?: return null
-        val hint = nfoCache.getOrPut("${f.host}/${f.share}/$nfo") {
-            runCatching { NfoParser.parse(fs.readAll(f.host, f.share, nfo).decodeToString()) }.getOrNull()
-        }
+        val cacheKey = "${f.host}/${f.share}/$nfo"
+        val hint = synchronized(nfoCache) { nfoCache[cacheKey] } ?: runCatching {
+            NfoParser.parse(fs.readAll(f.host, f.share, nfo).decodeToString())
+        }.getOrNull()?.also { synchronized(nfoCache) { nfoCache[cacheKey] = it } }
         return hint?.tmdbId
     }
 
