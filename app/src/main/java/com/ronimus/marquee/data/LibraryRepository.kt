@@ -1188,9 +1188,13 @@ class LibraryRepository(
             }
         } catch (e: Exception) {
             Log.e(TAG, "rename failed at step ${done.size + 1}", e)
+            val recovery = mutableListOf<String>()
             for (m in done.asReversed()) runCatching { pool.rename(f.host, f.share, m.to, m.from) }
+                .onFailure { recovery += m.to; Log.e(TAG, "rollback failed for ${m.to}", it) }
             if (createdDir) runCatching { pool.rmdir(f.host, f.share, newDir) }
-            throw IllegalStateException("Rename failed (${e.message}). Changes were undone. Does the NAS account have write access?", e)
+                .onFailure { recovery += newDir; Log.e(TAG, "rollback cleanup failed", it) }
+            val detail = if (recovery.isEmpty()) "Completed steps reversed; verify the failed step on the NAS." else "Recovery incomplete; check: ${recovery.joinToString()}"
+            throw IllegalStateException("Rename failed (${e.message}). $detail", e)
         }
 
         fun mapArt(uri: String?): String? {
@@ -1272,9 +1276,13 @@ class LibraryRepository(
             }
         } catch (e: Exception) {
             Log.e(TAG, "show rename failed at step ${done.size + 1}", e)
+            val recovery = mutableListOf<String>()
             for (m in done.asReversed()) runCatching { pool.rename(host, share, m.to, m.from) }
+                .onFailure { recovery += m.to; Log.e(TAG, "rollback failed for ${m.to}", it) }
             for (d in created.asReversed()) runCatching { pool.rmdir(host, share, d) }
-            throw IllegalStateException("Rename failed (${e.message}). Changes were undone.", e)
+                .onFailure { recovery += d; Log.e(TAG, "rollback cleanup failed", it) }
+            val detail = if (recovery.isEmpty()) "Completed steps reversed; verify the failed step on the NAS." else "Recovery incomplete; check: ${recovery.joinToString()}"
+            throw IllegalStateException("Rename failed (${e.message}). $detail", e)
         }
         // Tidy up season folders that are now empty (rmdir refuses non-empty folders, so nothing else is touched).
         plan.moves.map { it.from.substringBeforeLast('/', "") }.distinct().filter { it !in plan.mkdirs }

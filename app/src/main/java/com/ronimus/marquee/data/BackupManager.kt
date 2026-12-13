@@ -35,6 +35,8 @@ class BackupManager(
     suspend fun backupNow() = withContext(Dispatchers.IO) {
         val s = settings.current
         val target = s.sources.firstOrNull { it.type == com.ronimus.marquee.model.SourceType.SMB } ?: throw IllegalStateException("Add a NAS folder first")
+        val passphrase = settings.backupPassphrase
+        require(passphrase.isNotBlank()) { "Set a backup passphrase before saving credentials to the NAS" }
         val snapshot = ConfigSnapshot(
             settings = s,
             secrets = settings.exportSecrets(),
@@ -42,7 +44,7 @@ class BackupManager(
             createdMs = System.currentTimeMillis(),
             fromDevice = Build.MODEL,
         )
-        pool.writeAtomically(target.host, target.share, ConfigBackup.REMOTE_PATH, ConfigBackup.encode(snapshot, settings.backupPassphrase))
+        pool.writeAtomically(target.host, target.share, ConfigBackup.REMOTE_PATH, ConfigBackup.encode(snapshot, passphrase))
         settings.lastBackupMs = snapshot.createdMs
     }
 

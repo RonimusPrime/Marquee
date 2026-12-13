@@ -16,11 +16,16 @@ class JsonFile<T>(private val file: File, private val serializer: KSerializer<T>
 
     @Synchronized
     fun write(value: T) {
-        val tmp = File(file.parentFile, file.name + ".tmp")
-        tmp.writeText(JSON.encodeToString(serializer, value))
-        if (!tmp.renameTo(file)) {
-            file.delete()
+        val tmp = File.createTempFile(".marquee-", ".tmp", file.absoluteFile.parentFile)
+        try {
+            tmp.outputStream().use { out ->
+                out.write(JSON.encodeToString(serializer, value).toByteArray(Charsets.UTF_8))
+                out.fd.sync()
+            }
+            // Same-directory rename is atomic on Android. Never delete the previous good file.
             check(tmp.renameTo(file)) { "could not replace ${file.name}" }
+        } finally {
+            tmp.delete()
         }
     }
 

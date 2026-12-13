@@ -473,7 +473,7 @@ fun SettingsScreen(vm: AppViewModel) {
             SettingRow("Back up settings to the NAS", status) { dialog = SettingsDialog.BackupPassphrase }
         }
         item {
-            SettingRow("Automatic backup", if (settings.autoBackup) "On — re-saved whenever settings change" else "Off") {
+            SettingRow("Automatic backup", if (settings.autoBackup) "On — encrypted; requires a backup passphrase" else "Off") {
                 vm.updateSettings { it.copy(autoBackup = !it.autoBackup) }
             }
         }
@@ -488,7 +488,7 @@ fun SettingsScreen(vm: AppViewModel) {
         item {
             val up by vm.update.collectAsState()
             val status = when (val u = up) {
-                AppViewModel.UpdateState.Idle -> if (vm.hasGithubToken()) "Checks automatically when Marquee starts" else "Add a GitHub token below to enable"
+                AppViewModel.UpdateState.Idle -> "Checks automatically when Marquee starts"
                 AppViewModel.UpdateState.Checking -> "Checking…"
                 AppViewModel.UpdateState.UpToDate -> "You're on the latest build (${BuildConfig.VERSION_NAME})"
                 is AppViewModel.UpdateState.Available -> "${u.info.versionName} is available — select to install"
@@ -506,7 +506,7 @@ fun SettingsScreen(vm: AppViewModel) {
         item {
             SettingRow(
                 "GitHub token",
-                if (vm.hasGithubToken()) "Set (stored encrypted)" else "Needed because the Marquee repo is private. Fine-grained token → Repository: Marquee → Contents: Read-only.",
+                if (vm.hasGithubToken()) "Set (stored encrypted)" else "Optional for private repository access; public updates need no token.",
             ) { dialog = SettingsDialog.GithubToken }
         }
 
@@ -661,7 +661,7 @@ fun SettingsScreen(vm: AppViewModel) {
         }
         SettingsDialog.BackupPassphrase -> TextDialog(
             "Backup passphrase",
-            "Encrypts the logins and keys in the backup. You'll need it to restore on another device. Leave blank to save unencrypted (anyone who can open the share could read them).",
+            "Encrypts the logins and keys in the backup. You'll need it to restore on another device. A non-blank passphrase is required to protect your credentials.",
             vm.backupPassphrase(),
         ) { v ->
             if (v != null) vm.backupNow(v)
@@ -692,10 +692,10 @@ fun SettingsScreen(vm: AppViewModel) {
         }
         SettingsDialog.GithubToken -> TextDialog(
             "GitHub token",
-            "On github.com: Settings → Developer settings → Fine-grained tokens → Generate. Repository access: only Marquee. Permissions: Contents → Read-only. Paste it here.",
+            "Only needed for private repository access. Use a fine-grained token with Marquee Contents: Read-only. Save an empty value to remove the stored token.",
             "",
         ) { v ->
-            if (!v.isNullOrBlank()) vm.setGithubToken(v)
+            if (v != null) vm.setGithubToken(v)
             dialog = null
         }
         null -> {}

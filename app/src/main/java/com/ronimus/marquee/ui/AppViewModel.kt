@@ -172,10 +172,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun backupNow(passphrase: String) = viewModelScope.launch {
         _backupUi.value = BackupUi.Working
         try {
+            require(passphrase.isNotBlank()) { "Enter a backup passphrase to protect your NAS logins and tokens" }
             c.settings.backupPassphrase = passphrase
             c.backup.backupNow()
             updateSettings { it.copy(autoBackup = true) }
-            _message.value = if (passphrase.isEmpty()) "Backed up to the NAS (not encrypted)" else "Backed up to the NAS (encrypted)"
+            _message.value = "Backed up to the NAS (encrypted)"
             _backupUi.value = BackupUi.Idle
         } catch (e: Exception) {
             _backupUi.value = BackupUi.Failed(e.message ?: e.javaClass.simpleName)
@@ -279,7 +280,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun checkForUpdates(manual: Boolean) = viewModelScope.launch {
         val token = c.settings.githubToken
-        if (token.isBlank()) { if (manual) _update.value = UpdateState.Failed("Add a GitHub token first"); return@launch }
+        if (_update.value is UpdateState.Checking || _update.value is UpdateState.Downloading) return@launch
         _update.value = UpdateState.Checking
         _update.value = try {
             val info = c.updater.check(token)
@@ -293,6 +294,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun installUpdate(info: com.ronimus.marquee.data.UpdateInfo) = viewModelScope.launch {
+        if (_update.value is UpdateState.Downloading || _update.value is UpdateState.Checking) return@launch
         updatePrompt.value = null
         _update.value = UpdateState.Downloading(0f)
         try {
@@ -311,7 +313,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             settings.map { it.activeProfile }.distinctUntilChanged().collect { id -> c.userState.switchTo(id) }
         }
         c.trakt.syncIfDue()
-        if (c.settings.githubToken.isNotBlank()) checkForUpdates(manual = false)
+        checkForUpdates(manual = false)
         val stale = System.currentTimeMillis() - library.value.scannedAtMs > 6 * 3_600_000L
         if (settings.value.sources.isNotEmpty() && stale) rescan()
         // A TV app stays open for hours: keep checking for new media while it's running.

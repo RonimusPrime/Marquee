@@ -8,6 +8,12 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(150, listOf(
+            "Public release updates no longer need a GitHub token; APK package, version and size are checked.",
+            "New NAS configuration backups require encryption. Existing backups can still be restored.",
+            "Safer local and NAS state writes; unreadable remote progress is no longer overwritten.",
+            "Rename failures now report incomplete recovery instead of claiming all changes were undone.",
+        )),
         Entry(149, listOf(
             "Fixed: build 148 could leave Home not responding to the remote.",
             "Fixed: the side menu jumped as if to open when you came back to Home.",

@@ -241,9 +241,8 @@ class UserStateStore(
         if (!s.syncViaNas || target == null) return@withLock
         try {
             val remote = if (pool.exists(target.host, target.share, remotePath)) {
-                runCatching {
-                    JsonFile.JSON.decodeFromString(UserState.serializer(), pool.readAll(target.host, target.share, remotePath).decodeToString())
-                }.getOrNull()
+                // Never overwrite a remote state file we could not successfully read or decode.
+                JsonFile.JSON.decodeFromString(UserState.serializer(), pool.readAll(target.host, target.share, remotePath).decodeToString())
             } else null
             val merged = if (remote == null) _state.value else StateMerge.merge(_state.value, remote)
             // Merge again with the live value: changes made while we were reading must not be lost.

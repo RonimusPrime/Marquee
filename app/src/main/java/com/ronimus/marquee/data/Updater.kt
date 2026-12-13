@@ -21,25 +21,25 @@ import java.io.IOException
 data class UpdateInfo(val versionName: String, val versionCode: Int, val assetUrl: String, val sizeBytes: Long)
 
 /**
- * Self-update from the private GitHub repo's "latest" release. CI names that release
+ * Self-update from the GitHub repo's "latest" release. CI names that release
  * "Marquee <version>-build.<run>" and sets versionCode = 100 + run, so the run number tells us
- * whether it's newer. Needs a read-only token because the repo is private.
+ * whether it's newer. A read-only token is optional for private repositories.
  */
 class Updater(private val context: Context, private val http: OkHttpClient) {
     private val json = Json { ignoreUnknownKeys = true }
 
-    @Serializable private data class Asset(val url: String, val name: String, val size: Long = 0)
+    @Serializable private data class Asset(val url: String, val name: String, val size: Long = 0, @SerialName("browser_download_url") val browserUrl: String = "")
     @Serializable private data class Release(val name: String = "", @SerialName("tag_name") val tag: String = "", val assets: List<Asset> = emptyList())
 
     suspend fun check(token: String): UpdateInfo? = withContext(Dispatchers.IO) {
         val req = Request.Builder()
             .url("https://api.github.com/repos/$REPO/releases/tags/latest")
-            .header("Authorization", "Bearer $token")
+            .apply { if (token.isNotBlank()) header("Authorization", "Bearer $token") }
             .header("Accept", "application/vnd.github+json")
             .build()
         val release = http.newCall(req).execute().use { resp ->
             when (resp.code) {
-                401, 403 -> throw IOException("GitHub rejected the token")
+                401, 403 -> throw IOException("GitHub denied access or rate limited the request")
                 404 -> throw IOException("No release found (or the token can't see the repo)")
             }
             if (!resp.isSuccessful) throw IOException("GitHub ${resp.code}")
@@ -47,9 +47,11 @@ class Updater(private val context: Context, private val http: OkHttpClient) {
         }
         val run = Regex("""build\.(\d+)""").find(release.name)?.groupValues?.get(1)?.toIntOrNull() ?: return@withContext null
         val code = 100 + run
-        val asset = release.assets.firstOrNull { it.name.endsWith(".apk") } ?: return@withContext null
+        val asset = release.assets.firstOrNull { it.name == "marquee.apk" } ?: return@withContext null
         if (code <= BuildConfig.VERSION_CODE) return@withContext null
-        UpdateInfo(release.name.removePrefix("Marquee "), code, asset.url, asset.size)
+        val url = if (token.isBlank()) asset.browserUrl else asset.url
+        if (url.isBlank()) throw IOException("Release APK download URL missing")
+        UpdateInfo(release.name.removePrefix("Marquee "), code, url, asset.size)
     }
 
     /** Downloads the APK and hands it to Android's installer; the user confirms on screen. */
@@ -57,7 +59,7 @@ class Updater(private val context: Context, private val http: OkHttpClient) {
         val file = File(context.cacheDir, "update.apk")
         val req = Request.Builder()
             .url(info.assetUrl)
-            .header("Authorization", "Bearer $token")
+            .apply { if (token.isNotBlank()) header("Authorization", "Bearer $token") }
             .header("Accept", "application/octet-stream")
             .build()
         // GitHub redirects to a signed storage URL; OkHttp follows it and drops the token for the new host.
@@ -80,6 +82,16 @@ class Updater(private val context: Context, private val http: OkHttpClient) {
             }
         }
 
+        if (info.sizeBytes > 0 && file.length() != info.sizeBytes) throw IOException("Incomplete APK download")
+        @Suppress("DEPRECATION")
+        val archive = context.packageManager.getPackageArchiveInfo(file.absolutePath, 0)
+            ?: throw IOException("Downloaded file is not a valid APK")
+        @Suppress("DEPRECATION")
+        val version = if (Build.VERSION.SDK_INT >= 28) archive.longVersionCode else archive.versionCode.toLong()
+        if (archive.packageName != context.packageName || version != info.versionCode.toLong() || version <= BuildConfig.VERSION_CODE.toLong()) {
+            throw IOException("Downloaded APK package or version does not match the update")
+        }
+        // Android PackageInstaller enforces the installed application signing identity.
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(context.packageName)

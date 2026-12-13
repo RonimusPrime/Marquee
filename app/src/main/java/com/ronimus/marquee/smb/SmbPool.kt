@@ -163,7 +163,7 @@ class SmbPool(private val credentialsFor: (host: String) -> SmbCredentials) {
 
     /**
      * Writes via a temp file and rename so a reader never sees a half-written file. Safe to repeat
-     * (the temp file is overwritten and the rename replaces), so it retries once on a fresh connection.
+     * (the rename replaces), so it retries once on a fresh connection. Each writer has its own temp.
      */
     fun writeAtomically(host: String, share: String, path: String, bytes: ByteArray) = retrying(host) {
         writeOnce(host, share, path, bytes)
@@ -173,9 +173,12 @@ class SmbPool(private val credentialsFor: (host: String) -> SmbCredentials) {
         val disk = share(host, share)
         val target = toSmb(path)
         val dir = target.substringBeforeLast('\\', "")
-        if (dir.isNotEmpty() && !disk.folderExists(dir)) disk.mkdir(dir)
-        val tmp = "$target.tmp"
-        disk.openFile(
+        if (dir.isNotEmpty() && !disk.folderExists(dir)) {
+            try { disk.mkdir(dir) } catch (e: Exception) { if (!disk.folderExists(dir)) throw e }
+        }
+        val tmp = "$target.${java.util.UUID.randomUUID()}.tmp"
+        try {
+            disk.openFile(
             tmp,
             EnumSet.of(AccessMask.GENERIC_WRITE, AccessMask.DELETE),
             EnumSet.of(FileAttributes.FILE_ATTRIBUTE_NORMAL),
@@ -186,6 +189,10 @@ class SmbPool(private val credentialsFor: (host: String) -> SmbCredentials) {
             f.write(bytes, 0L)
             f.flush()
             f.rename(target, true)
+        }
+        } finally {
+            // Only clean our own temp file, never a concurrent writer's file.
+            runCatching { if (disk.fileExists(tmp)) disk.rm(tmp) }
         }
     }
 

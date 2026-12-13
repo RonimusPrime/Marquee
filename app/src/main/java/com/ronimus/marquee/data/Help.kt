@@ -381,7 +381,7 @@ object Help {
                 Item(
                     "How do I update?",
                     "Settings → Updates → Check for updates downloads and installs the newest build over the top; nothing is lost. " +
-                        "Because the Marquee repository is private, a GitHub token is needed once (Settings → Updates → GitHub token).",
+                        "Public releases need no token. If the repository is private, set a read-only GitHub token in Settings → Updates.",
                 ),
                 Item(
                     "What changed?",
