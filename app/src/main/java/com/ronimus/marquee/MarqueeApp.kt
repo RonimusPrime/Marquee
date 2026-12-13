@@ -83,7 +83,7 @@ class AppContainer(app: Application) {
             }
         }
     }
-    val offline = com.ronimus.marquee.data.OfflineStore(app, fs, scope) { settings.current.downloadFolder.ifEmpty { null } }
+    val offline = com.ronimus.marquee.data.OfflineStore(app, fs, scope, playbackActive = { playbackActive.value }) { settings.current.downloadFolder.ifEmpty { null } }
     val updater = com.ronimus.marquee.data.Updater(app, http)
     val trakt = com.ronimus.marquee.data.TraktSync(http, settings, library, userState, scope)
     val backup = com.ronimus.marquee.data.BackupManager(smb, settings, library, scope).also { it.startAutoBackup() }
@@ -175,14 +175,17 @@ class MarqueeApp : Application(), ImageLoaderFactory {
 
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
         .components { add(SmbImageFetcher.Factory(container.fs)) }
-        .memoryCache { MemoryCache.Builder(this).maxSizePercent(0.25).build() }
+        .memoryCache {
+            val lowRam = getSystemService(android.app.ActivityManager::class.java)?.isLowRamDevice == true
+            MemoryCache.Builder(this).maxSizePercent(if (lowRam) 0.15 else 0.25).build()
+        }
         .diskCache { DiskCache.Builder().directory(cacheDir.resolve("artwork")).maxSizeBytes(512L * 1024 * 1024).build() }
         // TMDB serves short cache headers; posters never change, so keep them regardless.
         .respectCacheHeaders(false)
         // OkHttp allows 5 parallel requests per host by default; every poster comes from one TMDB host.
         .okHttpClient {
             OkHttpClient.Builder()
-                .dispatcher(okhttp3.Dispatcher().apply { maxRequests = 48; maxRequestsPerHost = 24 })
+                .dispatcher(okhttp3.Dispatcher().apply { maxRequests = 16; maxRequestsPerHost = 8 })
                 .build()
         }
         .crossfade(150)

@@ -8,10 +8,9 @@ import coil.size.Size
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.coroutineScope
 
 /**
@@ -28,20 +27,20 @@ class ArtworkWarmer(private val context: Context, private val container: AppCont
             container.library.library
                 .distinctUntilChangedBy { lib -> lib.titles.map { it.posterUrl } }
                 .debounce(3_000)
-                .collect { lib -> warm(lib.titles.mapNotNull { it.posterUrl?.let(::cardUrl) }.distinct()) }
+                .collectLatest { lib -> warm(lib.titles.mapNotNull { it.posterUrl?.let(::cardUrl) }.distinct()) }
         }
     }
 
     private suspend fun warm(urls: List<String>) = coroutineScope {
         val loader = context.imageLoader
         val disk = loader.diskCache ?: return@coroutineScope
-        val gate = Semaphore(4)
-        for (url in urls) {
-            val key = if (url.startsWith("smb:") || url.startsWith("local:")) com.ronimus.marquee.smb.SmbImageFetcher.cacheKey(url) else url
-            if (disk.openSnapshot(key)?.use { true } == true) continue
-            launch {
-                gate.withPermit {
-                    // Tiny target size: the point is the disk-cached download, not the decoded bitmap.
+        // Bound both requests and queued coroutines, and yield bandwidth during playback.
+        for (batch in urls.chunked(4)) {
+            while (container.playbackActive.value) delay(1_000)
+            coroutineScope {
+                for (url in batch) launch {
+                    val key = if (url.startsWith("smb:") || url.startsWith("local:")) com.ronimus.marquee.smb.SmbImageFetcher.cacheKey(url) else url
+                    if (disk.openSnapshot(key)?.use { true } == true) return@launch
                     loader.execute(
                         ImageRequest.Builder(context).data(url).size(Size(8, 8))
                             .memoryCachePolicy(CachePolicy.DISABLED).build(),

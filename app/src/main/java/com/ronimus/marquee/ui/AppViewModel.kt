@@ -1110,6 +1110,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }.getOrElse { "Couldn't save the report: ${it.message}" }
     }
 
+    fun saveIntelligenceReport(report: com.ronimus.marquee.data.LibraryIntelligence.Report) = viewModelScope.launch {
+        try {
+            val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US).format(java.util.Date())
+            val text = withContext(Dispatchers.Default) { report.text() }
+            _message.value = "Saved to " + c.library.writeReport("library-intelligence-$stamp.txt", text)
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+            _message.value = "Couldn't save the report: ${e.message}"
+        }
+    }
+
     fun stopOrganize() { organizeStop = true }
     fun dismissOrganize() { if (organizeJob?.isActive != true) _organizeUi.value = OrganizeUi.Idle }
 

@@ -8,6 +8,12 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(155, listOf(
+            "Automatic NAS scans reuse unchanged source listings; manual scans still reconcile the complete library.",
+            "Playback takes priority over automatic scans, downloads and artwork warming; network retries no longer block the UI.",
+            "Reduced artwork request bursts and unnecessary SMB buffer allocation.",
+            "New Library Intelligence Center in Settings → Library, with storage, quality, metadata and maintenance tools.",
+        )),
         Entry(154, listOf(
             "NAS state updates coordinate across updated devices, reducing simultaneous sync conflicts.",
             "Library scans retain alternate movie versions when a source is unavailable; failed movie metadata requests retry on later scans.",

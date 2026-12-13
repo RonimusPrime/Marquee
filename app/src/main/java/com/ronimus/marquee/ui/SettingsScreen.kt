@@ -95,6 +95,7 @@ fun SettingsScreen(vm: AppViewModel) {
         androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree(),
     ) { uri -> if (uri != null) vm.setDownloadFolder(uri) }
     var qualityOpen by remember { mutableStateOf(false) }
+    var intelligenceOpen by remember { mutableStateOf(false) }
     var organizeChooser by remember { mutableStateOf<List<Pair<String, Int>>?>(null) }
     val syncError by vm.syncError.collectAsState()
     var dialog by remember { mutableStateOf<SettingsDialog?>(null) }
@@ -196,6 +197,7 @@ fun SettingsScreen(vm: AppViewModel) {
         }
 
         section("Library")
+        item { SettingRow("Library Intelligence Center", "Storage, media quality, missing metadata and library maintenance in one place") { intelligenceOpen = true } }
         item {
             SettingRow(
                 "Spot new files on the NAS",
@@ -587,6 +589,10 @@ fun SettingsScreen(vm: AppViewModel) {
             "Remove PIN" -> { vm.setPin(null); vm.showMessage("Parental PIN removed") }
         }
     }
+    if (intelligenceOpen) LibraryIntelligenceDialog(vm, onClose = { intelligenceOpen = false },
+        onQuality = { intelligenceOpen = false; qualityOpen = true },
+        onCollections = { intelligenceOpen = false; gapsOpen = true },
+        onMatches = { intelligenceOpen = false; reviewing = true })
     if (qualityOpen) QualityReportDialog(vm) { qualityOpen = false }
     CleanupDialogs(vm, cleanupUi)
     organizeChooser?.let { folders ->
