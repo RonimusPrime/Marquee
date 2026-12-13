@@ -24,6 +24,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,23 +42,41 @@ fun SearchScreen(vm: AppViewModel) {
     val library by vm.library.collectAsState()
     val state by vm.userState.collectAsState()
     val query by vm.searchQuery.collectAsState()
-    val groups = remember(library, query, state) {
-        val visible = library.titles.filterNot { state.isHidden(it.id) }
-        LibrarySearch.grouped(visible, if (query.isBlank()) emptyList() else com.ronimus.marquee.data.Rows.collections(library, state), query)
+    var kind by rememberSaveable { mutableStateOf("All") }
+    var quality by rememberSaveable { mutableStateOf("Any") }
+    var watch by rememberSaveable { mutableStateOf("All") }
+    var genre by rememberSaveable { mutableStateOf("Any") }
+    var filtersOpen by remember { mutableStateOf(false) }
+    val filters = com.ronimus.marquee.data.SmartSearch.Filters(kind, quality, watch, genre)
+    val active = filters.active
+    val revision by vm.qualityRevision.collectAsState()
+    val genres = remember(library) { library.titles.flatMap { it.meta?.genres.orEmpty() }.distinct().sorted() }
+    val groups by produceState(LibrarySearch.Grouped(emptyList(), emptyList(), emptyList(), emptyList()), library, query, state, filters, revision) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            val visible = library.titles.filterNot { state.isHidden(it.id) }
+            val eligible = com.ronimus.marquee.data.SmartSearch.apply(visible, state, filters, vm::knownHeight)
+            if (active && query.isBlank()) {
+                val sorted = eligible.sortedBy { it.displayTitle.lowercase() }
+                LibrarySearch.Grouped(sorted.filterIsInstance<com.ronimus.marquee.model.Movie>(), sorted.filterIsInstance<com.ronimus.marquee.model.Show>(), emptyList(), emptyList())
+            } else {
+                val found = LibrarySearch.grouped(eligible, if (active || query.isBlank()) emptyList() else com.ronimus.marquee.data.Rows.collections(library, state), query)
+                if (active) found.copy(collections = emptyList(), people = emptyList()) else found
+            }
+        }
     }
     val results = remember(groups) { groups.movies + groups.shows }
     val isTv = LocalIsTv.current
     // TMDB titles that aren't on the NAS, so they can go on the Wanted list. Asked once typing pauses.
     var outside by remember { mutableStateOf<List<Pair<com.ronimus.marquee.data.Tmdb.Candidate, Boolean>>>(emptyList()) }
-    LaunchedEffect(query) {
+    LaunchedEffect(query, active) {
         outside = emptyList()
-        if (query.trim().length < 3) return@LaunchedEffect
+        if (active || query.trim().length < 3) return@LaunchedEffect
         kotlinx.coroutines.delay(800)
         outside = vm.searchOutside(query.trim())
     }
     val card = if (isTv) 130.dp else 105.dp
     // Back from a result returns to that result, not the keyboard. The memory is per query.
-    val searchMemory = vm.homeMemory("search:${query.trim().lowercase()}")
+    val searchMemory = vm.homeMemory("search:${query.trim().lowercase()}:$filters")
     val searchGrid = rememberRestoringGrid(searchMemory)
     val searchRestore = remember { FocusRequester() }
     var restoredOnce by remember { mutableStateOf(false) }
@@ -69,7 +89,7 @@ fun SearchScreen(vm: AppViewModel) {
 
     val grid: @Composable (Modifier) -> Unit = { mod ->
         val recent by vm.recentSearches.collectAsState()
-        if (query.isBlank() && recent.isNotEmpty()) {
+        if (!active && query.isBlank() && recent.isNotEmpty()) {
             androidx.compose.foundation.lazy.LazyColumn(mod, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -85,8 +105,8 @@ fun SearchScreen(vm: AppViewModel) {
                     }
                 }
             }
-        } else if (query.isNotBlank() && groups.isEmpty && outside.isEmpty()) {
-            Box(mod, contentAlignment = Alignment.Center) { Text("No matches for \"$query\"", color = TextDim) }
+        } else if ((active || query.isNotBlank()) && groups.isEmpty && outside.isEmpty()) {
+            Box(mod, contentAlignment = Alignment.Center) { Text(if (active) "No titles match the current filters" else "No matches for \"$query\"", color = TextDim) }
         } else {
             LazyVerticalGrid(
                 GridCells.Adaptive(if (isTv) 130.dp else 105.dp), mod, state = searchGrid,
@@ -155,7 +175,10 @@ fun SearchScreen(vm: AppViewModel) {
 
     if (isTv) {
         Column(Modifier.fillMaxSize().background(Surface).padding(horizontal = 24.dp, vertical = 12.dp)) {
-          TopNav(vm, "Search")
+          Row(verticalAlignment = Alignment.CenterVertically) {
+              TopNav(vm, "Search", Modifier.weight(1f))
+              ActionButton(if (active) "Filters · On" else "Filters", null, { filtersOpen = true })
+          }
           Row(Modifier.fillMaxSize()) {
             // Sized to fit a 1080p TV's height with room to spare: one line of query text, the
             // microphone as a key in the last row, 44dp keys.
@@ -190,10 +213,14 @@ fun SearchScreen(vm: AppViewModel) {
                 },
                 modifier = Modifier.fillMaxWidth().padding(16.dp).focusRequester(focus),
             )
+            ActionButton(if (active) "Filters · On" else "Filters", null, { filtersOpen = true }, modifier = Modifier.padding(horizontal = 16.dp))
             grid(Modifier.fillMaxSize())
         }
         LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     }
+    if (filtersOpen) SmartSearchDialog(kind, quality, watch, genre, genres, onApply = { k, q, w, g ->
+        kind = k; quality = q; watch = w; genre = g; filtersOpen = false
+    }, onClose = { filtersOpen = false })
 }
 
 /** D-pad keyboard: the system TV keyboard covers half the screen and hides results while typing. */

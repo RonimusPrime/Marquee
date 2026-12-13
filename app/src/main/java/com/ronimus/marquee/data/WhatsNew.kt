@@ -8,6 +8,10 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(159, listOf(
+            "Search now supports combined media type, resolution, viewing status and genre filters, including browsing without typing a query.",
+            "Filtered searches remain within your library; search computation runs off the UI thread.",
+        )),
         Entry(158, listOf(
             "Playback Doctor advisory warnings can be disabled in Settings or player Options. Statistics and critical errors remain available.",
             "Movie deletion now moves confirmed files to a hidden NAS trash folder with a recovery map. Restore manually using the map; no automatic purge.",
