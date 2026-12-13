@@ -446,6 +446,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setIntro(key: String, startMs: Long?, endMs: Long?) = c.userState.setIntro(key, startMs, endMs)
     fun clearIntro(key: String) = c.userState.clearIntro(key)
     fun dismissFromContinue(titleId: String) = c.userState.dismissFromContinue(titleId)
+    fun restoreToContinue(titleId: String) = c.userState.restoreToContinue(titleId)
 
     fun setHidden(titleId: String, hidden: Boolean) = c.userState.setHidden(titleId, hidden)
 
@@ -2156,7 +2157,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val t = library.value.find(titleId) ?: return
         _backStack.value = listOf(Screen.Home(), Screen.Details(t.id))
         val ep = (t as? Show)?.episodes?.firstOrNull { it.file.key == key }
-        play(t, episode = ep)
+        val version = (t as? Movie)?.allFiles?.firstOrNull { it.key == key }
+        play(t, episode = ep, version = version)
     }
 
     /** Called by the built-in player when it can't decode the file (e.g. TrueHD/DTS-HD audio on many TVs). */

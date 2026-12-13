@@ -106,6 +106,11 @@ class UserStateStore(
         s.copy(dismissed = s.dismissed + (titleId to Favorite(true, System.currentTimeMillis())))
     }
 
+    fun restoreToContinue(titleId: String) = mutate { s ->
+        val previous = s.dismissed[titleId]?.updatedMs ?: 0L
+        s.copy(dismissed = s.dismissed + (titleId to Favorite(false, maxOf(System.currentTimeMillis(), previous + 1))))
+    }
+
     fun createCollection(name: String, firstTitleId: String?): String {
         val id = "user:" + java.util.UUID.randomUUID().toString().take(8)
         mutate { s -> s.copy(collections = s.collections + (id to CustomCollection(name.trim(), listOfNotNull(firstTitleId), System.currentTimeMillis()))) }

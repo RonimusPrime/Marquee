@@ -52,6 +52,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
@@ -103,7 +104,10 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
     val context = LocalContext.current
     val target = remember(title, state) { Rows.playTarget(title, state) }
     val similar = remember(title, library, state) { Rows.similar(title, library, state) }
-    val playFocus = remember { FocusRequester() }
+    val playFocus = remember(titleId) { FocusRequester() }
+    val versionFocus = remember(titleId) { FocusRequester() }
+    val badgeFocus = remember(titleId) { FocusRequester() }
+    var confirmRemove by remember(titleId) { mutableStateOf(false) }
     var fixing by remember { mutableStateOf(false) }
     var collecting by remember { mutableStateOf(false) }
     // Opened from the poster menu with a job to do: Fix Info / artwork, or Add to collection.
@@ -112,6 +116,15 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
             "fix" -> fixing = true
             "collect" -> collecting = true
         }
+    }
+    if (confirmRemove) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmRemove = false },
+            title = { Text("Remove from Continue Watching?") },
+            text = { Text("Your saved playback position will be kept.") },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { confirmRemove = false; vm.dismissFromContinue(title.id) }) { Text("Remove") } },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { confirmRemove = false }) { Text("Cancel") } },
+        )
     }
     var missingOpen by remember(title.id) { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
@@ -160,7 +173,7 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
                                     onTextLayout = { titleLines = it.lineCount })
                             }
                             FactsLine(title, target, state, scores, onLines = { factLines = it })
-                            Badges(vm, title)
+                            Badges(vm, title, badgeFocus, versionFocus)
                             if (title is Show) {
                                 var statusLine by remember(title.id) { mutableStateOf<String?>(null) }
                                 LaunchedEffect(title.id) { statusLine = vm.showStatusLine(title) }
@@ -176,6 +189,9 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
                     // Next film in its collection by year, preferring one you haven't watched.
                     val nextInSeries = remember(collection, title, state) { Rows.nextInCollection(title, collection, state) }
                     ActionStrip(vm, title, target, settings.defaultPlayer(), settings.externalOption(), state, playFocus, context,
+                        versionFocus = versionFocus,
+                        badgeFocus = badgeFocus,
+                        onRemove = { confirmRemove = true },
                         nextInSeries = nextInSeries,
                         onMissing = { missingOpen = true },
                         onCollect = { collecting = true },
@@ -184,7 +200,7 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
                         onDelete = if (title is Movie && !settings.currentProfile.kids) ({ deleting = true }) else null,
                     ) { fixing = true }
                 }
-                LaunchedEffect(titleId) { runCatching { playFocus.requestFocus() } }
+                LaunchedEffect(titleId) { kotlinx.coroutines.delay(80); runCatching { playFocus.requestFocus() } }
             }
 
             if (collection != null) {
@@ -436,7 +452,7 @@ private fun FactsLine(title: Title, target: PlayTarget, state: com.ronimus.marqu
 }
 
 @Composable
-private fun Badges(vm: AppViewModel, title: Title) {
+private fun Badges(vm: AppViewModel, title: Title, badgeFocus: FocusRequester, versionFocus: FocusRequester) {
     // Labels read from the file itself (exact: Dolby Vision, HDR10, Atmos, TrueHD 7.1…); the file name's
     // tags stand in until that read finishes, and for files it can't read.
     val file = when (title) {
@@ -454,7 +470,8 @@ private fun Badges(vm: AppViewModel, title: Title) {
     if (tags.isEmpty() && versions.isEmpty()) return
     Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         if (movie != null && versions.isNotEmpty()) {
-            Focusable(onClick = { vm.selectVersion(movie) }, shape = RoundedCornerShape(5.dp), focusScale = 1.02f) { focused ->
+            Focusable(onClick = { vm.selectVersion(movie) }, shape = RoundedCornerShape(5.dp), focusScale = 1.02f,
+                modifier = Modifier.focusRequester(badgeFocus).focusProperties { down = versionFocus }) { focused ->
                 Text("${versions.size} versions: ${versions.joinToString(", ")}  ›",
                     color = if (focused) Color.Black else Color.White,
                     fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
@@ -487,6 +504,9 @@ private fun ActionStrip(
     state: UserState,
     playFocus: FocusRequester,
     context: Context,
+    versionFocus: FocusRequester,
+    badgeFocus: FocusRequester,
+    onRemove: () -> Unit,
     nextInSeries: Title? = null,
     onMissing: () -> Unit = {},
     onCollect: () -> Unit = {},
@@ -508,16 +528,24 @@ private fun ActionStrip(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        item { ActionButton(resumeLabel, Icons.Filled.PlayArrow, { vm.play(title) }, primary = true, modifier = Modifier.focusRequester(playFocus)) }
-        if (title is Movie && title.versions.isNotEmpty()) item {
-            ActionButton("Select Version", null, { vm.selectVersion(title) })
+        val multiple = title is Movie && title.versions.isNotEmpty()
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ActionButton(resumeLabel, Icons.Filled.PlayArrow, { vm.play(title) }, primary = true,
+                    modifier = Modifier.focusRequester(playFocus).then(if (multiple) Modifier.focusProperties { right = versionFocus; up = badgeFocus } else Modifier))
+                if (title is Movie && multiple) ActionButton("Select Version", null, { vm.selectVersion(title) },
+                    modifier = Modifier.focusRequester(versionFocus).focusProperties { left = playFocus; up = badgeFocus })
+            }
         }
         if (target.startMs > 0) item { ActionButton("Start over", Icons.Filled.Refresh, { vm.play(title, fromStart = true) }) }
         if (target.startMs > 0) item {
-            ActionButton("Remove from Continue", null, {
-                vm.dismissFromContinue(title.id)
-                vm.showMessage("Removed from Continue Watching. Playing it again brings it back.")
-            })
+            val dismissed = state.dismissed[title.id]?.takeIf { it.on }?.updatedMs ?: 0L
+            val saved = state.progress[target.file.key]
+            if (saved != null && saved.updatedMs <= dismissed) {
+                ActionButton("Restore to Continue", null, { vm.restoreToContinue(title.id) })
+            } else {
+                ActionButton("Remove from Continue", null, onRemove)
+            }
         }
         if (title is Show && title.episodes.size > 2) item { ActionButton("Shuffle", null, { vm.shuffle(title) }) }
         if (nextInSeries != null) item {

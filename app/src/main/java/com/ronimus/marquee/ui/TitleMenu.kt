@@ -49,11 +49,13 @@ fun TitleMenu(vm: AppViewModel, title: Title) {
                 else -> "Play"
             }
             SettingRow(playLabel, "", Modifier.focusRequester(first)) { close(); vm.play(title) }
+            if (title is Movie && title.versions.isNotEmpty()) SettingRow("Select Version", "Choose the exact video file") { close(); vm.selectVersion(title) }
             if (target.startMs > 0) SettingRow("Play from the beginning", "") { close(); vm.play(title, episode = target.episode, fromStart = true) }
             SettingRow("Details", "") { close(); vm.navigate(Screen.Details(title.id)) }
             SettingRow(if (watched) "Mark unwatched" else "Mark watched", if (title is Show) "Every episode" else "") { close(); vm.setWatched(title, !watched) }
             SettingRow(if (state.isFavorite(title.id)) "Remove from My List" else "Add to My List", "") { close(); vm.toggleFavorite(title.id) }
-            if (inContinue) SettingRow("Remove from Continue Watching", "Comes back when you play it again") { close(); vm.dismissFromContinue(title.id) }
+            if (!inContinue && target.startMs > 0 && state.dismissed[title.id]?.on == true) SettingRow("Restore to Continue Watching", "Keep the saved position") { close(); vm.restoreToContinue(title.id) }
+            if (inContinue) SettingRow("Remove from Continue Watching", "Open details to confirm removal") { close(); vm.navigate(Screen.Details(title.id)) }
             if (!kids) SettingRow("Fix Info / artwork…", "Wrong film, wrong poster or backdrop") { close(); vm.openDetailsFor(title.id, "fix") }
             if (!kids) SettingRow("Add to collection…", "Your own collections, or a film series you have") { close(); vm.openDetailsFor(title.id, "collect") }
             if (!kids) SettingRow("Hide", "From rows and search; Settings → Library brings hidden titles back") { close(); vm.setHidden(title.id, true) }

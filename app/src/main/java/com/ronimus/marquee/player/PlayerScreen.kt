@@ -359,13 +359,17 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
 
     fun currentRequest(): PlayRequest {
         val f = queue.getOrNull(player.currentMediaItemIndex) ?: queue.first()
-        return PlayRequest(request.titleId, f.key.takeIf { title is Show }, player.currentPosition.coerceAtLeast(0))
+        return PlayRequest(request.titleId, f.key, player.currentPosition.coerceAtLeast(0))
     }
 
+    val playedKeys = remember(player) { mutableSetOf<String>() }
     fun saveProgress() {
         val f = queue.getOrNull(player.currentMediaItemIndex) ?: return
+        if (f.key !in playedKeys) return // Opening a file or a decoder failure is not playback.
         val dur = player.duration
-        if (dur != C.TIME_UNSET && dur > 0) recordProgress(f.key, player.currentPosition, dur)
+        val position = player.currentPosition
+        if (title is Movie && position <= 30_000L && vm.userState.value.progress[f.key]?.inProgress == true) return
+        if (dur != C.TIME_UNSET && dur > 0) recordProgress(f.key, position, dur)
     }
 
     fun exitPlayer() {
@@ -475,7 +479,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 val key = keyAt(player.currentMediaItemIndex) ?: return
-                if (isPlaying) scrobble("start", request.titleId, key, pct())
+                if (isPlaying) { playedKeys += key; scrobble("start", request.titleId, key, pct()) }
                 else if (player.playbackState != Player.STATE_ENDED) scrobble("pause", request.titleId, key, pct())
             }
 
@@ -509,6 +513,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 playingIndex = player.currentMediaItemIndex
+                if (player.isPlaying) keyAt(playingIndex)?.let { playedKeys += it }
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
                     queue.getOrNull(lastIndex)?.let {
                         recordProgress(it.key, 1, 1) // finished → watched

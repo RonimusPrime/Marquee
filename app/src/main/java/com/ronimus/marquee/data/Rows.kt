@@ -52,9 +52,12 @@ data class PlayTarget(val title: Title, val episode: Episode?, val startMs: Long
 }
 
 object Rows {
-    /** The version of a film played most recently, with its progress. */
-    fun latestMovieProgress(m: Movie, state: UserState): Pair<VideoFile, Progress>? =
-        m.allFiles.mapNotNull { f -> state.progress[f.key]?.let { f to it } }.maxByOrNull { it.second.updatedMs }
+    /** A brief attempt to open another copy must not mask meaningful resume/completion history. */
+    fun latestMovieProgress(m: Movie, state: UserState): Pair<VideoFile, Progress>? {
+        val entries = m.allFiles.mapNotNull { f -> state.progress[f.key]?.let { f to it } }
+        return entries.filter { it.second.inProgress || it.second.watched }.maxByOrNull { it.second.updatedMs }
+            ?: entries.maxByOrNull { it.second.updatedMs }
+    }
 
     const val WATCHED_FRACTION = 0.92f
     private const val ROW_LIMIT = 40
