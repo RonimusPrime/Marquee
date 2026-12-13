@@ -791,6 +791,60 @@ class LibraryRepository(
         failure?.let { throw IllegalStateException("Move interrupted. Check recovery map at $batch/restore.txt before retrying.", it) }
     }
 
+    data class TrashEntry(val host: String, val share: String, val batch: String, val title: String, val remaining: Int)
+    data class TrashListing(val entries: List<TrashEntry>, val errors: List<String>)
+    private val restoreLock = Mutex()
+
+    suspend fun listTrash(): TrashListing = withContext(Dispatchers.IO) {
+        val entries = mutableListOf<TrashEntry>()
+        val errors = mutableListOf<String>()
+        for (src in settings.current.sources.filter { it.type == com.ronimus.marquee.model.SourceType.SMB }.distinctBy { it.host to it.share }) {
+            try {
+                if (!pool.folderExists(src.host, src.share, ".marquee/trash")) continue
+                for (folder in pool.list(src.host, src.share, ".marquee/trash").filter { it.isDirectory }) {
+                    coroutineContext.ensureActive()
+                    val batch = ".marquee/trash/${folder.name}"
+                    try {
+                        val recovery = TrashPlan.parse(batch, pool.readAll(src.host, src.share, "$batch/restore.txt").decodeToString())
+                        val names = pool.list(src.host, src.share, batch).filterNot { it.isDirectory }.map { it.name }.toSet()
+                        val count = recovery.moves.count { it.to.substringAfterLast('/') in names }
+                        if (count > 0) entries += TrashEntry(src.host, src.share, batch, recovery.title, count)
+                    } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                        errors += "${src.share}/${folder.name}: ${e.message ?: "Unreadable recovery map"}"
+                    }
+                }
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                errors += "${src.host}/${src.share}: ${e.message ?: "Unavailable"}"
+            }
+        }
+        TrashListing(entries.sortedBy { it.title.lowercase() }, errors)
+    }
+
+    suspend fun restoreTrash(entry: TrashEntry): Int = withContext(Dispatchers.IO) {
+        restoreLock.withLock {
+            check(settings.current.sources.any { it.type == com.ronimus.marquee.model.SourceType.SMB && it.host == entry.host && it.share == entry.share }) { "NAS source removed" }
+            val recovery = TrashPlan.parse(entry.batch, pool.readAll(entry.host, entry.share, "${entry.batch}/restore.txt").decodeToString())
+            val pending = recovery.moves.filter { pool.exists(entry.host, entry.share, it.to) }
+            // Preflight the whole batch; never overwrite a recreated original.
+            for (move in pending) {
+                check(!pool.exists(entry.host, entry.share, move.from) && !pool.folderExists(entry.host, entry.share, move.from)) { "Original already exists: ${move.from}" }
+                val parent = move.from.substringBeforeLast('/', "")
+                check(parent.isEmpty() || pool.folderExists(entry.host, entry.share, parent)) { "Original folder missing: $parent" }
+            }
+            var restored = 0
+            try {
+                for (move in pending) {
+                    coroutineContext.ensureActive()
+                    pool.rename(entry.host, entry.share, move.to, move.from)
+                    restored++
+                }
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                throw IllegalStateException("Restored $restored files; remaining files and recovery map retained. ${e.message}", e)
+            }
+            restored
+        }
+    }
+
     // --- .nfo files: the match saved next to the video, so every device and other apps agree.
 
     sealed interface NfoOutcome {

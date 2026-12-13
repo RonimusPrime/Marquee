@@ -3,7 +3,7 @@ package com.ronimus.marquee.data
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-class CollectionOrderTest {
+class PersonalFirstAlphabeticalTest {
     @Test fun personalCollectionsFirstThenAlphabetical() {
         fun c(id: String, name: String) = MovieCollection(id, name, null, null, emptyList())
         val z = c("user:z", "Zebra")

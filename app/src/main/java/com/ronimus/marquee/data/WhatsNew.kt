@@ -8,6 +8,11 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(161, listOf(
+            "NAS recycle bin in Settings → Library lists recoverable movies and restores them without overwriting existing originals.",
+            "Recovery maps are validated, partial restores can be retried, and the library rescans after restoration.",
+            "Corrected duplicate collection-order test class from Build 160.",
+        )),
         Entry(160, listOf(
             "New collection order: Yours first, then alphabetical. Personal collections stay first, with both groups sorted A–Z.",
             "Cinema Mode starts a collection movie session in displayed order, playing unwatched films first (or all films if all are watched). Uses the built-in player.",

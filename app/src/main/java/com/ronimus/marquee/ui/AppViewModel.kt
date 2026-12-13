@@ -509,6 +509,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return r.show.id
     }
 
+    suspend fun listTrash() = c.library.listTrash()
+    suspend fun restoreTrash(entry: LibraryRepository.TrashEntry): Int = c.library.restoreTrash(entry).also { rescan() }
+
     suspend fun filesToDelete(movie: Movie): List<String> = c.library.filesToDelete(movie)
 
     suspend fun deleteMovie(movie: Movie, paths: List<String>) {

@@ -11,6 +11,21 @@ internal object TrashPlan {
             Move(path, "$batch/${index + 1}-${path.substringAfterLast('/')}")
         }
     }
+    data class Recovery(val title: String, val moves: List<Move>)
+    fun parse(batch: String, text: String): Recovery {
+        require(batch.matches(Regex("\\.marquee/trash/[0-9a-fA-F-]{36}")))
+        val lines = text.lineSequence().filter { it.isNotBlank() }.toList()
+        val prefix = "Marquee recoverable deletion: "
+        require(lines.size >= 3 && lines.first().startsWith(prefix)) { "Invalid recovery map" }
+        require(lines[1] == "Check both paths before restoring. Never overwrite an existing original.")
+        val pairs = lines.drop(2).map { line ->
+            val parts = line.split('\t')
+            require(parts.size == 2)
+            Move(parts[1], parts[0])
+        }
+        require(pairs == moves(batch, pairs.map { it.from })) { "Recovery map paths do not match the trash batch" }
+        return Recovery(lines.first().removePrefix(prefix), pairs)
+    }
     fun manifest(title: String, moves: List<Move>): String = buildString {
         appendLine("Marquee recoverable deletion: " + title.replace('\n', ' ').replace('\r', ' '))
         appendLine("Check both paths before restoring. Never overwrite an existing original.")

@@ -101,6 +101,7 @@ fun SettingsScreen(vm: AppViewModel) {
     ) { uri -> if (uri != null) vm.setDownloadFolder(uri) }
     var qualityOpen by remember { mutableStateOf(false) }
     var intelligenceOpen by remember { mutableStateOf(false) }
+    var trashOpen by remember { mutableStateOf(false) }
     var organizeChooser by remember { mutableStateOf<List<Pair<String, Int>>?>(null) }
     val syncError by vm.syncError.collectAsState()
     var dialog by remember { mutableStateOf<SettingsDialog?>(null) }
@@ -216,6 +217,7 @@ fun SettingsScreen(vm: AppViewModel) {
         }
 
         section("Library")
+        item { SettingRow("NAS recycle bin", "Restore movies and associated files moved to Marquee trash") { trashOpen = true } }
         item { SettingRow("Library Intelligence Center", "Storage, media quality, missing metadata and library maintenance in one place") { intelligenceOpen = true } }
         item {
             SettingRow(
@@ -627,6 +629,7 @@ fun SettingsScreen(vm: AppViewModel) {
         onQuality = { intelligenceOpen = false; qualityOpen = true },
         onCollections = { intelligenceOpen = false; gapsOpen = true },
         onMatches = { intelligenceOpen = false; reviewing = true })
+    if (trashOpen) TrashDialog(vm) { trashOpen = false }
     if (qualityOpen) QualityReportDialog(vm) { qualityOpen = false }
     CleanupDialogs(vm, cleanupUi)
     organizeChooser?.let { folders ->
