@@ -51,6 +51,7 @@ data class AppSettings(
     val communitySkips: Boolean = true,
     /** Player: "1 h 12 min left · ends 10:47 PM" with the controls, and "left from here" while scrubbing. */
     val showTimeLeft: Boolean = true,
+    val playbackDoctorWarnings: Boolean = true,
     /** TV: the side menu widens with labels when focus enters it; off keeps it icons-only. */
     val railLabels: Boolean = true,
     /** Show TMDB title logos instead of plain titles on the Home banner and film pages. */

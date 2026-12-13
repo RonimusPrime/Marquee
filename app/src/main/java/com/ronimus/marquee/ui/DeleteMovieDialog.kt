@@ -50,16 +50,16 @@ fun DeleteMovieDialog(vm: AppViewModel, movie: Movie, onClose: () -> Unit) {
                         val folders = list.filter { it.endsWith("/") }
                         val plain = list.filterNot { it.endsWith("/") }
                         Text(
-                            if (folders.isNotEmpty()) "Its folder and everything in it will be deleted from the NAS: ${plain.size} file(s) in ${folders.size} folder(s)."
-                            else "These ${plain.size} file(s) will be deleted from the NAS (it shares its folder, so only its own files go):",
+                            if (folders.isNotEmpty()) "Confirmed files in its folder will be moved to recoverable NAS trash: ${plain.size} file(s) in ${folders.size} folder(s)."
+                            else "These ${plain.size} file(s) will be moved to recoverable NAS trash:",
                             fontSize = 14.sp,
                         )
                         folders.sortedBy { it.length }.forEach { Text("📁 ${it.removeSuffix("/")}", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp)) }
                         plain.take(60).forEach { Text(it.substringAfterLast('/'), color = TextDim, fontSize = 12.sp) }
                         if (plain.size > 60) Text("…and ${plain.size - 60} more", color = TextDim, fontSize = 12.sp)
-                        Text("If the share has a recycle bin, they go there; otherwise this can't be undone.", color = TextDim, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+                        Text("Files remain on the same share in .marquee/trash. A restore.txt map records the original locations. Empty folders remain in place.", color = TextDim, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
                     }
-                    list != null -> Text("${movie.displayTitle} and all ${list.count { !it.endsWith("/") }} file(s) will be permanently removed from the NAS.")
+                    list != null -> Text("${movie.displayTitle}: move ${list.count { !it.endsWith("/") }} file(s) to NAS trash? Storage is not freed until you remove them manually.")
                 }
                 error?.let { Text(it, color = Color(0xFFFF8A80), fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp)) }
             }
@@ -75,7 +75,7 @@ fun DeleteMovieDialog(vm: AppViewModel, movie: Movie, onClose: () -> Unit) {
                             .onFailure { error = it.message; busy = false }
                     }
                 }
-            }) { Text(if (busy) "Deleting…" else if (stage == 1) "Delete" else "Yes, delete everything", color = Color(0xFFFF6E6E)) }
+            }) { Text(if (busy) "Moving…" else if (stage == 1) "Move to trash" else "Confirm move", color = Color(0xFFFF6E6E)) }
         },
         dismissButton = { TextButton(enabled = !busy, onClick = onClose) { Text("Cancel") } },
     )

@@ -329,6 +329,7 @@ fun SettingsScreen(vm: AppViewModel) {
         }
 
         section("Playback")
+        item { SettingRow("Playback Doctor warnings", if (settings.playbackDoctorWarnings) "On — show advisory diagnostic hints" else "Off — show statistics only; playback errors remain enabled") { vm.updateSettings { it.copy(playbackDoctorWarnings = !it.playbackDoctorWarnings) } } }
         item {
             SettingRow(
                 "Surround sound",

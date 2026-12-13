@@ -8,6 +8,10 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(158, listOf(
+            "Playback Doctor advisory warnings can be disabled in Settings or player Options. Statistics and critical errors remain available.",
+            "Movie deletion now moves confirmed files to a hidden NAS trash folder with a recovery map. Restore manually using the map; no automatic purge.",
+        )),
         Entry(157, listOf(
             "Edition comparison shows estimated average bitrate, source, highest resolution and smallest file without changing version selection.",
             "Playback Doctor adds diagnostic hints to the live overlay and can save a playback report to the NAS.",

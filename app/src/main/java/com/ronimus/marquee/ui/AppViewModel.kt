@@ -512,7 +512,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun deleteMovie(movie: Movie, paths: List<String>) {
         c.library.deleteMovie(movie, paths)
         _backStack.update { stack -> stack.filterNot { it is Screen.Details && it.titleId == movie.id }.ifEmpty { listOf(Screen.Home()) } }
-        _message.value = "Deleted ${movie.displayTitle}"
+        _message.value = "Moved ${movie.displayTitle} to .marquee/trash on the NAS"
     }
 
     fun redirect(titleId: String): String? = c.library.redirect(titleId)

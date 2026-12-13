@@ -177,6 +177,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
     val container = (context.applicationContext as MarqueeApp).container
     val isTv = LocalIsTv.current
     val settings = vm.settings.value
+    val liveSettings by vm.settings.collectAsState()
     val title = remember(request.titleId) { vm.library.value.find(request.titleId) }
     if (title == null) {
         LaunchedEffect(Unit) { vm.back() }
@@ -946,6 +947,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                 player, stats, audioOut,
                 source = f?.let { if (container.offline.localVideoUri(it.key) != null) "Downloaded copy" else "NAS · ${it.share}" } ?: "",
                 fileName = f?.fileName ?: "", fileSize = f?.size ?: 0L,
+                showWarnings = liveSettings.playbackDoctorWarnings,
                 display = { displayMode(activity) },
                 modifier = Modifier.align(Alignment.TopStart).padding(if (isTv) 32.dp else 12.dp),
             )
@@ -1035,6 +1037,8 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                 },
                 statsOn = statsOn,
                 onStats = { statsOn = !statsOn; panel = null },
+                doctorWarnings = liveSettings.playbackDoctorWarnings,
+                onDoctorWarnings = { vm.updateSettings { it.copy(playbackDoctorWarnings = !it.playbackDoctorWarnings) } },
                 onDiagnosticReport = {
                     val file = queue.getOrNull(player.currentMediaItemIndex)
                     val lines = playbackInfoLines(player, stats, audioOut,
@@ -1181,6 +1185,8 @@ private fun OptionsPanel(
     onCredits: (Boolean) -> Unit,
     statsOn: Boolean,
     onStats: () -> Unit,
+    doctorWarnings: Boolean,
+    onDoctorWarnings: () -> Unit,
     onDiagnosticReport: () -> Unit,
     timeLeftOn: Boolean,
     onTimeLeft: () -> Unit,
@@ -1241,6 +1247,7 @@ private fun OptionsPanel(
                 OptionRow("Sleep timer", sleepLabel(tweaks)) { onNavigate(Panel.SLEEP) }
                 OptionRow("Time left", if (timeLeftOn) "Shown with the controls: time left and when it ends" else "Off", onClick = onTimeLeft)
                 OptionRow("Playback Doctor", if (statsOn) "Shown: codecs, bitrate, buffer, dropped frames and diagnostic hints" else "Show live diagnostics", onClick = onStats)
+                OptionRow("Playback Doctor warnings", if (doctorWarnings) "On" else "Off — statistics only", onClick = onDoctorWarnings)
                 OptionRow("Save playback diagnostics", "Save current playback statistics to NAS", onClick = onDiagnosticReport)
                 OptionRow("Screenshot", "Saved to Pictures/Marquee", onClick = onScreenshot)
                 if (introKey != null) {
@@ -1691,12 +1698,12 @@ private class PlaybackStats {
 @Composable
 private fun PlaybackInfoOverlay(
     player: ExoPlayer, stats: PlaybackStats, audioOut: String?, source: String, fileName: String, fileSize: Long,
-    display: () -> android.view.Display.Mode?, modifier: Modifier,
+    showWarnings: Boolean, display: () -> android.view.Display.Mode?, modifier: Modifier,
 ) {
     var lines by remember { mutableStateOf(emptyList<String>()) }
-    LaunchedEffect(player, audioOut, source, fileName, fileSize) {
+    LaunchedEffect(player, audioOut, source, fileName, fileSize, showWarnings) {
         while (true) {
-            lines = playbackInfoLines(player, stats, audioOut, source, fileName, fileSize, display())
+            lines = playbackInfoLines(player, stats, audioOut, source, fileName, fileSize, display()).filter { showWarnings || !it.startsWith("Doctor: ") }
             delay(1_000)
         }
     }

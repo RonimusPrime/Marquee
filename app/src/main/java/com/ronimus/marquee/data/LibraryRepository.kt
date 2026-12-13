@@ -752,12 +752,32 @@ class LibraryRepository(
      */
     suspend fun deleteMovie(movie: Movie, paths: List<String>) = withContext(Dispatchers.IO) {
         val f = movie.file
-        val failed = mutableListOf<String>()
-        val files = paths.filterNot { it.endsWith("/") }
-        val dirs = paths.filter { it.endsWith("/") }.map { it.removeSuffix("/") }
-        for (p in files) runCatching { pool.deleteFile(f.host, f.share, p) }.onFailure { failed += p.substringAfterLast('/') }
-        for (d in dirs) runCatching { pool.rmdir(f.host, f.share, d) }.onFailure { failed += "$d/" }
-        val gone = movie.allFiles.filter { v -> v.path in files && v.path.substringAfterLast('/') !in failed }
+        val files = paths.filterNot { it.endsWith("/") }.distinct()
+        check(files.isNotEmpty()) { "No files selected" }
+        // Revalidate the preview before making any changes.
+        check(filesToDelete(movie).filterNot { it.endsWith("/") }.toSet() == files.toSet()) {
+            "Folder contents changed; close and reopen the preview"
+        }
+        val batch = ".marquee/trash/${java.util.UUID.randomUUID()}"
+        val moves = TrashPlan.moves(batch, files)
+        pool.mkdir(f.host, f.share, ".marquee")
+        pool.mkdir(f.host, f.share, ".marquee/trash")
+        pool.mkdir(f.host, f.share, batch)
+        // Write the complete recovery map before moving anything. No file is permanently deleted.
+        pool.writeAtomically(f.host, f.share, "$batch/restore.txt", TrashPlan.manifest(movie.displayTitle, moves).encodeToByteArray())
+        val moved = mutableSetOf<String>()
+        var failure: Exception? = null
+        for (move in moves) {
+            try {
+                coroutineContext.ensureActive()
+                pool.rename(f.host, f.share, move.from, move.to)
+                moved += move.from
+            } catch (e: Exception) {
+                failure = e
+                break
+            }
+        }
+        val gone = movie.allFiles.filter { v -> v.host == f.host && v.share == f.share && v.path in moved }
         if (gone.isNotEmpty()) {
             gone.forEach { deletedKeys[it.key] = System.currentTimeMillis() }
             val goneKeys = gone.map { it.key }.toSet()
@@ -768,7 +788,7 @@ class LibraryRepository(
                 if (m.id != movie.id) m else left.firstOrNull()?.let { next -> m.copy(file = next, versions = left.drop(1)) }
             }))
         }
-        if (failed.isNotEmpty()) throw IllegalStateException("Couldn't delete: ${failed.joinToString()}. Does the NAS account have write access?")
+        failure?.let { throw IllegalStateException("Move interrupted. Check recovery map at $batch/restore.txt before retrying.", it) }
     }
 
     // --- .nfo files: the match saved next to the video, so every device and other apps agree.
