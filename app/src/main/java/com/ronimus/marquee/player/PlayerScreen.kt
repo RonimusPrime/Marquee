@@ -217,7 +217,11 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
 
     // Marathon: the film that follows this one in its collection, if the setting is on.
     val nextFilm: Title? = remember(request) {
-        if (isExtra || title !is Movie || !settings.collectionAutoplay) null
+        if (isExtra || title !is Movie) null
+        else if (request.cinemaRemaining != null) request.cinemaRemaining.firstNotNullOfOrNull { id ->
+            (vm.library.value.find(id) as? Movie)?.takeUnless { vm.userState.value.isHidden(id) }
+        }
+        else if (!settings.collectionAutoplay) null
         else Rows.nextInCollection(title, Rows.collectionOf(title, vm.library.value, vm.userState.value), vm.userState.value)
     }
     var nextFilmDismissed by remember { mutableStateOf(false) }

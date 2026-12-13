@@ -94,6 +94,7 @@ fun CollectionScreen(vm: AppViewModel, id: String) {
                     Text("${collection.countLabel} in your library", color = TextDim, fontSize = 14.sp)
                     androidx.compose.foundation.layout.Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(top = 14.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (next != null) ActionButton("Play ${next.displayTitle}", Icons.Filled.PlayArrow, { vm.play(next) }, primary = true)
+                        if (collection.titles.count { it is com.ronimus.marquee.model.Movie } >= 2) ActionButton("Cinema Mode", null, { vm.startCinema(collection) })
                         if (collection.isUser) {
                             ActionButton(if (collection.onHome) "On Home ✓" else "Show on Home", null, { vm.setCollectionOnHome(collection.id, !collection.onHome) })
                         }

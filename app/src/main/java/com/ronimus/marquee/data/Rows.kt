@@ -17,7 +17,7 @@ enum class WatchFilter(val label: String) { ALL("All"), UNWATCHED("Unwatched"), 
 
 /** Order of the Collections shelf (Settings → Library → Collections order). */
 enum class CollectionOrder(val label: String) {
-    YOURS_FIRST("Yours first, then the biggest series"), TITLE("A–Z"), SIZE("Most titles first"), RECENT("Newest additions first"),
+    YOURS_FIRST("Yours first, then the biggest series"), YOURS_ALPHABETICAL("Yours first, then alphabetical"), TITLE("A–Z"), SIZE("Most titles first"), RECENT("Newest additions first"),
 }
 
 enum class SortOrder(val label: String, val needsScores: Boolean = false) {
@@ -259,6 +259,7 @@ object Rows {
     /** [list] as Rows.collections builds it (yours A–Z, then TMDB series by size), reordered for [order]. */
     fun sortCollections(list: List<MovieCollection>, order: CollectionOrder): List<MovieCollection> = when (order) {
         CollectionOrder.YOURS_FIRST -> list
+        CollectionOrder.YOURS_ALPHABETICAL -> list.sortedWith(compareByDescending<MovieCollection> { it.isUser }.thenBy { sortKey(it.name) }.thenBy { it.id })
         CollectionOrder.TITLE -> list.sortedBy { sortKey(it.name) }
         CollectionOrder.SIZE -> list.sortedWith(compareByDescending<MovieCollection> { it.titles.size }.thenBy { sortKey(it.name) })
         CollectionOrder.RECENT -> list.sortedWith(compareByDescending<MovieCollection> { c -> c.titles.maxOfOrNull { it.addedMs } ?: 0L }.thenBy { sortKey(it.name) })

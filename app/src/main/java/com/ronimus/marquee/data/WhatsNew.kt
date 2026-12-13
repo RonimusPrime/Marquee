@@ -8,6 +8,11 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(160, listOf(
+            "New collection order: Yours first, then alphabetical. Personal collections stay first, with both groups sorted A–Z.",
+            "Cinema Mode starts a collection movie session in displayed order, playing unwatched films first (or all films if all are watched). Uses the built-in player.",
+            "Collection playback handover preserves the correct resume version.",
+        )),
         Entry(159, listOf(
             "Search now supports combined media type, resolution, viewing status and genre filters, including browsing without typing a query.",
             "Filtered searches remain within your library; search computation runs off the UI thread.",
