@@ -222,10 +222,12 @@ class LibraryRepository(
         _scan.value = ScanState.Done(warnings)
     }
 
+    @Synchronized
     private fun publish(lib: Library) {
         val fixed = applyRemaps(lib)
-        _library.value = fixed
+        if (_library.value == fixed) return
         store.write(fixed)
+        _library.value = fixed
     }
 
     /**
@@ -544,9 +546,11 @@ class LibraryRepository(
         if (tagged != null) return tagged
         val nfo = f.nfo ?: return null
         val cacheKey = "${f.host}/${f.share}/$nfo"
-        val hint = synchronized(nfoCache) { nfoCache[cacheKey] } ?: runCatching {
+        val cached = synchronized(nfoCache) { nfoCache.containsKey(cacheKey) to nfoCache[cacheKey] }
+        if (cached.first) return cached.second?.tmdbId
+        val hint = runCatching {
             NfoParser.parse(fs.readAll(f.host, f.share, nfo).decodeToString())
-        }.getOrNull()?.also { synchronized(nfoCache) { nfoCache[cacheKey] = it } }
+        }.getOrNull().also { synchronized(nfoCache) { nfoCache[cacheKey] = it } }
         return hint?.tmdbId
     }
 

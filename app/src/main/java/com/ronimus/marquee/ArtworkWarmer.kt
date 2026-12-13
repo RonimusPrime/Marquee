@@ -22,7 +22,7 @@ class ArtworkWarmer(private val context: Context, private val container: AppCont
 
     @OptIn(FlowPreview::class)
     fun start() {
-        container.scope.launch {
+        container.scope.launch(kotlinx.coroutines.Dispatchers.IO) {
             delay(4_000) // let the first screen load its own images first
             container.library.library
                 .distinctUntilChangedBy { lib -> lib.titles.map { it.posterUrl } }

@@ -55,15 +55,16 @@ object LibrarySearch {
      * [search] split into films and shows, plus collections whose name matches every word, and people in
      * the library (cast, top-billed) whose name does: most films first.
      */
-    fun grouped(titles: List<Title>, collections: List<MovieCollection>, query: String): Grouped {
+    fun grouped(titles: List<Title>, collections: List<MovieCollection>, query: String, includePeople: Boolean = true): Grouped {
         val hits = search(titles, query)
         val words = join(FilenameParser.normalize(query)).split(' ').filter { it.isNotEmpty() }
+        if (words.isEmpty()) return Grouped(emptyList(), emptyList(), emptyList(), emptyList())
         fun nameMatches(name: String): Boolean {
             val parts = FilenameParser.normalize(name).split(' ').filter { it.isNotEmpty() }
             return words.isNotEmpty() && words.all { w -> parts.any { it == w || (w.length >= 2 && it.startsWith(w)) } }
         }
         val colls = collections.filter { nameMatches(it.name.removeSuffix(" Collection")) }
-        val people = titles.asSequence()
+        val people = if (!includePeople) emptyList() else titles.asSequence()
             .flatMap { t -> t.meta?.people.orEmpty().take(10).asSequence() }
             .filter { it.id > 0 && nameMatches(it.name) }
             .groupBy { it.id }

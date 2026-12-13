@@ -59,7 +59,7 @@ fun SearchScreen(vm: AppViewModel) {
                 val sorted = eligible.sortedBy { it.displayTitle.lowercase() }
                 LibrarySearch.Grouped(sorted.filterIsInstance<com.ronimus.marquee.model.Movie>(), sorted.filterIsInstance<com.ronimus.marquee.model.Show>(), emptyList(), emptyList())
             } else {
-                val found = LibrarySearch.grouped(eligible, if (active || query.isBlank()) emptyList() else com.ronimus.marquee.data.Rows.collections(library, state), query)
+                val found = LibrarySearch.grouped(eligible, if (active || query.isBlank()) emptyList() else com.ronimus.marquee.data.Rows.collections(library, state), query, includePeople = !active)
                 if (active) found.copy(collections = emptyList(), people = emptyList()) else found
             }
         }

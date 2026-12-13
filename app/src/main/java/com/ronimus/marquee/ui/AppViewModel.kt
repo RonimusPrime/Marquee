@@ -363,7 +363,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         var focusRow: String? = null
         var focusId: String? = null
     }
-    private val homeMemories = HashMap<String, HomeMemory>()
+    // Search queries can create a new entry on every keystroke. Bound retained navigation state.
+    private val homeMemories = object : LinkedHashMap<String, HomeMemory>(128, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, HomeMemory>?): Boolean = size > 128
+    }
     fun homeMemory(key: String): HomeMemory = homeMemories.getOrPut(key) { HomeMemory() }
 
     fun goHome() = _backStack.update { listOf(Screen.Home(HomeTab.HOME)) }

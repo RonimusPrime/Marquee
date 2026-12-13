@@ -8,6 +8,11 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(162, listOf(
+            "Reduced unnecessary library snapshot writes and repeated NFO lookups during a scan.",
+            "Bounded retained navigation history and reduced unnecessary search filtering and people lookups.",
+            "Artwork cache warming runs off the UI thread.",
+        )),
         Entry(161, listOf(
             "NAS recycle bin in Settings → Library lists recoverable movies and restores them without overwriting existing originals.",
             "Recovery maps are validated, partial restores can be retried, and the library rescans after restoration.",
