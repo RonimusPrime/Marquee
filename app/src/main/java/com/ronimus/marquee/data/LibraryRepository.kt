@@ -105,6 +105,9 @@ class LibraryRepository(
         } catch (e: CancellationException) {
             _scan.value = ScanState.Done(listOf("Scan cancelled"))
             throw e
+        } catch (e: Exception) {
+            _scan.value = ScanState.Done(listOf("Scan failed: ${e.message ?: e.javaClass.simpleName}"))
+            throw e
         } finally {
             scanLock.unlock()
         }
@@ -755,6 +758,7 @@ class LibraryRepository(
      * nothing unlisted can go). Removes the film from the library; versions not deleted stay.
      */
     suspend fun deleteMovie(movie: Movie, paths: List<String>) = withContext(Dispatchers.IO) {
+        restoreLock.withLock {
         val f = movie.file
         val files = paths.filterNot { it.endsWith("/") }.distinct()
         check(files.isNotEmpty()) { "No files selected" }
@@ -792,7 +796,11 @@ class LibraryRepository(
                 if (m.id != movie.id) m else left.firstOrNull()?.let { next -> m.copy(file = next, versions = left.drop(1)) }
             }))
         }
-        failure?.let { throw IllegalStateException("Move interrupted. Check recovery map at $batch/restore.txt before retrying.", it) }
+        failure?.let {
+            if (it is CancellationException) throw it
+            throw IllegalStateException("Move interrupted. Check recovery map at $batch/restore.txt before retrying.", it)
+        }
+        }
     }
 
     data class TrashEntry(val host: String, val share: String, val batch: String, val title: String, val remaining: Int)
@@ -809,6 +817,7 @@ class LibraryRepository(
                     coroutineContext.ensureActive()
                     val batch = ".marquee/trash/${folder.name}"
                     try {
+                        TrashPlan.validateBatch(batch)
                         val recovery = TrashPlan.parse(batch, pool.readAll(src.host, src.share, "$batch/restore.txt").decodeToString())
                         val names = pool.list(src.host, src.share, batch).filterNot { it.isDirectory }.map { it.name }.toSet()
                         val count = recovery.moves.count { it.to.substringAfterLast('/') in names }
@@ -826,8 +835,11 @@ class LibraryRepository(
 
     suspend fun restoreTrash(entry: TrashEntry): Int = withContext(Dispatchers.IO) {
         restoreLock.withLock {
-            check(settings.current.sources.any { it.type == com.ronimus.marquee.model.SourceType.SMB && it.host == entry.host && it.share == entry.share }) { "NAS source removed" }
+            val roots = settings.current.sources.filter { it.type == com.ronimus.marquee.model.SourceType.SMB && it.host == entry.host && it.share == entry.share }.map { it.path }
+            check(roots.isNotEmpty()) { "NAS source removed" }
+            TrashPlan.validateBatch(entry.batch)
             val recovery = TrashPlan.parse(entry.batch, pool.readAll(entry.host, entry.share, "${entry.batch}/restore.txt").decodeToString())
+            check(recovery.moves.all { TrashPlan.insideRoots(it.from, roots) }) { "Recovery map points outside configured media folders" }
             val pending = recovery.moves.filter { pool.exists(entry.host, entry.share, it.to) }
             // Preflight the whole batch; never overwrite a recreated original.
             for (move in pending) {

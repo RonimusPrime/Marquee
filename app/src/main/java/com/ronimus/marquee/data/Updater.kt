@@ -9,6 +9,9 @@ import android.os.Build
 import android.util.Log
 import com.ronimus.marquee.BuildConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlin.coroutines.coroutineContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -56,7 +59,11 @@ class Updater(private val context: Context, private val http: OkHttpClient) {
 
     /** Downloads the APK and hands it to Android's installer; the user confirms on screen. */
     suspend fun downloadAndInstall(token: String, info: UpdateInfo, onProgress: (Float) -> Unit) = withContext(Dispatchers.IO) {
-        val file = File(context.cacheDir, "update.apk")
+        val url = info.assetUrl.toHttpUrlOrNull() ?: throw IOException("Invalid update URL")
+        check(url.isHttps && ((url.host == "api.github.com" && url.encodedPath.startsWith("/repos/$REPO/releases/assets/")) ||
+            (url.host == "github.com" && url.encodedPath.startsWith("/$REPO/releases/download/")))) { "Unexpected update source" }
+        val file = File.createTempFile("marquee-update-", ".apk", context.cacheDir)
+        try {
         val req = Request.Builder()
             .url(info.assetUrl)
             .apply { if (token.isNotBlank()) header("Authorization", "Bearer $token") }
@@ -72,10 +79,12 @@ class Updater(private val context: Context, private val http: OkHttpClient) {
                     val buf = ByteArray(64 * 1024)
                     var done = 0L
                     while (true) {
+                        coroutineContext.ensureActive()
                         val n = input.read(buf)
                         if (n < 0) break
-                        out.write(buf, 0, n)
                         done += n
+                        if (info.sizeBytes > 0 && done > info.sizeBytes) throw IOException("APK exceeds expected size")
+                        out.write(buf, 0, n)
                         if (total > 0) onProgress(done.toFloat() / total)
                     }
                 }
@@ -98,6 +107,7 @@ class Updater(private val context: Context, private val http: OkHttpClient) {
             if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
         }
         val sessionId = installer.createSession(params)
+        try {
         installer.openSession(sessionId).use { session ->
             session.openWrite("marquee.apk", 0, file.length()).use { out ->
                 file.inputStream().use { it.copyTo(out) }
@@ -107,6 +117,11 @@ class Updater(private val context: Context, private val http: OkHttpClient) {
             val pi = PendingIntent.getBroadcast(context, sessionId, Intent(context, InstallResultReceiver::class.java), flags)
             session.commit(pi.intentSender)
         }
+        } catch (e: Exception) {
+            runCatching { installer.abandonSession(sessionId) }
+            throw e
+        }
+        } finally { file.delete() }
     }
 
     companion object {

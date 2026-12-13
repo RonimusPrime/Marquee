@@ -8,6 +8,11 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(163, listOf(
+            "Update downloads validate their source, respect cancellation and clean temporary APKs and failed installer sessions.",
+            "NAS trash restoration validates batch IDs and configured media roots; local trash moves and restoration are serialized.",
+            "Scan failures no longer leave the progress indicator stuck.",
+        )),
         Entry(162, listOf(
             "Reduced unnecessary library snapshot writes and repeated NFO lookups during a scan.",
             "Bounded retained navigation history and reduced unnecessary search filtering and people lookups.",
