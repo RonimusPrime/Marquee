@@ -57,6 +57,12 @@ jobs:
           mkdir -p out
           cp app/build/outputs/apk/release/*.apk "out/marquee-${MARQUEE_VERSION_NAME}.apk"
 
+      - name: Verify release APK signature
+        run: |
+          apksigner="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          test -x "$apksigner"
+          "$apksigner" verify --verbose --print-certs out/*.apk
+
       # Open the APK on an Android 11 emulator (the Shield's version) before anyone can get it:
       # a crash on launch fails the build, so it's never published.
       - name: Enable KVM for the emulator
@@ -84,7 +90,7 @@ jobs:
           target: android-tv
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: bash .github/smoke.sh out/marquee-${{ env.MARQUEE_VERSION_NAME }}.apk
+          script: bash .github/smoke.sh out/marquee-${{ env.MARQUEE_VERSION_NAME }}.apk tv
 
       - uses: actions/upload-artifact@v4
         with:
@@ -104,7 +110,10 @@ jobs:
           else echo "publish=false" >> "$GITHUB_OUTPUT"; echo "::notice::main is now $head; not publishing ${{ github.sha }}"; fi
       - name: Refresh "latest" release
         if: steps.tip.outputs.publish == 'true'
-        run: cp out/*.apk out-latest.apk && mkdir -p latest && mv out-latest.apk latest/marquee.apk
+        run: |
+          mkdir -p latest
+          cp out/*.apk latest/marquee.apk
+          (cd latest && sha256sum marquee.apk > marquee.apk.sha256)
       - uses: softprops/action-gh-release@v2
         if: steps.tip.outputs.publish == 'true'
         with:
@@ -113,7 +122,9 @@ jobs:
           target_commitish: ${{ github.sha }}
           make_latest: true
           body: "Build ${{ env.MARQUEE_VERSION_NAME }} from ${{ github.sha }}. Download marquee.apk below."
-          files: latest/marquee.apk
+          files: |
+            latest/marquee.apk
+            latest/marquee.apk.sha256
 
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/v')

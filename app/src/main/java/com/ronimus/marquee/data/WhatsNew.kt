@@ -8,6 +8,10 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(169, listOf(
+            "Expanded Android TV release checks to exercise remote navigation between first-run Home and Settings, with screen assertions and crash detection.",
+            "Release workflow checks the APK signing certificate and publishes a SHA-256 checksum for the downloadable APK.",
+        )),
         Entry(168, listOf(
             "Integrated Help now covers edition selection, smart search, Cinema Mode, NAS recycle bin, Library Intelligence Center and Playback Doctor.",
             "Updated backup, PIN, pairing and update guidance; corrected the outdated permanent movie deletion warning.",

@@ -22,3 +22,6 @@ if ! adb shell pidof "$PKG" >/dev/null; then
   exit 1
 fi
 echo "Marquee launched and stayed up"
+if [[ "${2:-}" == tv ]]; then
+  bash .github/tv-navigation.sh || exit 1
+fi

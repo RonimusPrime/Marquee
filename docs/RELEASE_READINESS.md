@@ -1,6 +1,6 @@
 # Marquee 1.0 readiness
 
-Baseline: Build 167 (successful CI and published). Candidate: Build 168. This checklist records release gates, not results of physical testing.
+Baseline: Build 168 (successful CI and published). Candidate: Build 169. This checklist records release gates, not results of physical testing.
 
 ## Automated gates
 
@@ -8,6 +8,8 @@ Baseline: Build 167 (successful CI and published). Candidate: Build 168. This ch
 - [ ] Android and Android TV emulator launch smoke tests pass.
 - [ ] Candidate APK is published and update discovery reports the expected build.
 - [ ] No known failed CI step.
+- [ ] Release APK signature verifies; latest release includes SHA-256 checksum.
+- [ ] Android TV emulator D-pad navigation between first-run Home and Settings passes. This is a limited smoke test, not physical Shield acceptance.
 
 ## Physical acceptance (Shield and paired devices)
 
