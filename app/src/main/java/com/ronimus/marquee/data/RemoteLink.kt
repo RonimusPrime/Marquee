@@ -87,6 +87,7 @@ class RemoteLink(
     val nowPlaying = MutableStateFlow(NowPlaying())
     /** True while Marquee is on screen; Android won't let it start playback from the background. */
     @Volatile var visible = false
+    private val pairingAllowed get() = visible && !settings.current.currentProfile.kids
 
     @Synchronized
     fun cancelPairing() { _pairPrompt.value = null; pairingPeer = null }
@@ -154,7 +155,9 @@ class RemoteLink(
             val line = readLine(input) ?: return
             if (line.isEmpty()) break
             val i = line.indexOf(':')
-            if (i > 0) headers[line.substring(0, i).trim().lowercase()] = line.substring(i + 1).trim()
+            if (i <= 0) return
+            val name = line.substring(0, i).trim().lowercase()
+            if (headers.put(name, line.substring(i + 1).trim()) != null) return
         }
         val length = headers["content-length"]?.let { it.toIntOrNull() ?: return } ?: 0
         if (length !in 0..65536 || headers.containsKey("transfer-encoding")) return
@@ -179,7 +182,7 @@ class RemoteLink(
         return when ("$method $path") {
             "GET /info" -> 200 to json.encodeToString(Info.serializer(), Info(deviceId(), deviceName()))
             "POST /pair-request" -> {
-                if (!visible) return 409 to reply(false, "Open Marquee on the TV first")
+                if (!pairingAllowed) return 409 to reply(false, "Open an adult profile on the TV to pair")
                 val now = android.os.SystemClock.elapsedRealtime()
                 if (now - lastPairRequestMs < 30_000 || _pairPrompt.value != null) return 409 to reply(false, "Pairing already pending or cooling down")
                 lastPairRequestMs = now
@@ -194,7 +197,7 @@ class RemoteLink(
                 200 to reply(true)
             }
             "POST /pair" -> {
-                if (!visible || pairingPeer != peer) return 403 to reply(false, "Request pairing from this device first")
+                if (!pairingAllowed || pairingPeer != peer) return 403 to reply(false, "Request pairing from this device first")
                 val prompt = _pairPrompt.value
                 val given = runCatching { json.decodeFromString(PairAnswer.serializer(), body).code }.getOrNull()
                 when {
@@ -213,20 +216,22 @@ class RemoteLink(
                 }
             }
             else -> {
-                if (token == null || hash(token) !in settings.current.remoteTokenHashes) return 401 to reply(false, "Not paired")
+                if (token == null || token.length != 48 || !token.all { it in '0'..'9' || it in 'a'..'f' } || hash(token) !in settings.current.remoteTokenHashes) return 401 to reply(false, "Not paired")
+                if (!visible || settings.current.currentProfile.kids) return 403 to reply(false, "Remote control requires a visible adult profile")
                 when ("$method $path") {
                     "GET /status" -> 200 to json.encodeToString(NowPlaying.serializer(), nowPlaying.value)
                     "POST /play" -> {
                         if (!visible) return 409 to reply(false, "Open Marquee on the TV first, then try again.")
                         val p = runCatching { json.decodeFromString(Play.serializer(), body) }.getOrNull() ?: return 400 to reply(false, "Bad request")
-                        if (!_commands.tryEmit(Command.Start(p))) return 409 to reply(false, "TV busy; retry")
+                        if (p.titleId.isBlank() || p.titleId.length > 1024 || (p.episodeKey?.length ?: 0) > 4096) return 400 to reply(false, "Invalid title")
+                        if (_commands.subscriptionCount.value == 0 || !_commands.tryEmit(Command.Start(p))) return 409 to reply(false, "TV busy; retry")
                         200 to reply(true)
                     }
                     "POST /control" -> {
                         val c = runCatching { json.decodeFromString(Control.serializer(), body) }.getOrNull() ?: return 400 to reply(false, "Bad request")
                         // A search needs the TV's screen up to land anywhere; say so instead of dropping it.
-                        if (c.action == "search" && !visible) return 409 to reply(false, "Open Marquee on the TV first, then try again.")
-                        if (!_commands.tryEmit(Command.Remote(c))) return 409 to reply(false, "TV busy; retry")
+                        if (!RemotePolicy.allowedAction(c.action, c.ms, c.text)) return 400 to reply(false, "Invalid remote control request")
+                        if (_commands.subscriptionCount.value == 0 || !_commands.tryEmit(Command.Remote(c))) return 409 to reply(false, "TV busy; retry")
                         200 to reply(true)
                     }
                     else -> 404 to reply(false, "Unknown request")

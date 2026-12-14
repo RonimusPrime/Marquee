@@ -8,6 +8,11 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(170, listOf(
+            "Remote control and pairing require a visible adult profile; child profiles cannot be controlled through the LAN remote.",
+            "Remote requests reject duplicate headers, invalid credentials, oversized searches and unsafe seek values.",
+            "Added remote input validation regression tests. Encrypted transport remains a separate release gate.",
+        )),
         Entry(169, listOf(
             "Expanded Android TV release checks to exercise remote navigation between first-run Home and Settings, with screen assertions and crash detection.",
             "Release workflow checks the APK signing certificate and publishes a SHA-256 checksum for the downloadable APK.",
