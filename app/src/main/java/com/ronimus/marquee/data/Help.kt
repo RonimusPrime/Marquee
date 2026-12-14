@@ -80,8 +80,12 @@ object Help {
                 Item(
                     "What order are collections in?",
                     "By default your own collections come first (A–Z), then film series with the most films first. " +
-                        "Settings → Library → Collections order switches between that, A–Z, most titles first and newest additions first. " +
+                        "Settings → Library → Collections order offers five choices: the default, Yours first, then alphabetical (both groups A–Z), A–Z across all collections, Most titles first and Newest additions first. " +
                         "Inside a collection, film series are in release order and your own collections in the order you added titles.",
+                ),
+                Item(
+                    "Cinema Mode",
+                    "Open a collection with at least two movies and select Cinema Mode. It plays the unwatched movies in the displayed order, or all movies if everything is watched. It uses the built-in player. Back exits the session.",
                 ),
                 Item(
                     "Making a Favorites row",
@@ -136,6 +140,10 @@ object Help {
                     "Titles, actors and directors. Your recent searches are kept for quick reuse. Results you don't own can be added to the Wanted list.",
                 ),
                 Item(
+                    "Smart search filters",
+                    "Open Filters in Search to combine media type, resolution, viewing status and genre. Apply filters without typing to browse matching library titles. Resolution can match any available copy; unknown resolution is not assumed to be 4K. Reset filters returns to normal search.",
+                ),
+                Item(
                     "How are results arranged?",
                     "In groups: Films, Shows, Collections (film series and your own) and People whose name matches. Selecting a person shows their films and shows in your library.",
                 ),
@@ -155,7 +163,11 @@ object Help {
             listOf(
                 Item(
                     "Resume and Continue Watching",
-                    "Marquee remembers where you stopped in every film and episode, per profile. Remove something from Continue Watching with Hold OK → Remove.",
+                    "Marquee remembers where you stopped in every film and episode, per profile. Play or Resume starts the player without a second Play press. Hold OK to remove a title from Continue Watching; use Restore to Continue Watching to bring it back.",
+                ),
+                Item(
+                    "Choosing a movie version",
+                    "Select version on the movie page opens Compare editions. It shows available copies, resolution, file size, source and estimated average bitrate when known. Choose the copy using the remote. Resume normally uses the version with saved progress.",
                 ),
                 Item(
                     "Skipping intros and credits",
@@ -175,7 +187,7 @@ object Help {
                 Item(
                     "Options in the player",
                     "Audio track, Subtitles, Chapters, Playback speed, Sleep timer, Aspect ratio and Zoom, Night mode for quieter peaks, picture adjustments, " +
-                        "intro and credits marks, Playback info, and Open in another player.",
+                        "intro and credits marks, Playback Doctor, and Open in another player.",
                 ),
                 Item(
                     "Using another player",
@@ -258,7 +270,7 @@ object Help {
             listOf(
                 Item(
                     "Does Marquee ever move or delete files by itself?",
-                    "No. Every change to your NAS shows a preview first and waits for you to confirm.",
+                    "Library organization and movie deletion require confirmation. Other enabled features, such as saving metadata, downloading subtitles and synchronization, may write files automatically.",
                 ),
                 Item(
                     "Organize library into folders",
@@ -276,9 +288,14 @@ object Help {
                         "and offers to move or remove them.",
                 ),
                 Item(
-                    "Deleting a film completely",
-                    "Hold OK → Delete…. The confirmation lists everything that will go: the video, its folder, artwork, subtitles and other companion files. " +
-                        "It can't be undone.",
+                    "Deleting and restoring a movie",
+                    "Hold OK → Delete…. Review the file list before confirming. Confirmed movie files on the selected share move to .marquee/trash with a recovery map; folders are retained. " +
+                        "Settings → Library → NAS recycle bin lists recoverable batches. Select one and confirm restoration. Original folders must exist; existing files are never overwritten. " +
+                        "A partial restore can be retried. There is no automatic purge. Tidy leftover files is separate and can permanently delete files.",
+                ),
+                Item(
+                    "Library Intelligence Center",
+                    "Settings → Library → Library Intelligence Center summarizes indexed storage, editions, resolution, missing metadata and artwork. It also links to maintenance reports. Storage totals are not NAS free-space measurements; missing sidecar subtitles do not prove embedded subtitles are absent.",
                 ),
                 Item(
                     "Quality, duplicates and folder audits",
@@ -314,7 +331,7 @@ object Help {
                 ),
                 Item(
                     "Kids profiles",
-                    "A kids profile only shows titles up to its rating (G, PG or PG-13). Set a Parental PIN so a child can't leave the kids profile or open Settings.",
+                    "A kids profile only shows titles up to its rating (G, PG or PG-13). Set a Parental PIN to restrict leaving the kids profile or opening Settings. Existing PINs migrate after successful entry; five failed attempts cause a temporary cooldown. This is an in-app restriction, not an operating-system security boundary.",
                 ),
                 Item(
                     "Ask who's watching",
@@ -328,7 +345,7 @@ object Help {
                 Item(
                     "Using the tablet as a remote",
                     "On the tablet: Settings → TV remote, pick the TV and enter the code shown on the TV. If the TV isn't found, type the address shown in the TV's " +
-                        "Settings → Phones and tablets.",
+                        "Settings → Phones and tablets. Keep Marquee visible on the TV during pairing. Pairing requests have a cooldown; use only a trusted home network because remote traffic is not encrypted.",
                 ),
                 Item(
                     "Play on TV",
@@ -371,7 +388,7 @@ object Help {
                 ),
                 Item(
                     "Backup",
-                    "Settings → Backup → Back up settings to the NAS saves your settings and profiles; Automatic backup does it regularly, and Restore settings from the NAS brings them back.",
+                    "Settings → Backup → Back up settings to the NAS saves settings and profiles. New configuration backups require encryption; keep the passphrase safe. Restore settings from the NAS brings them back. Back up media separately.",
                 ),
             ),
         ),
@@ -380,7 +397,7 @@ object Help {
             listOf(
                 Item(
                     "How do I update?",
-                    "Settings → Updates → Check for updates downloads and installs the newest build over the top; nothing is lost. " +
+                    "Settings → Updates → Check for updates checks for the newest build. If an update is available, select it to download and follow Android installation prompts. Install over the existing app to preserve data; keep a backup. " +
                         "Public releases need no token. If the repository is private, set a read-only GitHub token in Settings → Updates.",
                 ),
                 Item(
@@ -403,8 +420,8 @@ object Help {
                 ),
                 Item(
                     "A file won't play or stutters",
-                    "Open Options → Playback info to see the format and buffer. If the built-in player can't decode it, use Open in another player. " +
-                        "Stutter on very large 4K files usually means the network to the NAS is too slow; use a wired connection for the Shield.",
+                    "Open Options → Playback Doctor to see codecs, buffer, bitrate and dropped frames. Save playback diagnostics writes a report to the NAS. " +
+                        "Advisory hints can be disabled in Settings → Playback → Playback Doctor warnings without hiding actual errors. Hints are estimates, not proof of the cause. Check wired networking, decoding and receiver compatibility; use Open in another player if needed.",
                 ),
                 Item(
                     "No sound",

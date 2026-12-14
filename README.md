@@ -1,29 +1,46 @@
 # Marquee
 
-Netflix-style player for movies and TV shows on your NAS. It reads SMB shares directly. One APK covers Android TV, Google TV, phones and tablets. There are no accounts, subscriptions or cloud services.
+Personal media library and player for Android TV, Google TV, phones and tablets. Marquee reads SMB2/3 NAS shares directly and supports local media folders. No Marquee account or subscription is required; optional metadata, subtitle and watch-history integrations use external services.
+
+## Install and update
+
+Use the [latest GitHub APK](https://github.com/RonimusPrime/Marquee/releases/latest) or Settings → Updates → Check for updates inside Marquee. Select an available update and follow Android's installation prompts. Install over the existing app; do not uninstall or clear data merely to update. Back up settings and media first.
 
 ## Features
-- **Library:** scans SMB folders (SMB2/3) and works out titles, years, seasons and episodes from file and folder names.
-- **Artwork:** uses `poster.jpg` / `fanart.jpg` / `Name-poster.jpg` from your folders first, then TMDB (free API key) for posters, backdrops, descriptions, ratings, genres and episode names/thumbnails.
-- **Home:** rows for Continue Watching, My List, Recently Added, Top Rated, genres and A–Z, with separate Movies and Shows tabs.
-- **Search:** covers titles, years, genres and episode names, and tolerates typos.
-- **Built-in player (Media3):** resume, auto next episode, external .srt/.ass/.vtt subtitles, audio and subtitle track pickers, speed 0.5–2×, subtitle size, aspect ratio, equalizer, volume boost, brightness/contrast/saturation, sleep timer, screenshots, and picture-in-picture on phones.
-- **External players:** VLC, MX Player and Just Player get your resume position and send it back. "Other app" uses the system picker. Files go out through a loopback-only HTTP stream, so the NAS password never leaves Marquee.
-- **Fallback:** when the built-in player can't decode a file (e.g. TrueHD/DTS-HD on many TVs), Marquee asks, or switches automatically to your external player.
-- **Sync:** progress and My List are kept in `.marquee/state.json` on your first share, so every TV and phone in the house stays in step.
-- **NAS discovery:** finds servers via mDNS. NAS passwords are stored encrypted with the Android Keystore.
+
+- NAS discovery, library scanning, local artwork/NFO, optional TMDB and OMDb metadata.
+- Configurable Home rows, personal and automatic collections, five collection sort modes, profiles and viewing history.
+- Smart search by title, person, media type, resolution, viewing status and genre.
+- Multiple movie editions with explicit version selection, resume tracking and comparison.
+- Media3 playback, audio/subtitle tracks, refresh-rate matching, surround sound options, picture controls, intro/credits handling, and external player fallback. Actual format support depends on hardware and codecs.
+- Cinema Mode for collection movies and shuffled show episodes.
+- Playback Doctor statistics, optional advisory warnings and NAS diagnostic report.
+- Library Intelligence Center, quality/artwork audits and recoverable movie deletion.
+- NAS synchronization, optional Trakt, paired phone/tablet remote and offline downloads.
+
+## Safe library operations
+
+Movie deletion moves confirmed files on the selected NAS share to `.marquee/trash/<batch-id>` with a restoration map. Settings → Library → NAS recycle bin restores files if their original folders exist and the destinations are free. No automatic purge. Tidy leftover files is separate and may permanently delete files. Keep independent media backups.
+
+The integrated Settings → Help covers day-to-day operation, recovery and troubleshooting.
+
+## Security and release status
+
+The current signing identity is retained for compatibility, but its key is committed to repository history. Treat that key as exposed; migration must preserve update continuity or include a tested backup/reinstall/restore procedure. Do not assume the repository or signing material is private. Remote pairing is intended only for trusted LANs; traffic is not encrypted. Parental PINs are application restrictions, not device-wide access controls. Configuration backups require encryption for new exports.
+
+Build 168 is a pre-1.0 candidate, not an unconditional stable release. See [release readiness](docs/RELEASE_READINESS.md).
 
 ## Build
-Pushing to `main` makes GitHub Actions run the unit tests and build a release APK (artifact `marquee-apk`). Tagging `vX.Y.Z` also publishes a GitHub Release.
 
-Builds are signed with `signing/marquee-shared.jks` (committed to this private repo), so each new APK installs over the previous one. Don't run `scripts\setup-signing.ps1` unless you want a private key: switching keys means uninstalling once.
+GitHub Actions tests, assembles a release APK, performs Android and Android TV emulator launch smoke tests, and publishes the current successful main build to the latest release. Tagged builds also support versioned releases. Automated launch smoke tests are not equivalent to physical-device playback and D-pad testing.
 
-Install on a TV or phone with network ADB enabled:
+Use JDK 17 and the repository Gradle wrapper:
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\install-tv.ps1 -Device 192.168.1.50
+.\gradlew.bat :app:testDebugUnitTest :app:assembleRelease
 ```
 
-## Remote (Android TV)
-- With the controls hidden, Left/Right skips and OK pauses.
-- Down or Menu opens **Options**.
-- Up shows the controls.
+For network ADB installation, use the existing `scripts/install-tv.ps1` with the device address after enabling ADB on your own device.
+
+## Android TV controls
+
+Arrows move focus, OK selects, Back returns. In playback, OK toggles playback when controls are hidden; Left/Right seek, Down/Menu opens Options. Playback should begin directly from Play or Resume.

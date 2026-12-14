@@ -8,6 +8,11 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(168, listOf(
+            "Integrated Help now covers edition selection, smart search, Cinema Mode, NAS recycle bin, Library Intelligence Center and Playback Doctor.",
+            "Updated backup, PIN, pairing and update guidance; corrected the outdated permanent movie deletion warning.",
+            "Added a release-readiness checklist and current feature documentation.",
+        )),
         Entry(167, listOf(
             "NAS restoration waits for an active scan and requests a fresh scan even after a partial restore.",
             "Deleted files are filtered from pending rename records, and search no longer displays results from a previous query while computing new matches.",
