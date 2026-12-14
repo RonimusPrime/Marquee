@@ -482,8 +482,17 @@ class MainActivity : ComponentActivity() {
         vm.onForeground()
     }
 
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
-        keyInterceptor?.invoke(event) == true || super.dispatchKeyEvent(event)
+    private val heldActivationKeys = mutableSetOf<Int>()
+    fun activationKeysDown(): Set<Int> = heldActivationKeys.toSet()
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER ||
+            event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER || event.keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
+            if (event.action == KeyEvent.ACTION_DOWN) heldActivationKeys.add(event.keyCode)
+            else if (event.action == KeyEvent.ACTION_UP) heldActivationKeys.remove(event.keyCode)
+        }
+        return keyInterceptor?.invoke(event) == true || super.dispatchKeyEvent(event)
+    }
 
     private fun updatePipParams() {
         if (isTv || Build.VERSION.SDK_INT < 26) return

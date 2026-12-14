@@ -255,8 +255,8 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                 setAudioSessionId(audioSession)
                 trackSelectionParameters = preferredTracks(trackSelectionParameters, settings, vm.trackMemory(request.titleId))
                 setMediaItems(queue.mapIndexed { i, f -> mediaItem(f, labels[i], offline = container.offline) }, 0, request.startMs)
-                prepare()
                 playWhenReady = true
+                prepare()
             }
     }
 
@@ -625,7 +625,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
             when (c.action) {
                 "play" -> player.play()
                 "pause" -> player.pause()
-                "toggle" -> if (player.isPlaying) player.pause() else player.play()
+                "toggle" -> if (player.playWhenReady) player.pause() else player.play()
                 "seekBy" -> player.seekTo((player.currentPosition + c.ms).coerceIn(0, player.duration.takeIf { it > 0 } ?: Long.MAX_VALUE))
                 "seekTo" -> player.seekTo(c.ms.coerceAtLeast(0))
                 "next" -> if (player.hasNextMediaItem()) player.seekToNextMediaItem()
@@ -779,9 +779,14 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
         }
     }
 
+    // A press that opened the player must not also toggle its playback.
+    val startupKeys = remember(player) { StartupKeyGuard(activity.activationKeysDown()) }
     // D-pad: with controls hidden, Left/Right skip, OK pauses, Down/Menu open Options.
     DisposableEffect(player) {
         activity.keyInterceptor = handler@{ event ->
+            val activation = event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER ||
+                event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER || event.keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+            if (activation && startupKeys.consume(event.keyCode, event.action == KeyEvent.ACTION_DOWN, event.repeatCount)) return@handler true
             // Back/Stop always leave the player in one press (the Options panel handles its own Back).
             // While scrubbing, Back cancels the preview and OK jumps to it.
             if (ioError != null) return@handler false // The retry dialog owns its remote keys.
@@ -826,14 +831,14 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
             val view = playerViewRef ?: return@handler false
             when (event.keyCode) {
                 KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_SETTINGS -> { panel = Panel.MAIN; true }
-                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { if (player.isPlaying) player.pause() else player.play(); true }
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { if (player.playWhenReady) player.pause() else player.play(); true }
                 KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { player.seekForward(); true }
                 KeyEvent.KEYCODE_MEDIA_REWIND -> { player.seekBack(); true }
                 else -> if (view.isControllerFullyVisible) false else when (event.keyCode) {
                     KeyEvent.KEYCODE_DPAD_LEFT -> { scrub(-1); true }
                     KeyEvent.KEYCODE_DPAD_RIGHT -> { scrub(+1); true }
                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                        if (player.isPlaying) { player.pause(); view.showController() } else player.play()
+                        if (player.playWhenReady) { player.pause(); view.showController() } else player.play()
                         true
                     }
                     KeyEvent.KEYCODE_DPAD_DOWN -> { panel = Panel.MAIN; true }

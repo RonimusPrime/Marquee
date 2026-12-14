@@ -8,6 +8,11 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(165, listOf(
+            "Play and Resume request playback immediately; remote activation keys carried over from the previous screen no longer toggle playback during startup.",
+            "Play/pause respects the requested playback state while buffering.",
+            "Added regression tests for remote key handover.",
+        )),
         Entry(164, listOf(
             "Viewing progress, collections, intro marks, history and Wanted list synchronization now resolve equal timestamps consistently across devices.",
             "Added regression tests for synchronization convergence and preservation of collection removal records.",
