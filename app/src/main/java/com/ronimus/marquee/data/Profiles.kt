@@ -55,6 +55,39 @@ fun com.ronimus.marquee.model.Library.forProfile(p: Profile): com.ronimus.marque
     )
 
 object Pin {
+    private const val PREFIX = "pbkdf2:"
+    private val random = java.security.SecureRandom()
+    // Retained only for migration of existing four-digit PINs.
     fun hash(pin: String): String = java.security.MessageDigest.getInstance("SHA-256")
         .digest(("marquee-pin:" + pin).toByteArray()).joinToString("") { "%02x".format(it) }
+
+    fun protect(pin: String): String {
+        require(pin.matches(Regex("[0-9]{4}")))
+        val salt = ByteArray(16).also(random::nextBytes)
+        val encoder = java.util.Base64.getEncoder()
+        return PREFIX + encoder.encodeToString(salt) + ":" + encoder.encodeToString(derive(pin, salt))
+    }
+
+    fun legacy(stored: String): Boolean = stored.matches(Regex("[0-9a-f]{64}"))
+
+    fun verify(pin: String, stored: String): Boolean {
+        if (!pin.matches(Regex("[0-9]{4}"))) return false
+        if (legacy(stored)) return java.security.MessageDigest.isEqual(hash(pin).toByteArray(), stored.toByteArray())
+        if (!stored.startsWith(PREFIX) || stored.length > 128) return false
+        return runCatching {
+            val parts = stored.removePrefix(PREFIX).split(':')
+            require(parts.size == 2)
+            val decoder = java.util.Base64.getDecoder()
+            val salt = decoder.decode(parts[0])
+            val expected = decoder.decode(parts[1])
+            require(salt.size == 16 && expected.size == 32)
+            java.security.MessageDigest.isEqual(derive(pin, salt), expected)
+        }.getOrDefault(false)
+    }
+
+    private fun derive(pin: String, salt: ByteArray): ByteArray {
+        val spec = javax.crypto.spec.PBEKeySpec(pin.toCharArray(), salt, 210_000, 256)
+        return try { javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded }
+        finally { spec.clearPassword() }
+    }
 }

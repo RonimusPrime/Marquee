@@ -80,12 +80,16 @@ class RemoteLink(
     private val _pairPrompt = MutableStateFlow<PairPrompt?>(null)
     val pairPrompt: StateFlow<PairPrompt?> = _pairPrompt.asStateFlow()
     private var pairAttempts = 0
+    private var pairingPeer: String? = null
+    private var lastPairRequestMs = -30_000L
+    private val connections = java.util.concurrent.Semaphore(8)
     /** What the player is doing, reported to the remote. Set by the player. */
     val nowPlaying = MutableStateFlow(NowPlaying())
     /** True while Marquee is on screen; Android won't let it start playback from the background. */
     @Volatile var visible = false
 
-    fun cancelPairing() { _pairPrompt.value = null }
+    @Synchronized
+    fun cancelPairing() { _pairPrompt.value = null; pairingPeer = null }
 
     /** This TV's address on the home network ("192.168.50.20:47800"), for typing into a tablet; null if unknown. */
     fun address(): String? {
@@ -111,7 +115,8 @@ class RemoteLink(
             advertise(s.localPort)
             while (!s.isClosed) {
                 val socket = runCatching { s.accept() }.getOrNull() ?: break
-                launch { runCatching { socket.use { handle(it) } }.onFailure { Log.w(TAG, "request failed", it) } }
+                if (!connections.tryAcquire()) { socket.close(); continue }
+                launch { try { socket.use { handle(it) } } catch (e: Exception) { Log.w(TAG, "request failed", e) } finally { connections.release() } }
             }
         }
     }
@@ -134,25 +139,32 @@ class RemoteLink(
     }
 
     private fun handle(socket: Socket) {
-        socket.soTimeout = 10_000
+        val peer = socket.inetAddress
+        if (!peer.isSiteLocalAddress && !peer.isLinkLocalAddress && !peer.isLoopbackAddress) return
+        socket.soTimeout = 5_000
         val input = BufferedInputStream(socket.getInputStream())
         val requestLine = readLine(input) ?: return
         val parts = requestLine.split(' ')
         if (parts.size < 2) return
         val (method, path) = parts[0] to parts[1]
         val headers = HashMap<String, String>()
+        var headerCount = 0
         while (true) {
+            if (++headerCount > 32) return
             val line = readLine(input) ?: return
             if (line.isEmpty()) break
             val i = line.indexOf(':')
             if (i > 0) headers[line.substring(0, i).trim().lowercase()] = line.substring(i + 1).trim()
         }
-        val length = headers["content-length"]?.toIntOrNull()?.coerceIn(0, 64 * 1024) ?: 0
-        val body = ByteArray(length).also { var got = 0; while (got < length) { val n = input.read(it, got, length - got); if (n < 0) break; got += n } }
-            .decodeToString()
+        val length = headers["content-length"]?.let { it.toIntOrNull() ?: return } ?: 0
+        if (length !in 0..65536 || headers.containsKey("transfer-encoding")) return
+        val bytesIn = ByteArray(length)
+        var got = 0
+        while (got < length) { val n = input.read(bytesIn, got, length - got); if (n < 0) return; got += n }
+        val body = bytesIn.decodeToString()
         val token = headers["x-marquee-token"]
 
-        val (code, out) = route(method, path, body, token)
+        val (code, out) = route(method, path, body, token, peer.hostAddress.orEmpty())
         val bytes = out.encodeToByteArray()
         socket.getOutputStream().apply {
             write("HTTP/1.1 $code ${statusText(code)}\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".encodeToByteArray())
@@ -161,11 +173,17 @@ class RemoteLink(
         }
     }
 
-    private fun route(method: String, path: String, body: String, token: String?): Pair<Int, String> {
+    @Synchronized
+    private fun route(method: String, path: String, body: String, token: String?, peer: String): Pair<Int, String> {
         fun reply(ok: Boolean, msg: String = "") = json.encodeToString(Reply.serializer(), Reply(ok, msg))
         return when ("$method $path") {
             "GET /info" -> 200 to json.encodeToString(Info.serializer(), Info(deviceId(), deviceName()))
             "POST /pair-request" -> {
+                if (!visible) return 409 to reply(false, "Open Marquee on the TV first")
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastPairRequestMs < 30_000 || _pairPrompt.value != null) return 409 to reply(false, "Pairing already pending or cooling down")
+                lastPairRequestMs = now
+                pairingPeer = peer
                 val from = runCatching { json.decodeFromString(PairRequest.serializer(), body).from }.getOrDefault("a device").take(40)
                 val code = (0 until 4).joinToString("") { random.nextInt(10).toString() }
                 pairAttempts = 0
@@ -176,6 +194,7 @@ class RemoteLink(
                 200 to reply(true)
             }
             "POST /pair" -> {
+                if (!visible || pairingPeer != peer) return 403 to reply(false, "Request pairing from this device first")
                 val prompt = _pairPrompt.value
                 val given = runCatching { json.decodeFromString(PairAnswer.serializer(), body).code }.getOrNull()
                 when {
@@ -200,14 +219,14 @@ class RemoteLink(
                     "POST /play" -> {
                         if (!visible) return 409 to reply(false, "Open Marquee on the TV first, then try again.")
                         val p = runCatching { json.decodeFromString(Play.serializer(), body) }.getOrNull() ?: return 400 to reply(false, "Bad request")
-                        _commands.tryEmit(Command.Start(p))
+                        if (!_commands.tryEmit(Command.Start(p))) return 409 to reply(false, "TV busy; retry")
                         200 to reply(true)
                     }
                     "POST /control" -> {
                         val c = runCatching { json.decodeFromString(Control.serializer(), body) }.getOrNull() ?: return 400 to reply(false, "Bad request")
                         // A search needs the TV's screen up to land anywhere; say so instead of dropping it.
                         if (c.action == "search" && !visible) return 409 to reply(false, "Open Marquee on the TV first, then try again.")
-                        _commands.tryEmit(Command.Remote(c))
+                        if (!_commands.tryEmit(Command.Remote(c))) return 409 to reply(false, "TV busy; retry")
                         200 to reply(true)
                     }
                     else -> 404 to reply(false, "Unknown request")
@@ -307,17 +326,20 @@ class RemoteLink(
                 val input = BufferedInputStream(s.getInputStream())
                 val status = readLine(input)?.split(' ')?.getOrNull(1)?.toIntOrNull() ?: throw RemoteException("No answer from ${d.name}", 0)
                 var length = -1
+                var headerCount = 0
                 while (true) {
+                    if (++headerCount > 32) throw RemoteException("Too many response headers", 0)
                     val line = readLine(input) ?: break
                     if (line.isEmpty()) break
                     if (line.startsWith("content-length:", true)) length = line.substringAfter(':').trim().toIntOrNull() ?: -1
                 }
                 val out = ByteArrayOutputStream()
                 val buf = ByteArray(8192)
-                var left = if (length >= 0) length else Int.MAX_VALUE
+                if (length !in 0..65536) throw RemoteException("Invalid response length", 0)
+                var left = length
                 while (left > 0) {
                     val n = input.read(buf, 0, minOf(buf.size, left))
-                    if (n < 0) break
+                    if (n < 0) throw RemoteException("Incomplete response", 0)
                     out.write(buf, 0, n); left -= n
                 }
                 status to out.toString(Charsets.UTF_8.name())

@@ -1226,7 +1226,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun settingsLocked(s: com.ronimus.marquee.data.AppSettings = settings.value) =
         s.currentProfile.kids && s.pinHash.isNotBlank() && !settingsUnlocked
 
-    fun checkPin(pin: String): Boolean = settings.value.pinHash.isNotBlank() && Pin.hash(pin) == settings.value.pinHash
+    private var failedPinAttempts = 0
+    private var pinRetryAfterMs = 0L
+    fun checkPin(pin: String): Boolean {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now < pinRetryAfterMs) { showMessage("Too many PIN attempts. Try again in a moment."); return false }
+        val stored = settings.value.pinHash
+        if (!Pin.verify(pin, stored)) {
+            if (++failedPinAttempts >= 5) { pinRetryAfterMs = now + 30_000; failedPinAttempts = 0 }
+            return false
+        }
+        failedPinAttempts = 0
+        pinRetryAfterMs = 0
+        if (Pin.legacy(stored)) {
+            val protected = Pin.protect(pin)
+            c.settings.update { if (it.pinHash == stored) it.copy(pinHash = protected) else it }
+        }
+        return true
+    }
 
     fun unlockSettings(pin: String): Boolean = checkPin(pin).also { if (it) settingsUnlocked = true }
 
@@ -1272,7 +1289,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         c.settings.update { s -> s.copy(profiles = s.profiles.filterNot { it.id == p.id }) }
     }
 
-    fun setPin(pin: String?) = c.settings.update { it.copy(pinHash = pin?.let(Pin::hash) ?: "") }
+    fun setPin(pin: String?) = c.settings.update { it.copy(pinHash = pin?.let(Pin::protect) ?: "") }
 
     fun setAskProfileAtStart(on: Boolean) = c.settings.update { it.copy(askProfileAtStart = on) }
 

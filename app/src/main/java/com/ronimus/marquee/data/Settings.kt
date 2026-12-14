@@ -111,7 +111,7 @@ data class AppSettings(
     val mainProfileName: String = "Main",
     /** Show "Who's watching?" when Marquee starts (only when there's more than one profile). */
     val askProfileAtStart: Boolean = true,
-    /** SHA-256 of the parental PIN ("" = none). Needed to leave a kids profile or open Settings in one. */
+    /** Versioned salted PIN verifier (legacy SHA-256 migrates on successful entry). ("" = none). Needed to leave a kids profile or open Settings in one. */
     val pinHash: String = "",
 ) {
     val allProfiles: List<Profile> get() = listOf(Profile(Profile.MAIN, mainProfileName)) + profiles

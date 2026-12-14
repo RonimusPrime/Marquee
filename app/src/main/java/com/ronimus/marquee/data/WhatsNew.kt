@@ -8,6 +8,10 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(166, listOf(
+            "Parental PIN protection now uses a random salt and PBKDF2; existing PINs migrate on successful entry. Repeated failures trigger a temporary cooldown.",
+            "Remote pairing is limited to a visible TV session and the requesting address, with cooldown and bounded request handling.",
+        )),
         Entry(165, listOf(
             "Play and Resume request playback immediately; remote activation keys carried over from the previous screen no longer toggle playback during startup.",
             "Play/pause respects the requested playback state while buffering.",
