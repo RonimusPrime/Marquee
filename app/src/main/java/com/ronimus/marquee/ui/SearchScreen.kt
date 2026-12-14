@@ -51,8 +51,10 @@ fun SearchScreen(vm: AppViewModel) {
     val active = filters.active
     val revision by vm.qualityRevision.collectAsState()
     val genres = remember(library) { library.titles.flatMap { it.meta?.genres.orEmpty() }.distinct().sorted() }
-    val groups by produceState(LibrarySearch.Grouped(emptyList(), emptyList(), emptyList(), emptyList()), library, query, state, filters, revision) {
-        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+    val emptyGroups = remember { LibrarySearch.Grouped(emptyList(), emptyList(), emptyList(), emptyList()) }
+    val completedGroups by produceState<Pair<List<Any?>, LibrarySearch.Grouped>?>(null, library, query, state, filters, revision) {
+        val requestKey = listOf(library, query, state, filters, revision)
+        val foundGroups = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
             val visible = library.titles.filterNot { state.isHidden(it.id) }
             val eligible = com.ronimus.marquee.data.SmartSearch.apply(visible, state, filters, vm::knownHeight)
             if (active && query.isBlank()) {
@@ -63,11 +65,15 @@ fun SearchScreen(vm: AppViewModel) {
                 if (active) found.copy(collections = emptyList(), people = emptyList()) else found
             }
         }
+        value = requestKey to foundGroups
     }
+    val currentKey = listOf(library, query, state, filters, revision)
+    val searching = completedGroups?.first != currentKey
+    val groups = if (searching) emptyGroups else completedGroups?.second ?: emptyGroups
     val results = remember(groups) { groups.movies + groups.shows }
     val isTv = LocalIsTv.current
     // TMDB titles that aren't on the NAS, so they can go on the Wanted list. Asked once typing pauses.
-    var outside by remember { mutableStateOf<List<Pair<com.ronimus.marquee.data.Tmdb.Candidate, Boolean>>>(emptyList()) }
+    var outside by remember(query, active) { mutableStateOf<List<Pair<com.ronimus.marquee.data.Tmdb.Candidate, Boolean>>>(emptyList()) }
     LaunchedEffect(query, active) {
         outside = emptyList()
         if (active || query.trim().length < 3) return@LaunchedEffect
@@ -105,6 +111,8 @@ fun SearchScreen(vm: AppViewModel) {
                     }
                 }
             }
+        } else if (searching) {
+            Box(mod, contentAlignment = Alignment.Center) { Text("Searching library…", color = TextDim) }
         } else if ((active || query.isNotBlank()) && groups.isEmpty && outside.isEmpty()) {
             Box(mod, contentAlignment = Alignment.Center) { Text(if (active) "No titles match the current filters" else "No matches for \"$query\"", color = TextDim) }
         } else {

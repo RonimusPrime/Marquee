@@ -8,6 +8,11 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(167, listOf(
+            "NAS restoration waits for an active scan and requests a fresh scan even after a partial restore.",
+            "Deleted files are filtered from pending rename records, and search no longer displays results from a previous query while computing new matches.",
+            "Added recovery-map regression tests.",
+        )),
         Entry(166, listOf(
             "Parental PIN protection now uses a random salt and PBKDF2; existing PINs migrate on successful entry. Repeated failures trigger a temporary cooldown.",
             "Remote pairing is limited to a visible TV session and the requesting address, with cooldown and bounded request handling.",

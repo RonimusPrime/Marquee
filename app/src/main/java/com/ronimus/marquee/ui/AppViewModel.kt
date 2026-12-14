@@ -381,9 +381,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // --- library / state
 
-    fun rescan() = viewModelScope.launch(Dispatchers.IO) {
+    fun rescan(waitForCurrent: Boolean = false) = viewModelScope.launch(Dispatchers.IO) {
         try {
-            c.library.scan()
+            c.library.scan(waitForCurrent = waitForCurrent)
             c.userState.syncNow()
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -513,7 +513,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     suspend fun listTrash() = c.library.listTrash()
-    suspend fun restoreTrash(entry: LibraryRepository.TrashEntry): Int = c.library.restoreTrash(entry).also { rescan() }
+    suspend fun restoreTrash(entry: LibraryRepository.TrashEntry): Int = try {
+        c.library.restoreTrash(entry)
+    } finally {
+        // A partially successful restore also needs a fresh scan, even if another scan was active.
+        rescan(waitForCurrent = true)
+    }
 
     suspend fun filesToDelete(movie: Movie): List<String> = c.library.filesToDelete(movie)
 

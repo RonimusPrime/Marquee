@@ -96,8 +96,8 @@ class LibraryRepository(
 
     val isScanning: Boolean get() = scanLock.isLocked
 
-    suspend fun scan(changedSourceIds: Set<String>? = null) = withContext(Dispatchers.IO) {
-        if (changedSourceIds == null) {
+    suspend fun scan(changedSourceIds: Set<String>? = null, waitForCurrent: Boolean = false) = withContext(Dispatchers.IO) {
+        if (changedSourceIds == null && !waitForCurrent) {
             if (!scanLock.tryLock()) return@withContext
         } else scanLock.lock()
         try {
@@ -279,10 +279,10 @@ class LibraryRepository(
         // A film's versions share one remap entry per key: keep the newest copy of each film once.
         val moved = remaps.values.sortedByDescending { it.atMs }.map { it.movie }.distinctBy { it.id }
         val movedIds = moved.map { it.id }.toSet()
-        val movies = lib.movies.filterNot { m -> m.allFiles.any { it.key in remaps.keys } || m.id in movedIds }.mapNotNull { m ->
+        val movies = (lib.movies.filterNot { m -> m.allFiles.any { it.key in remaps.keys } || m.id in movedIds } + moved).mapNotNull { m ->
             if (m.allFiles.none { deletedKeys.containsKey(it.key) }) m
             else m.allFiles.filterNot { deletedKeys.containsKey(it.key) }.takeIf { it.isNotEmpty() }?.let { left -> m.copy(file = left.first(), versions = left.drop(1)) }
-        } + moved
+        }
         val movedShows = showRemaps.values.map { it.show }
         val showIds = showRemaps.keys + movedShows.map { it.id }
         val shows = lib.shows.filterNot { it.id in showIds } + movedShows
@@ -835,6 +835,7 @@ class LibraryRepository(
 
     suspend fun restoreTrash(entry: TrashEntry): Int = withContext(Dispatchers.IO) {
         restoreLock.withLock {
+            scanLock.withLock {
             val roots = settings.current.sources.filter { it.type == com.ronimus.marquee.model.SourceType.SMB && it.host == entry.host && it.share == entry.share }.map { it.path }
             check(roots.isNotEmpty()) { "NAS source removed" }
             TrashPlan.validateBatch(entry.batch)
@@ -852,12 +853,14 @@ class LibraryRepository(
                 for (move in pending) {
                     coroutineContext.ensureActive()
                     pool.rename(entry.host, entry.share, move.to, move.from)
+                    deletedKeys.remove("${entry.share}/${move.from}".lowercase())
                     restored++
                 }
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 throw IllegalStateException("Restored $restored files; remaining files and recovery map retained. ${e.message}", e)
             }
             restored
+            }
         }
     }
 
