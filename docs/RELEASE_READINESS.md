@@ -1,6 +1,6 @@
 # Marquee 1.0 readiness
 
-Baseline: Build 168 (successful CI and published). Candidate: Build 169. This checklist records release gates, not results of physical testing.
+Baseline: Build 168 (successful CI and published). Candidate: Build 171. This checklist records release gates, not results of physical testing.
 
 ## Automated gates
 
@@ -24,6 +24,10 @@ Baseline: Build 168 (successful CI and published). Candidate: Build 169. This ch
 - [ ] Verify Cinema Mode ends at the final queued movie, and Back exits.
 - [ ] Test encrypted settings backup and restoration with a known passphrase.
 - [ ] Confirm extended browsing/playback does not produce unacceptable memory growth or stutter.
+
+## Signing continuity
+
+The in-app updater checks the APK package, version, size, SHA-256 when GitHub provides an asset digest, and exact current signer set before invoking Android PackageInstaller. A signing mismatch stops the update; do not uninstall to bypass it. Exact signer matching intentionally does not support a new signing lineage until a migration is approved and tested. These checks do not make the exposed existing key trustworthy.
 
 ## Open release risks
 

@@ -21,7 +21,7 @@ import okhttp3.Request
 import java.io.File
 import java.io.IOException
 
-data class UpdateInfo(val versionName: String, val versionCode: Int, val assetUrl: String, val sizeBytes: Long)
+data class UpdateInfo(val versionName: String, val versionCode: Int, val assetUrl: String, val sizeBytes: Long, val sha256: String? = null)
 
 /**
  * Self-update from the GitHub repo's "latest" release. CI names that release
@@ -31,7 +31,7 @@ data class UpdateInfo(val versionName: String, val versionCode: Int, val assetUr
 class Updater(private val context: Context, private val http: OkHttpClient) {
     private val json = Json { ignoreUnknownKeys = true }
 
-    @Serializable private data class Asset(val url: String, val name: String, val size: Long = 0, @SerialName("browser_download_url") val browserUrl: String = "")
+    @Serializable private data class Asset(val url: String, val name: String, val size: Long = 0, @SerialName("browser_download_url") val browserUrl: String = "", val digest: String? = null)
     @Serializable private data class Release(val name: String = "", @SerialName("tag_name") val tag: String = "", val assets: List<Asset> = emptyList())
 
     suspend fun check(token: String): UpdateInfo? = withContext(Dispatchers.IO) {
@@ -49,12 +49,14 @@ class Updater(private val context: Context, private val http: OkHttpClient) {
             json.decodeFromString(Release.serializer(), resp.body!!.string())
         }
         val run = Regex("""build\.(\d+)""").find(release.name)?.groupValues?.get(1)?.toIntOrNull() ?: return@withContext null
+        if (run !in 1..(Int.MAX_VALUE - 100)) throw IOException("Invalid release build number")
         val code = 100 + run
         val asset = release.assets.firstOrNull { it.name == "marquee.apk" } ?: return@withContext null
         if (code <= BuildConfig.VERSION_CODE) return@withContext null
         val url = if (token.isBlank()) asset.browserUrl else asset.url
         if (url.isBlank()) throw IOException("Release APK download URL missing")
-        UpdateInfo(release.name.removePrefix("Marquee "), code, url, asset.size)
+        val digest = asset.digest?.let { UpdateIntegrity.parseDigest(it) }
+        UpdateInfo(release.name.removePrefix("Marquee "), code, url, asset.size, digest)
     }
 
     /** Downloads the APK and hands it to Android's installer; the user confirms on screen. */
@@ -92,15 +94,26 @@ class Updater(private val context: Context, private val http: OkHttpClient) {
         }
 
         if (info.sizeBytes > 0 && file.length() != info.sizeBytes) throw IOException("Incomplete APK download")
+        if (info.sha256 != null && !UpdateIntegrity.matches(file, info.sha256)) throw IOException("APK SHA-256 verification failed")
+        val signingFlag = if (Build.VERSION.SDK_INT >= 28) android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES else android.content.pm.PackageManager.GET_SIGNATURES
         @Suppress("DEPRECATION")
-        val archive = context.packageManager.getPackageArchiveInfo(file.absolutePath, 0)
+        val archive = context.packageManager.getPackageArchiveInfo(file.absolutePath, signingFlag)
             ?: throw IOException("Downloaded file is not a valid APK")
         @Suppress("DEPRECATION")
         val version = if (Build.VERSION.SDK_INT >= 28) archive.longVersionCode else archive.versionCode.toLong()
         if (archive.packageName != context.packageName || version != info.versionCode.toLong() || version <= BuildConfig.VERSION_CODE.toLong()) {
             throw IOException("Downloaded APK package or version does not match the update")
         }
-        // Android PackageInstaller enforces the installed application signing identity.
+        @Suppress("DEPRECATION")
+        val installed = context.packageManager.getPackageInfo(context.packageName, signingFlag)
+        @Suppress("DEPRECATION")
+        fun signerSet(p: android.content.pm.PackageInfo): Set<String> {
+            val signatures = if (Build.VERSION.SDK_INT >= 28) p.signingInfo?.apkContentsSigners else p.signatures
+            return signatures.orEmpty().map { UpdateIntegrity.hex(java.security.MessageDigest.getInstance("SHA-256").digest(it.toByteArray())) }.toSet()
+        }
+        val currentSigners = signerSet(installed)
+        if (currentSigners.isEmpty() || currentSigners != signerSet(archive)) throw IOException("Update signing certificate differs from the installed app")
+        // Android PackageInstaller independently verifies APK signatures and update compatibility.
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(context.packageName)

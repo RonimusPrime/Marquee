@@ -8,6 +8,10 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(171, listOf(
+            "Updates now verify the GitHub APK SHA-256 digest when supplied and compare the downloaded APK signer set with the installed app before installation.",
+            "Invalid release build numbers and malformed asset digests are rejected. Existing signing identity is unchanged.",
+        )),
         Entry(170, listOf(
             "Remote control and pairing require a visible adult profile; child profiles cannot be controlled through the LAN remote.",
             "Remote requests reject duplicate headers, invalid credentials, oversized searches and unsafe seek values.",
