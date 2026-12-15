@@ -149,7 +149,6 @@ class SettingsStore(context: Context) {
         ?: AppSettings()
 
     @Synchronized
-    @Synchronized
     fun update(transform: (AppSettings) -> AppSettings) {
         val previous = _settings.value
         val next = transform(previous)
