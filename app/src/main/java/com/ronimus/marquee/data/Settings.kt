@@ -72,6 +72,8 @@ data class AppSettings(
     val traktScrobble: Boolean = true,
     /** Switch the TV's refresh rate to match the video (24p etc.). */
     val matchFrameRate: Boolean = true,
+    /** Optional TV headphone-disconnection protection; HDMI renegotiation can also trigger it. */
+    val pauseOnTvAudioRouteChange: Boolean = false,
     /** Preferred audio language (ISO code), "" = the file's default track. */
     val audioLanguage: String = "",
     /** OFF, FORCED (only when the dialogue is in another language) or ALWAYS (in the first subtitle language). */

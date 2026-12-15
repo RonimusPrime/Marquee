@@ -250,7 +250,9 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
             .setSeekBackIncrementMs(settings.skipSeconds * 1000L)
             .setSeekForwardIncrementMs(settings.skipSeconds * 1000L)
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
-            .setHandleAudioBecomingNoisy(true)
+            // HDMI mode changes can emit AUDIO_BECOMING_NOISY during TV startup.
+            // Portable devices retain the normal headphone-disconnection protection.
+            .setHandleAudioBecomingNoisy(!isTv || settings.pauseOnTvAudioRouteChange)
             .build()
             .apply {
                 setAudioSessionId(audioSession)
@@ -259,7 +261,12 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                 // Capture even synchronous startup events, before the view is bound.
                 addListener(object : Player.Listener {
                     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-                        startupTrace.add("playWhenReady=$playWhenReady reason=$reason")
+                        startupTrace.add("playWhenReady=$playWhenReady reason=$reason" + when (reason) {
+                            Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY -> " (audio route changed)"
+                            Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS -> " (audio focus lost)"
+                            Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST -> " (user request)"
+                            else -> ""
+                        })
                     }
                     override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
                         startupTrace.add("suppression=$playbackSuppressionReason")
@@ -274,7 +281,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                         startupTrace.add("error=${error.errorCodeName}")
                     }
                 })
-                startupTrace.add("requesting autoplay before view binding")
+                startupTrace.add("requesting autoplay; route-pause=${!isTv || settings.pauseOnTvAudioRouteChange}")
                 playWhenReady = true
                 prepare()
             }

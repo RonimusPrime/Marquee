@@ -336,6 +336,11 @@ fun SettingsScreen(vm: AppViewModel) {
         }
 
         section("Playback")
+        if (onTv) item {
+            SettingRow("Pause on audio output change", if (settings.pauseOnTvAudioRouteChange) "On — protects headphone users; HDMI refresh-rate changes may also pause playback" else "Off — avoid unexpected pauses during HDMI mode changes. Enable if using headphones.") {
+                vm.updateSettings { it.copy(pauseOnTvAudioRouteChange = !it.pauseOnTvAudioRouteChange) }
+            }
+        }
         item { SettingRow("Playback Doctor warnings", if (settings.playbackDoctorWarnings) "On — show advisory diagnostic hints" else "Off — show statistics only; playback errors remain enabled") { vm.updateSettings { it.copy(playbackDoctorWarnings = !it.playbackDoctorWarnings) } } }
         item {
             SettingRow(

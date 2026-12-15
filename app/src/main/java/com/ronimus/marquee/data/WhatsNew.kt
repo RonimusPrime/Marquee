@@ -8,6 +8,11 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(176, listOf(
+            "Fixed the identified automatic-pause mechanism on TV: Android audio-route-change events no longer pause playback by default. Normal audio focus remains enabled.",
+            "Added a TV Playback setting to restore pause-on-audio-output-change behavior for headphone users. Phone and tablet behavior is unchanged.",
+            "Startup reports now label audio-route and audio-focus events explicitly.",
+        )),
         Entry(175, listOf(
             "Removed cross-container focus links between the movie version badge and the action row, which could reference a detached Compose focus target. Play and Select Version retain their direct horizontal navigation.",
             "Playback diagnostics now save separately as last-playback.txt, so a crash report cannot overwrite the requested playback evidence.",
