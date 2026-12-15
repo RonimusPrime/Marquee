@@ -26,9 +26,9 @@ The integrated Settings → Help covers day-to-day operation, recovery and troub
 
 ## Security and release status
 
-The current signing identity is retained for compatibility, but its key is committed to repository history. Treat that key as exposed; migration must preserve update continuity or include a tested backup/reinstall/restore procedure. Do not assume the repository or signing material is private. Remote pairing is intended only for trusted LANs; traffic is not encrypted. Parental PINs are application restrictions, not device-wide access controls. Configuration backups require encryption for new exports.
+The current signing identity is retained for compatibility, but its key is committed to repository history. Treat that key as exposed; migration must preserve update continuity or include a tested backup/reinstall/restore procedure. Do not assume the repository or signing material is private. Remote access is disabled by default in Build 172. Enable it in Settings → Phones and tablets only on a trusted LAN; traffic is not encrypted. Parental PINs are application restrictions, not device-wide access controls. Configuration backups require encryption for new exports.
 
-Build 168 is a pre-1.0 candidate, not an unconditional stable release. See [release readiness](docs/RELEASE_READINESS.md).
+Build 172 is a pre-1.0 candidate, not an unconditional stable release. See [release readiness](docs/RELEASE_READINESS.md).
 
 ## Build
 

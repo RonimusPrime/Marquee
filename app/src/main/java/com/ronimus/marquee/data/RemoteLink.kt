@@ -87,7 +87,7 @@ class RemoteLink(
     val nowPlaying = MutableStateFlow(NowPlaying())
     /** True while Marquee is on screen; Android won't let it start playback from the background. */
     @Volatile var visible = false
-    private val pairingAllowed get() = visible && !settings.current.currentProfile.kids
+    private val pairingAllowed get() = settings.current.lanRemoteEnabled && visible && !settings.current.currentProfile.kids
 
     @Synchronized
     fun cancelPairing() { _pairPrompt.value = null; pairingPeer = null }
@@ -179,6 +179,7 @@ class RemoteLink(
     @Synchronized
     private fun route(method: String, path: String, body: String, token: String?, peer: String): Pair<Int, String> {
         fun reply(ok: Boolean, msg: String = "") = json.encodeToString(Reply.serializer(), Reply(ok, msg))
+        if (!settings.current.lanRemoteEnabled) return 403 to reply(false, "LAN remote is disabled in TV Settings")
         return when ("$method $path") {
             "GET /info" -> 200 to json.encodeToString(Info.serializer(), Info(deviceId(), deviceName()))
             "POST /pair-request" -> {

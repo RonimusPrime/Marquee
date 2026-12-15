@@ -345,7 +345,7 @@ object Help {
                 Item(
                     "Using the tablet as a remote",
                     "On the tablet: Settings → TV remote, pick the TV and enter the code shown on the TV. If the TV isn't found, type the address shown in the TV's " +
-                        "Settings → Phones and tablets. Keep Marquee visible on the TV during pairing. Pairing requests have a cooldown; use only a trusted home network because remote traffic is not encrypted.",
+                        "Settings → Phones and tablets. Enable LAN remote access under Settings → Phones and tablets on the TV first. Keep an adult profile visible during pairing. Pairing requests have a cooldown; use only a trusted home network because remote traffic is not encrypted.",
                 ),
                 Item(
                     "Play on TV",

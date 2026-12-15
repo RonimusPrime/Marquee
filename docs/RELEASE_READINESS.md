@@ -1,6 +1,6 @@
 # Marquee 1.0 readiness
 
-Baseline: Build 168 (successful CI and published). Candidate: Build 171. This checklist records release gates, not results of physical testing.
+Baseline: Build 171 (successful CI run 49413734062 and published, 46 JVM test source files). Candidate: Build 172. This checklist records release gates, not results of physical testing.
 
 ## Automated gates
 
@@ -32,9 +32,13 @@ The in-app updater checks the APK package, version, size, SHA-256 when GitHub pr
 ## Open release risks
 
 1. Signing key committed to repository history: treat as exposed. Resolve through an explicitly approved migration and verify upgrade/data preservation. Do not rotate automatically.
-2. Remote pairing and commands use unencrypted LAN transport. Restrict use to trusted networks until an authenticated encrypted protocol is implemented and tested.
+2. Remote pairing and commands use unencrypted LAN transport. Build 172 disables remote requests by default; enable only on a trusted LAN if needed. Discovery/listening may remain active while requests are disabled. Authenticated encrypted transport remains unresolved.
 3. JVM regression tests and emulator launch tests do not establish physical device compatibility or complete remote navigation coverage.
 4. Recycle bin is not a substitute for an independent backup. Leftover cleanup may permanently remove files.
+
+## Baseline evidence
+
+Build 171 completed successfully: https://github.com/RonimusPrime/Marquee/actions/runs/49413734062 . Automated build, test, APK verification and emulator smoke checks passed. Physical acceptance and in-app installation were not verified. Build 172 must independently pass CI.
 
 ## Decision
 

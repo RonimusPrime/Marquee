@@ -104,6 +104,8 @@ data class AppSettings(
     val deviceId: String = "",
     val remoteTokenHashes: List<String> = emptyList(),
     val remotePairings: Map<String, String> = emptyMap(),
+    /** LAN remote access is opt-in; paired credentials survive temporary disabling. */
+    val lanRemoteEnabled: Boolean = false,
     val downloadFolderName: String = "",
     /** Extra profiles (the main one is implicit), the one in use, and the main profile's name. */
     val profiles: List<Profile> = emptyList(),

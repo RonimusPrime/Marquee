@@ -184,9 +184,14 @@ fun SettingsScreen(vm: AppViewModel) {
         if (onTv) {
             section("Phones and tablets")
             item {
+                SettingRow("LAN remote access", if (settings.lanRemoteEnabled) "On — trusted home network only; communication is not encrypted" else "Off — enable only when using a paired phone or tablet") {
+                    vm.updateSettings { it.copy(lanRemoteEnabled = !it.lanRemoteEnabled) }
+                }
+            }
+            item {
                 SettingRow(
                     "Control from a phone or tablet",
-                    "On the tablet: Settings → TV remote, or Play on TV on any film. " +
+                    "Enable LAN remote access first. On the tablet: Settings → TV remote, or Play on TV on any film. " +
                         (vm.tvAddress()?.let { "If it can't find this TV, type its address: $it" } ?: "This TV's address isn't available (not on a network?)."),
                 ) {}
             }

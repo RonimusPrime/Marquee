@@ -8,6 +8,10 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(172, listOf(
+            "LAN remote access is now opt-in. Enable it under Settings → Phones and tablets if you use a paired phone or tablet. Existing pairings are retained.",
+            "Updated the release acceptance record with Build 171 evidence and remaining security gates.",
+        )),
         Entry(171, listOf(
             "Updates now verify the GitHub APK SHA-256 digest when supplied and compare the downloaded APK signer set with the installed app before installation.",
             "Invalid release build numbers and malformed asset digests are rejected. Existing signing identity is unchanged.",
