@@ -6,6 +6,7 @@ import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -16,6 +17,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -23,6 +27,7 @@ import kotlinx.serialization.json.Json
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -82,7 +87,6 @@ class RemoteLink(
     private var pairAttempts = 0
     private var pairingPeer: String? = null
     private var lastPairRequestMs = -30_000L
-    private val connections = java.util.concurrent.Semaphore(8)
     /** What the player is doing, reported to the remote. Set by the player. */
     val nowPlaying = MutableStateFlow(NowPlaying())
     /** True while Marquee is on screen; Android won't let it start playback from the background. */
@@ -94,32 +98,86 @@ class RemoteLink(
 
     /** This TV's address on the home network ("192.168.50.20:47800"), for typing into a tablet; null if unknown. */
     fun address(): String? {
-        val port = server?.localPort ?: return null
+        if (!settings.current.lanRemoteEnabled) return null
+        val port = listeningPort.value ?: return null
         val cm = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return null
         val ip = cm.getLinkProperties(cm.activeNetwork)?.linkAddresses
             ?.map { it.address }?.firstOrNull { it is java.net.Inet4Address && !it.isLoopbackAddress }?.hostAddress ?: return null
         return "$ip:$port"
     }
 
-    @Volatile private var server: ServerSocket? = null
+    private var server: RemoteSocketSession? = null
     private var registration: NsdManager.RegistrationListener? = null
+    private var settingsObserver: Job? = null
+    private val _listeningPort = MutableStateFlow<Int?>(null)
+    val listeningPort: StateFlow<Int?> = _listeningPort.asStateFlow()
     private val random = SecureRandom()
 
-    /** Starts listening and advertising (the TV calls this; phones and tablets don't need to). */
+    /** Called by the TV. Observe the opt-in for the process lifetime, not just activity creation. */
+    @Synchronized
     fun startServer() {
-        if (server != null) return
-        scope.launch(Dispatchers.IO) {
-            // A fixed port, so the TV's address can be typed in when discovery is blocked; any port if it's taken.
-            val s = runCatching { ServerSocket(PORT) }.recoverCatching { ServerSocket(0) }
-                .getOrElse { Log.w(TAG, "no server socket", it); return@launch }
-            server = s
-            advertise(s.localPort)
-            while (!s.isClosed) {
-                val socket = runCatching { s.accept() }.getOrNull() ?: break
-                if (!connections.tryAcquire()) { socket.close(); continue }
-                launch { try { socket.use { handle(it) } } catch (e: Exception) { Log.w(TAG, "request failed", e) } finally { connections.release() } }
+        if (settingsObserver?.isActive == true) return
+        settingsObserver = scope.launch(Dispatchers.IO) {
+            try {
+                settings.settings.map { it.lanRemoteEnabled }.distinctUntilChanged().collect { enabled ->
+                    if (enabled) openServer() else stopServer()
+                }
+            } finally {
+                stopServer()
             }
         }
+    }
+
+    @Synchronized
+    private fun openServer() {
+        if (!settings.current.lanRemoteEnabled || server != null) return
+        // Keep the manual-entry port when possible; fall back to an available one.
+        val listener = runCatching { ServerSocket(PORT) }.recoverCatching { ServerSocket(0) }
+            .getOrElse { Log.w(TAG, "no server socket", it); return }
+        val session = RemoteSocketSession(listener)
+        server = session
+        _listeningPort.value = listener.localPort
+        advertise(listener.localPort)
+        scope.launch(Dispatchers.IO) {
+            try {
+                while (!session.isClosed) {
+                    val socket = listener.accept()
+                    if (!session.admit(socket)) continue
+                    launch {
+                        try {
+                            handle(session, socket)
+                        } catch (e: Exception) {
+                            if (!session.isClosed) Log.w(TAG, "request failed", e)
+                        }
+                    }.invokeOnCompletion { session.release(socket) }
+                }
+            } catch (e: IOException) {
+                if (!session.isClosed) Log.w(TAG, "remote listener failed", e)
+            } finally {
+                // An old listener must not tear down a newly enabled listener.
+                synchronized(this@RemoteLink) {
+                    if (server === session) stopServer() else session.close()
+                }
+            }
+        }
+    }
+
+    @Synchronized
+    private fun stopServer() {
+        val previous = server
+        server = null
+        _listeningPort.value = null
+        previous?.close()
+        cancelPairing()
+        val oldRegistration = registration
+        registration = null
+        if (oldRegistration != null) unregister(oldRegistration)
+    }
+
+    private fun unregister(listener: NsdManager.RegistrationListener) {
+        val nsd = context.getSystemService(NsdManager::class.java) ?: return
+        runCatching { nsd.unregisterService(listener) }
+            .onFailure { Log.d(TAG, "remote advertisement already stopped or unavailable", it) }
     }
 
     private fun advertise(port: Int) {
@@ -130,16 +188,33 @@ class RemoteLink(
             setPort(port)
         }
         val l = object : NsdManager.RegistrationListener {
-            override fun onServiceRegistered(i: NsdServiceInfo) { Log.i(TAG, "advertised as ${i.serviceName} on $port") }
-            override fun onRegistrationFailed(i: NsdServiceInfo, code: Int) { Log.w(TAG, "advertise failed $code") }
+            override fun onServiceRegistered(i: NsdServiceInfo) {
+                synchronized(this@RemoteLink) {
+                    // Registration is asynchronous; disabling may have won the race.
+                    if (registration !== this) unregister(this)
+                    else Log.i(TAG, "advertised as ${i.serviceName} on $port")
+                }
+            }
+            override fun onRegistrationFailed(i: NsdServiceInfo, code: Int) {
+                synchronized(this@RemoteLink) {
+                    if (registration === this) registration = null
+                }
+                Log.w(TAG, "advertise failed $code")
+            }
             override fun onServiceUnregistered(i: NsdServiceInfo) {}
-            override fun onUnregistrationFailed(i: NsdServiceInfo, code: Int) {}
+            override fun onUnregistrationFailed(i: NsdServiceInfo, code: Int) {
+                Log.w(TAG, "stop advertising failed $code")
+            }
         }
         registration = l
-        runCatching { nsd.registerService(info, NsdManager.PROTOCOL_DNS_SD, l) }.onFailure { Log.w(TAG, "advertise failed", it) }
+        runCatching { nsd.registerService(info, NsdManager.PROTOCOL_DNS_SD, l) }.onFailure {
+            registration = null
+            Log.w(TAG, "advertise failed", it)
+        }
     }
 
-    private fun handle(socket: Socket) {
+    private fun handle(session: RemoteSocketSession, socket: Socket) {
+        if (!settings.current.lanRemoteEnabled || session.isClosed) return
         val peer = socket.inetAddress
         if (!peer.isSiteLocalAddress && !peer.isLinkLocalAddress && !peer.isLoopbackAddress) return
         socket.soTimeout = 5_000
@@ -167,7 +242,7 @@ class RemoteLink(
         val body = bytesIn.decodeToString()
         val token = headers["x-marquee-token"]
 
-        val (code, out) = route(method, path, body, token, peer.hostAddress.orEmpty())
+        val (code, out) = route(session, method, path, body, token, peer.hostAddress.orEmpty())
         val bytes = out.encodeToByteArray()
         socket.getOutputStream().apply {
             write("HTTP/1.1 $code ${statusText(code)}\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".encodeToByteArray())
@@ -177,9 +252,9 @@ class RemoteLink(
     }
 
     @Synchronized
-    private fun route(method: String, path: String, body: String, token: String?, peer: String): Pair<Int, String> {
+    private fun route(session: RemoteSocketSession, method: String, path: String, body: String, token: String?, peer: String): Pair<Int, String> {
         fun reply(ok: Boolean, msg: String = "") = json.encodeToString(Reply.serializer(), Reply(ok, msg))
-        if (!settings.current.lanRemoteEnabled) return 403 to reply(false, "LAN remote is disabled in TV Settings")
+        if (server !== session || !settings.current.lanRemoteEnabled) return 403 to reply(false, "LAN remote is disabled in TV Settings")
         return when ("$method $path") {
             "GET /info" -> 200 to json.encodeToString(Info.serializer(), Info(deviceId(), deviceName()))
             "POST /pair-request" -> {

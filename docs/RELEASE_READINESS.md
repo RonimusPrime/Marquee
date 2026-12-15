@@ -1,6 +1,6 @@
 # Marquee 1.0 readiness
 
-Baseline: Build 179 (successful CI run 49560280974 and published). Candidate: Build 180. The checklist applies to the candidate, not earlier builds.
+Baseline: Build 180 (successful CI run 49595401613 and published). Candidate: Build 181. The checklist applies to the candidate, not earlier builds.
 
 ## Automated gates
 
@@ -21,6 +21,7 @@ Baseline: Build 179 (successful CI run 49560280974 and published). Candidate: Bu
 - [ ] Disconnect/reconnect NAS during scan and playback; verify existing library and progress are preserved.
 - [ ] Test trash recovery using disposable copies, collision refusal and interrupted restoration. Never use irreplaceable media as a test fixture.
 - [ ] Verify two-device viewing history, collection edits, pairing and PIN migration.
+- [ ] On the Shield confirm LAN remote Off closes the listener, removes discovery advertisement and cancels a pending pairing prompt. Turn it On again and verify existing paired devices can reconnect, including manual address entry. Repeat across activity recreation.
 - [ ] Verify Cinema Mode ends at the final queued movie, and Back exits.
 - [ ] Test encrypted settings backup and restoration with a known passphrase.
 - [ ] Confirm extended browsing/playback does not produce unacceptable memory growth or stutter.
@@ -32,7 +33,7 @@ The in-app updater checks the APK package, version, size, SHA-256 when GitHub pr
 ## Open release risks
 
 1. Signing key committed to repository history: treat as exposed. Resolve through an explicitly approved migration and verify upgrade/data preservation. Do not rotate automatically.
-2. Remote pairing and commands use unencrypted LAN transport. Build 172 disables remote requests by default; enable only on a trusted LAN if needed. Discovery/listening may remain active while requests are disabled. Authenticated encrypted transport remains unresolved.
+2. Remote pairing and commands use unencrypted LAN transport. Build 172 disables remote requests by default; enable only on a trusted LAN if needed. Build 181 changes the listener and discovery advertisement to follow the opt-in; verify shutdown and re-enable on physical devices. Authenticated encrypted transport remains unresolved.
 3. JVM regression tests and emulator launch tests do not establish physical device compatibility or complete remote navigation coverage.
 4. Recycle bin is not a substitute for an independent backup. Leftover cleanup may permanently remove files.
 
@@ -42,7 +43,7 @@ Build 176: user confirmed the previously reproducible autoplay failures for Alie
 
 ## Baseline evidence
 
-Build 179 completed successfully: https://github.com/RonimusPrime/Marquee/actions/runs/49560280974 . Automated build, test, APK verification and emulator smoke checks passed. Build 178 failed compilation; Build 179 corrected the duplicate annotation. Build 180 must independently pass CI. Physical acceptance beyond the recorded autoplay confirmation remains outstanding. Build 180 bounds loopback connections and request headers; idle or stalled clients can still occupy an allowed connection, and registered stream tokens remain valid until server stop.
+Build 179 completed successfully: https://github.com/RonimusPrime/Marquee/actions/runs/49560280974 . Automated build, test, APK verification and emulator smoke checks passed. Build 178 failed compilation; Build 179 corrected the duplicate annotation. Build 180 completed successfully: https://github.com/RonimusPrime/Marquee/actions/runs/49595401613 . Its APK and checksum were published. Build 181 must independently pass CI. Physical acceptance beyond the recorded autoplay confirmation remains outstanding. Build 180 bounds loopback connections and request headers; idle or stalled clients can still occupy an allowed connection, and registered stream tokens remain valid until server stop.
 
 ## Decision
 

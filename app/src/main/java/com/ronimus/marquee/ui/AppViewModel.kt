@@ -1220,6 +1220,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun removeDownload(key: String) = c.offline.remove(key)
 
     /** TV side: this TV's address for typing into a tablet. */
+    val tvRemotePort: StateFlow<Int?> = c.remote.listeningPort
     fun tvAddress(): String? = c.remote.address()
     fun removeAllDownloads() = c.offline.removeAll()
 

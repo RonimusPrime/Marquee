@@ -189,10 +189,16 @@ fun SettingsScreen(vm: AppViewModel) {
                 }
             }
             item {
+                val port by vm.tvRemotePort.collectAsState()
+                val detail = when {
+                    !settings.lanRemoteEnabled -> "LAN remote access is off. Enable it above to use a paired device."
+                    port == null -> "Remote listener is not available. Try toggling LAN remote access."
+                    else -> vm.tvAddress()?.let { "If discovery fails, type this TV's address: $it" }
+                        ?: "This TV's network address isn't available."
+                }
                 SettingRow(
                     "Control from a phone or tablet",
-                    "Enable LAN remote access first. On the tablet: Settings → TV remote, or Play on TV on any film. " +
-                        (vm.tvAddress()?.let { "If it can't find this TV, type its address: $it" } ?: "This TV's address isn't available (not on a network?)."),
+                    "On the tablet: Settings → TV remote, or Play on TV on any film. " + detail,
                 ) {}
             }
         }

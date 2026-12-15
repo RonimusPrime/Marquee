@@ -8,6 +8,11 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(181, listOf(
+            "LAN remote access now opens and closes the TV listener and network advertisement with the setting. Disabling closes accepted connections and clears pending pairing prompts.",
+            "The TV remote address updates when the listener becomes available. Existing paired devices stay paired when the setting is turned off and back on.",
+            "Added listener shutdown, late-accept and connection-capacity regression tests. Remote transport still requires a trusted LAN.",
+        )),
         Entry(180, listOf(
             "Bounded loopback streaming connections and request headers; incomplete reads now terminate explicitly rather than silently declaring success.",
             "Seek-preview cleanup is idempotent, releases the decoder on its owning thread, and reuses its media URL. Timed-out metadata probes cancel outstanding futures.",
