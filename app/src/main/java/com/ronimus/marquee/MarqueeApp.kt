@@ -86,7 +86,7 @@ class AppContainer(app: Application) {
     val offline = com.ronimus.marquee.data.OfflineStore(app, fs, scope, playbackActive = { playbackActive.value }) { settings.current.downloadFolder.ifEmpty { null } }
     val updater = com.ronimus.marquee.data.Updater(app, http)
     val trakt = com.ronimus.marquee.data.TraktSync(http, settings, library, userState, scope)
-    val backup = com.ronimus.marquee.data.BackupManager(smb, settings, library, scope).also { it.startAutoBackup() }
+    val backup = com.ronimus.marquee.data.BackupManager(smb, settings, library, scope, playbackActive).also { it.startAutoBackup() }
 }
 
 class MarqueeApp : Application(), ImageLoaderFactory {

@@ -149,8 +149,11 @@ class SettingsStore(context: Context) {
         ?: AppSettings()
 
     @Synchronized
+    @Synchronized
     fun update(transform: (AppSettings) -> AppSettings) {
-        val next = transform(_settings.value)
+        val previous = _settings.value
+        val next = transform(previous)
+        if (next == previous) return
         prefs.edit().putString(KEY, json.encodeToString(AppSettings.serializer(), next)).apply()
         _settings.value = next
     }

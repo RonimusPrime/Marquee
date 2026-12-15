@@ -9,6 +9,11 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -22,17 +27,29 @@ class BackupManager(
     private val settings: SettingsStore,
     private val library: LibraryRepository,
     private val scope: CoroutineScope,
+    private val playbackActive: StateFlow<Boolean>,
 ) {
+    private val backupLock = Mutex()
     @OptIn(FlowPreview::class)
     fun startAutoBackup() {
         scope.launch {
             settings.settings.drop(1).distinctUntilChanged().debounce(10_000).collect { s ->
-                if (s.autoBackup && s.sources.isNotEmpty()) runCatching { backupNow() }.onFailure { Log.w(TAG, "auto backup failed", it) }
+                if (!s.autoBackup || s.sources.isEmpty()) return@collect
+                // Do not start automatic encryption and NAS writes during a movie.
+                playbackActive.first { !it }
+                if (!settings.current.autoBackup || settings.current.sources.none { it.type == com.ronimus.marquee.model.SourceType.SMB } || settings.backupPassphrase.isBlank()) return@collect
+                try {
+                    backupNow()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "auto backup failed", e)
+                }
             }
         }
     }
 
-    suspend fun backupNow() = withContext(Dispatchers.IO) {
+    suspend fun backupNow() = withContext(Dispatchers.IO) { backupLock.withLock {
         val s = settings.current
         val target = s.sources.firstOrNull { it.type == com.ronimus.marquee.model.SourceType.SMB } ?: throw IllegalStateException("Add a NAS folder first")
         val passphrase = settings.backupPassphrase
@@ -46,7 +63,7 @@ class BackupManager(
         )
         pool.writeAtomically(target.host, target.share, ConfigBackup.REMOTE_PATH, ConfigBackup.encode(snapshot, passphrase))
         settings.lastBackupMs = snapshot.createdMs
-    }
+    } }
 
     /** Reads the backup from the first folder's share. Throws if none exists. */
     suspend fun readBackup(): ByteArray = withContext(Dispatchers.IO) {

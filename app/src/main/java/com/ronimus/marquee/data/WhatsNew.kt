@@ -8,6 +8,11 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(178, listOf(
+            "Periodic library refresh, automatic configuration backups and background subtitle preparation defer new work during built-in playback.",
+            "Configuration writes are serialized and unchanged settings no longer trigger storage writes. Manual and automatic backups cannot overlap on this device.",
+            "Version probing stops starting new file reads during playback; canceled subtitle preparation no longer counts as a completed attempt.",
+        )),
         Entry(177, listOf(
             "Seek thumbnails now decode only on demand. The secondary frame extractor releases its decoder after inactivity, with less speculative look-ahead.",
             "Playback diagnostics report subtitle cue updates, bitmap cues and the actual NAS or local source. Subtitle text is not recorded.",

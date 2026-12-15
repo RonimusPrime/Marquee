@@ -15,6 +15,7 @@ import com.ronimus.marquee.data.RenamePlan
 import com.ronimus.marquee.data.ShowRenamePlan
 import com.ronimus.marquee.data.Tmdb
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.ensureActive
 import com.ronimus.marquee.model.Episode
 import com.ronimus.marquee.model.Movie
 import com.ronimus.marquee.model.Show
@@ -323,7 +324,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             while (true) {
                 kotlinx.coroutines.delay(30 * 60_000L)
                 val old = System.currentTimeMillis() - library.value.scannedAtMs > 6 * 3_600_000L
-                if (settings.value.sources.isNotEmpty() && old && scan.value !is com.ronimus.marquee.data.ScanState.Scanning) rescan()
+                if (!c.playbackActive.value && settings.value.sources.isNotEmpty() && old && scan.value !is com.ronimus.marquee.data.ScanState.Scanning) rescan()
             }
         }
     }
@@ -1027,7 +1028,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     suspend fun versionLabels(m: Movie): List<String> = withContext(Dispatchers.IO) {
         val ctx = getApplication<Application>()
-        m.allFiles.forEach { f -> if (trackPrefs.getInt("h:${f.key}", 0) == 0) probeVideoSize(ctx, f) }
+        m.allFiles.forEach { f ->
+            kotlin.coroutines.coroutineContext.ensureActive()
+            if (!c.playbackActive.value && trackPrefs.getInt("h:${f.key}", 0) == 0) probeVideoSize(ctx, f)
+        }
         m.allFiles.map { cachedVersionLabel(it) }
     }
 
@@ -1675,6 +1679,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val cache = HashMap(tracksFile.read() ?: emptyMap())
                 val now = System.currentTimeMillis()
                 for (m in lib.movies.sortedByDescending { it.addedMs }) {
+                    c.playbackActive.first { !it }
+                    if (!settings.value.prepareSubtitles || settings.value.currentProfile.kids) break
                     val used = prepPrefs.getInt("used", 0)
                     if (used >= perDay || (com.ronimus.marquee.data.OpenSubtitles.lastRemaining ?: 99) <= 2) break
                     val f = m.file
@@ -1696,8 +1702,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         com.ronimus.marquee.data.AutoSubs.needed(null, sideLangs, preferred, always = true)
                     } else null
                     if (lang == null) continue
+                    c.playbackActive.first { !it }
+                    if (!settings.value.prepareSubtitles || settings.value.currentProfile.kids) break
                     _prepStatus.value = "Fetching subtitles for ${m.displayTitle}…"
-                    val ok = runCatching { autoSubtitle(PlayRequest(m.id, null, 0), f.key, lang) != null }
+                    val ok = try {
+                        Result.success(autoSubtitle(PlayRequest(m.id, null, 0), f.key, lang) != null)
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Result.failure(e)
+                    }
                     prepPrefs.edit().putInt("used", used + 1)
                         .putStringSet("tried", (prepPrefs.getStringSet("tried", emptySet()).orEmpty().filterNot { it.startsWith(f.key + "|") } + "${f.key}|$now").toSet()).apply()
                     if (ok.isFailure) break // network, account or quota trouble: try again tomorrow
