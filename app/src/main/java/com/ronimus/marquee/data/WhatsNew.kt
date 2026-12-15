@@ -8,6 +8,11 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(173, listOf(
+            "Player startup now attaches the video view and listeners before preparing and requesting autoplay; orphan remote activation releases are discarded.",
+            "Playback Doctor shows selected subtitle format, playback intent and suppression state; saved reports include bounded startup event history.",
+            "Investigating repeatable autoplay failures and subtitle judder; physical playback verification remains required.",
+        )),
         Entry(172, listOf(
             "LAN remote access is now opt-in. Enable it under Settings → Phones and tablets if you use a paired phone or tablet. Existing pairings are retained.",
             "Updated the release acceptance record with Build 171 evidence and remaining security gates.",

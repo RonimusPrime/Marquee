@@ -255,11 +255,11 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                 setAudioSessionId(audioSession)
                 trackSelectionParameters = preferredTracks(trackSelectionParameters, settings, vm.trackMemory(request.titleId))
                 setMediaItems(queue.mapIndexed { i, f -> mediaItem(f, labels[i], offline = container.offline) }, 0, request.startMs)
-                playWhenReady = true
-                prepare()
+                // Preparation starts after the view and all startup listeners are attached.
             }
     }
 
+    val startupTrace = remember(player) { StartupTrace() }
     val playerScope = androidx.compose.runtime.rememberCoroutineScope()
     DisposableEffect(player) {
         container.playbackActive.value = true
@@ -486,7 +486,14 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
         fun pct(): Float = player.duration.takeIf { it > 0 && it != C.TIME_UNSET }?.let { player.currentPosition * 100f / it } ?: 0f
         fun keyAt(i: Int) = queue.getOrNull(i)?.key
         val listener = object : Player.Listener {
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                startupTrace.add("playWhenReady=$playWhenReady reason=$reason")
+            }
+            override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
+                startupTrace.add("suppression=$playbackSuppressionReason")
+            }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                startupTrace.add("isPlaying=$isPlaying")
                 val key = keyAt(player.currentMediaItemIndex) ?: return
                 if (isPlaying) { playedKeys += key; scrobble("start", request.titleId, key, pct()) }
                 else if (player.playbackState != Player.STATE_ENDED) scrobble("pause", request.titleId, key, pct())
@@ -538,6 +545,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
             }
 
             override fun onPlaybackStateChanged(state: Int) {
+                startupTrace.add("state=$state")
                 if (state == Player.STATE_ENDED) {
                     queue.getOrNull(player.currentMediaItemIndex)?.let {
                         recordProgress(it.key, 1, 1)
@@ -549,6 +557,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                startupTrace.add("error=${error.errorCodeName}")
                 if (error.errorCode in 2000..2999) {
                     ioError = "Lost the connection to the NAS (${error.errorCodeName})."
                 } else {
@@ -581,7 +590,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
     var audioMode by remember { mutableStateOf(settings.audioOutput) }
     // Playback info overlay (Options → Playback info): what the decoders, network and display are doing.
     var statsOn by remember { mutableStateOf(false) }
-    val stats = remember { PlaybackStats() }
+    val stats = remember { PlaybackStats(startupTrace) }
     DisposableEffect(player) {
         val l = object : androidx.media3.exoplayer.analytics.AnalyticsListener {
             override fun onAudioTrackInitialized(
@@ -847,6 +856,15 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
             }
         }
         onDispose { activity.keyInterceptor = null }
+    }
+
+    // Start only once, after the actual video surface and controller have been attached.
+    LaunchedEffect(player, playerViewRef) {
+        if (playerViewRef == null || startupTrace.started) return@LaunchedEffect
+        startupTrace.started = true
+        startupTrace.add("view attached; requesting autoplay")
+        player.playWhenReady = true
+        player.prepare()
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -1695,7 +1713,7 @@ private fun readChapters(context: android.content.Context, container: com.ronimu
 
 
 /** Counters for the Playback info overlay, filled in by the player's analytics listener. */
-private class PlaybackStats {
+private class PlaybackStats(val startup: StartupTrace) {
     var videoDecoder: String? = null
     var audioDecoder: String? = null
     var droppedFrames: Int = 0
@@ -1712,7 +1730,7 @@ private fun PlaybackInfoOverlay(
     var lines by remember { mutableStateOf(emptyList<String>()) }
     LaunchedEffect(player, audioOut, source, fileName, fileSize, showWarnings) {
         while (true) {
-            lines = playbackInfoLines(player, stats, audioOut, source, fileName, fileSize, display()).filter { showWarnings || !it.startsWith("Doctor: ") }
+            lines = playbackInfoLines(player, stats, audioOut, source, fileName, fileSize, display()).filter { !it.startsWith("Startup: ") && (showWarnings || !it.startsWith("Doctor: ")) }
             delay(1_000)
         }
     }
@@ -1745,6 +1763,11 @@ private fun playbackInfoLines(
         add("Audio: ${a.codecs ?: a.sampleMimeType} · ${a.channelCount} ch · ${a.sampleRate} Hz" + (a.language?.let { " · $it" } ?: ""))
         add("  ${audioOut ?: "starting…"}" + (stats.audioDecoder?.let { " · $it" } ?: ""))
     }
+    val subtitle = player.currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
+    val subtitleFormat = subtitle?.let { group -> (0 until group.length).firstOrNull { group.isTrackSelected(it) }?.let(group::getTrackFormat) }
+    add("Subtitles: " + (subtitleFormat?.let { "${it.sampleMimeType ?: "unknown"} · ${it.language ?: "unknown language"}" } ?: "off"))
+    add("Playback: ready=${player.playWhenReady} · state=${player.playbackState} · suppression=${player.playbackSuppressionReason}")
+    addAll(stats.startup.snapshot().map { "Startup: $it" })
     add("Buffer: %.1f s ahead".format(player.totalBufferedDuration / 1000.0) + " · read ${mbps(stats.lastReadBps)} · estimate ${mbps(stats.bandwidth)}")
     mode?.let { add("Display: ${it.physicalWidth}×${it.physicalHeight} @ %.3f Hz".format(it.refreshRate)) }
     val average = com.ronimus.marquee.data.PlaybackDoctor.averageBitrate(fileSize, dur ?: 0L)
