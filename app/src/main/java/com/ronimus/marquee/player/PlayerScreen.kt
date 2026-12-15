@@ -280,6 +280,9 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                     override fun onPlayerError(error: PlaybackException) {
                         startupTrace.add("error=${error.errorCodeName}")
                     }
+                    override fun onCues(cueGroup: androidx.media3.common.text.CueGroup) {
+                        startupTrace.recordCues(cueGroup.cues.size, cueGroup.cues.count { it.bitmap != null })
+                    }
                 })
                 startupTrace.add("requesting autoplay; route-pause=${!isTv || settings.pauseOnTvAudioRouteChange}")
                 playWhenReady = true
@@ -386,11 +389,12 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
         if (saved != 0L) { kotlinx.coroutines.delay(400); applySubOffset(saved, announce = false) }
     }
 
-    // Open the preview engine a few seconds into each file, once playback has settled, so the first
-    // scrub press doesn't wait for the file to be opened and indexed.
+    // Only open the preview decoder when the user scrubs. Close old episode previews promptly.
     LaunchedEffect(playingIndex) {
-        kotlinx.coroutines.delay(6_000)
-        thumbsForCurrent()?.warmUp(player.currentPosition)
+        if (thumbs?.first != queue.getOrNull(playingIndex)?.key) {
+            thumbs?.second?.close()
+            thumbs = null
+        }
     }
 
     fun currentRequest(): PlayRequest {
@@ -986,7 +990,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
             val f = queue.getOrNull(playingIndex)
             PlaybackInfoOverlay(
                 player, stats, audioOut,
-                source = f?.let { if (container.offline.localVideoUri(it.key) != null) "Downloaded copy" else "NAS · ${it.share}" } ?: "",
+                source = f?.let { if (container.offline.localVideoUri(it.key) != null) "Downloaded copy" else if (it.host == com.ronimus.marquee.smb.LocalFs.HOST) "Local storage" else "NAS · ${it.share}" } ?: "",
                 fileName = f?.fileName ?: "", fileSize = f?.size ?: 0L,
                 showWarnings = liveSettings.playbackDoctorWarnings,
                 display = { displayMode(activity) },
@@ -1083,7 +1087,12 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                 onDiagnosticReport = {
                     val file = queue.getOrNull(player.currentMediaItemIndex)
                     val lines = playbackInfoLines(player, stats, audioOut,
-                        if (file?.let { container.offline.localVideoUri(it.key) } != null) "Downloaded copy" else "Streaming source",
+                        when {
+                            file == null -> "Unknown source"
+                            container.offline.localVideoUri(file.key) != null -> "Downloaded copy"
+                            file.host == com.ronimus.marquee.smb.LocalFs.HOST -> "Local storage"
+                            else -> "NAS · ${file.share}"
+                        },
                         file?.fileName.orEmpty(), file?.size ?: 0L, displayMode(activity))
                     vm.saveProblemReport(("Marquee playback diagnostics · ${com.ronimus.marquee.BuildConfig.VERSION_NAME}\n" + lines.joinToString("\n")), playback = true)
                     panel = null
@@ -1780,6 +1789,7 @@ private fun playbackInfoLines(
     val subtitle = player.currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
     val subtitleFormat = subtitle?.let { group -> (0 until group.length).firstOrNull { group.isTrackSelected(it) }?.let(group::getTrackFormat) }
     add("Subtitles: " + (subtitleFormat?.let { "${it.sampleMimeType ?: "unknown"} · ${it.language ?: "unknown language"}" } ?: "off"))
+    add("Subtitle events: ${stats.startup.cueUpdates} · bitmap updates ${stats.startup.bitmapCueUpdates} · active ${stats.startup.activeCues}")
     add("Playback: ready=${player.playWhenReady} · state=${player.playbackState} · suppression=${player.playbackSuppressionReason}")
     addAll(stats.startup.snapshot().map { "Startup: $it" })
     add("Buffer: %.1f s ahead".format(player.totalBufferedDuration / 1000.0) + " · read ${mbps(stats.lastReadBps)} · estimate ${mbps(stats.bandwidth)}")

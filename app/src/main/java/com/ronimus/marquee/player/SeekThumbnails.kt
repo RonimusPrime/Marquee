@@ -79,7 +79,16 @@ class SeekThumbnails(
             while (true) {
                 // A new user request always wins over a look-ahead frame.
                 val asked = requests.tryReceive().getOrNull()
-                    ?: if (prefetch == null) requests.receiveCatching().getOrNull() ?: break else null
+                    ?: if (prefetch == null) {
+                        // Release decoder resources after an idle period; keep cached preview frames.
+                        val next = withTimeoutOrNull(IDLE_RELEASE_MS) { requests.receiveCatching() }
+                        if (next == null) {
+                            resetExtractor()
+                            lastUserBucket = null
+                            step = 0L
+                            requests.receiveCatching().getOrNull() ?: break
+                        } else next.getOrNull() ?: break
+                    } else null
                 val bucket = asked ?: prefetch!!
                 val isPrefetch = asked == null
                 prefetch = null
@@ -126,11 +135,6 @@ class SeekThumbnails(
         null
     }.also { if (it != null && !isPrefetch) failures = 0 }
 
-    /** Opens the file and decodes one frame ahead of [positionMs], so the first scrub press is quick. */
-    fun warmUp(positionMs: Long) {
-        requests.trySend(bucketOf(positionMs + STEP_MS))
-    }
-
     /** The frame for [positionMs] if it's ready; otherwise it's requested and arrives via [latest]. */
     fun frameFor(positionMs: Long): Bitmap? {
         val bucket = bucketOf(positionMs)
@@ -176,7 +180,8 @@ class SeekThumbnails(
         const val STEP_MS = 10_000L
         private const val HEIGHT = 180
         private const val FRAME_TIMEOUT_MS = 8_000L
-        private const val PREFETCH = 3
+        private const val PREFETCH = 1
+        private const val IDLE_RELEASE_MS = 1500L
     }
 }
 

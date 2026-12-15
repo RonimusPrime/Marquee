@@ -36,6 +36,10 @@ The in-app updater checks the APK package, version, size, SHA-256 when GitHub pr
 3. JVM regression tests and emulator launch tests do not establish physical device compatibility or complete remote navigation coverage.
 4. Recycle bin is not a substitute for an independent backup. Leftover cleanup may permanently remove files.
 
+## Playback regression evidence
+
+Build 176: user confirmed the previously reproducible autoplay failures for Alien: Romulus and Godzilla Minus One were corrected; other tested movies also played normally. Subtitle stutter/blur remains open. Build 177 reduces seek-preview decoder contention and adds subtitle diagnostics; it is not a verified subtitle-rendering fix.
+
 ## Baseline evidence
 
 Build 171 completed successfully: https://github.com/RonimusPrime/Marquee/actions/runs/49413734062 . Automated build, test, APK verification and emulator smoke checks passed. Physical acceptance and in-app installation were not verified. Build 172 must independently pass CI.

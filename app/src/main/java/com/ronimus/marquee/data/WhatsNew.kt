@@ -8,6 +8,11 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(177, listOf(
+            "Seek thumbnails now decode only on demand. The secondary frame extractor releases its decoder after inactivity, with less speculative look-ahead.",
+            "Playback diagnostics report subtitle cue updates, bitmap cues and the actual NAS or local source. Subtitle text is not recorded.",
+            "Preserved the verified Build 176 TV autoplay correction; subtitle smoothness still needs physical acceptance testing.",
+        )),
         Entry(176, listOf(
             "Fixed the identified automatic-pause mechanism on TV: Android audio-route-change events no longer pause playback by default. Normal audio focus remains enabled.",
             "Added a TV Playback setting to restore pause-on-audio-output-change behavior for headphone users. Phone and tablet behavior is unchanged.",
