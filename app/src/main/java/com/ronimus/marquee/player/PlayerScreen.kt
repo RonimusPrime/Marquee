@@ -1078,7 +1078,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                     val lines = playbackInfoLines(player, stats, audioOut,
                         if (file?.let { container.offline.localVideoUri(it.key) } != null) "Downloaded copy" else "Streaming source",
                         file?.fileName.orEmpty(), file?.size ?: 0L, displayMode(activity))
-                    vm.saveProblemReport(("Marquee playback diagnostics\n" + lines.joinToString("\n")))
+                    vm.saveProblemReport(("Marquee playback diagnostics · ${com.ronimus.marquee.BuildConfig.VERSION_NAME}\n" + lines.joinToString("\n")), playback = true)
                     panel = null
                 },
                 timeLeftOn = showTimeLeft,

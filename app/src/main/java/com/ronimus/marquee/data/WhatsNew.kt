@@ -8,6 +8,10 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(175, listOf(
+            "Removed cross-container focus links between the movie version badge and the action row, which could reference a detached Compose focus target. Play and Select Version retain their direct horizontal navigation.",
+            "Playback diagnostics now save separately as last-playback.txt, so a crash report cannot overwrite the requested playback evidence.",
+        )),
         Entry(174, listOf(
             "Reverted the Build 173 deferred startup sequence that caused controls to appear over normally playing movies. Player controls are hidden when the video view is first attached.",
             "Startup event collection now begins before the initial autoplay request, preserving evidence of an unexpected pause or audio-focus suppression.",

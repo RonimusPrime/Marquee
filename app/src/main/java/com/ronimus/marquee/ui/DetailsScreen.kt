@@ -471,7 +471,7 @@ private fun Badges(vm: AppViewModel, title: Title, badgeFocus: FocusRequester, v
     Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         if (movie != null && versions.isNotEmpty()) {
             Focusable(onClick = { vm.selectVersion(movie) }, shape = RoundedCornerShape(5.dp), focusScale = 1.02f,
-                modifier = Modifier.focusRequester(badgeFocus).focusProperties { down = versionFocus }) { focused ->
+                modifier = Modifier.focusRequester(badgeFocus)) { focused ->
                 Text("${versions.size} versions: ${versions.joinToString(", ")}  ›",
                     color = if (focused) Color.Black else Color.White,
                     fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
@@ -532,9 +532,9 @@ private fun ActionStrip(
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 ActionButton(resumeLabel, Icons.Filled.PlayArrow, { vm.play(title) }, primary = true,
-                    modifier = Modifier.focusRequester(playFocus).then(if (multiple) Modifier.focusProperties { right = versionFocus; up = badgeFocus } else Modifier))
+                    modifier = Modifier.focusRequester(playFocus).then(if (multiple) Modifier.focusProperties { right = versionFocus } else Modifier))
                 if (title is Movie && multiple) ActionButton("Select Version", null, { vm.selectVersion(title) },
-                    modifier = Modifier.focusRequester(versionFocus).focusProperties { left = playFocus; up = badgeFocus })
+                    modifier = Modifier.focusRequester(versionFocus).focusProperties { left = playFocus })
             }
         }
         if (target.startMs > 0) item { ActionButton("Start over", Icons.Filled.Refresh, { vm.play(title, fromStart = true) }) }
