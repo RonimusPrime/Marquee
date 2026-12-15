@@ -243,6 +243,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
     var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
     var playingIndex by remember { mutableStateOf(0) }
 
+    val startupTrace = remember(request) { StartupTrace() }
     val player = remember {
         ExoPlayer.Builder(context, renderersFactory(context, decodeAudio = settings.audioOutput == "decode").setEnableDecoderFallback(true))
             .setMediaSourceFactory(DefaultMediaSourceFactory(SmbDataSource.Factory(context, container.fs)))
@@ -255,11 +256,30 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                 setAudioSessionId(audioSession)
                 trackSelectionParameters = preferredTracks(trackSelectionParameters, settings, vm.trackMemory(request.titleId))
                 setMediaItems(queue.mapIndexed { i, f -> mediaItem(f, labels[i], offline = container.offline) }, 0, request.startMs)
-                // Preparation starts after the view and all startup listeners are attached.
+                // Capture even synchronous startup events, before the view is bound.
+                addListener(object : Player.Listener {
+                    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                        startupTrace.add("playWhenReady=$playWhenReady reason=$reason")
+                    }
+                    override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
+                        startupTrace.add("suppression=$playbackSuppressionReason")
+                    }
+                    override fun onIsPlayingChanged(isPlaying: Boolean) {
+                        startupTrace.add("isPlaying=$isPlaying")
+                    }
+                    override fun onPlaybackStateChanged(state: Int) {
+                        startupTrace.add("state=$state")
+                    }
+                    override fun onPlayerError(error: PlaybackException) {
+                        startupTrace.add("error=${error.errorCodeName}")
+                    }
+                })
+                startupTrace.add("requesting autoplay before view binding")
+                playWhenReady = true
+                prepare()
             }
     }
 
-    val startupTrace = remember(player) { StartupTrace() }
     val playerScope = androidx.compose.runtime.rememberCoroutineScope()
     DisposableEffect(player) {
         container.playbackActive.value = true
@@ -486,14 +506,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
         fun pct(): Float = player.duration.takeIf { it > 0 && it != C.TIME_UNSET }?.let { player.currentPosition * 100f / it } ?: 0f
         fun keyAt(i: Int) = queue.getOrNull(i)?.key
         val listener = object : Player.Listener {
-            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-                startupTrace.add("playWhenReady=$playWhenReady reason=$reason")
-            }
-            override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
-                startupTrace.add("suppression=$playbackSuppressionReason")
-            }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                startupTrace.add("isPlaying=$isPlaying")
                 val key = keyAt(player.currentMediaItemIndex) ?: return
                 if (isPlaying) { playedKeys += key; scrobble("start", request.titleId, key, pct()) }
                 else if (player.playbackState != Player.STATE_ENDED) scrobble("pause", request.titleId, key, pct())
@@ -545,7 +558,6 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
             }
 
             override fun onPlaybackStateChanged(state: Int) {
-                startupTrace.add("state=$state")
                 if (state == Player.STATE_ENDED) {
                     queue.getOrNull(player.currentMediaItemIndex)?.let {
                         recordProgress(it.key, 1, 1)
@@ -557,7 +569,6 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                startupTrace.add("error=${error.errorCodeName}")
                 if (error.errorCode in 2000..2999) {
                     ioError = "Lost the connection to the NAS (${error.errorCodeName})."
                 } else {
@@ -858,22 +869,17 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
         onDispose { activity.keyInterceptor = null }
     }
 
-    // Start only once, after the actual video surface and controller have been attached.
-    LaunchedEffect(player, playerViewRef) {
-        if (playerViewRef == null || startupTrace.started) return@LaunchedEffect
-        startupTrace.started = true
-        startupTrace.add("view attached; requesting autoplay")
-        player.playWhenReady = true
-        player.prepare()
-    }
-
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
                 PlayerView(ctx).apply {
                     layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                    // Do not display controls merely because a new media item is opening.
+                    setControllerAutoShow(false)
                     this.player = player
+                    hideController()
+                    setControllerAutoShow(true)
                     keepScreenOn = true
                     setShowSubtitleButton(true)
                     setShowNextButton(queue.size > 1)
@@ -882,6 +888,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                     setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                     setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { v -> controllerVisible = v == View.VISIBLE })
                     playerViewRef = this
+                    startupTrace.add("view attached; ready=${player.playWhenReady}")
                 }
             },
         )

@@ -8,6 +8,11 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(174, listOf(
+            "Reverted the Build 173 deferred startup sequence that caused controls to appear over normally playing movies. Player controls are hidden when the video view is first attached.",
+            "Startup event collection now begins before the initial autoplay request, preserving evidence of an unexpected pause or audio-focus suppression.",
+            "The recurring media-specific autoplay failure still requires a saved Playback Doctor report from an affected movie.",
+        )),
         Entry(173, listOf(
             "Player startup now attaches the video view and listeners before preparing and requesting autoplay; orphan remote activation releases are discarded.",
             "Playback Doctor shows selected subtitle format, playback intent and suppression state; saved reports include bounded startup event history.",
