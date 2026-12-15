@@ -178,6 +178,9 @@ private class RoutingDataSource(context: android.content.Context, private val fs
     override fun getUri(): Uri? = originalUri
     override fun getResponseHeaders(): Map<String, List<String>> = active?.responseHeaders ?: emptyMap()
     override fun close() {
-        try { active?.close() } finally { active = null }
+        try { active?.close() } finally {
+            active = null
+            originalUri = null
+        }
     }
 }

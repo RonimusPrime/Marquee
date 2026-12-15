@@ -1038,10 +1038,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Reads a file's video size from its header (Media3's extractors, same file access as playback); blocking. */
     @Suppress("DEPRECATION") // the static retriever still works in 1.8; its replacement isn't needed for one-off probes
     private fun probeVideoSize(ctx: Application, f: VideoFile): Boolean = runCatching {
-        val groups = androidx.media3.exoplayer.MetadataRetriever.retrieveMetadata(
+        val pending = androidx.media3.exoplayer.MetadataRetriever.retrieveMetadata(
             androidx.media3.exoplayer.source.DefaultMediaSourceFactory(com.ronimus.marquee.smb.SmbDataSource.Factory(ctx, c.fs)),
             androidx.media3.common.MediaItem.fromUri(com.ronimus.marquee.smb.SmbUri.build(f.host, f.share, f.path)),
-        ).get(15, java.util.concurrent.TimeUnit.SECONDS)
+        )
+        val groups = try {
+            pending.get(15, java.util.concurrent.TimeUnit.SECONDS)
+        } finally {
+            if (!pending.isDone) pending.cancel(false)
+        }
         val formats = (0 until groups.length).map { groups[it] }.flatMap { g -> (0 until g.length).map { g.getFormat(it) } }
         // Picture and sound labels for the film page, from the same read.
         val tags = com.ronimus.marquee.data.ProbedTags.tags(formats.map {

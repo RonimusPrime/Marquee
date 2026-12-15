@@ -1,6 +1,6 @@
 # Marquee 1.0 readiness
 
-Baseline: Build 171 (successful CI run 49413734062 and published, 46 JVM test source files). Candidate: Build 172. This checklist records release gates, not results of physical testing.
+Baseline: Build 179 (successful CI run 49560280974 and published). Candidate: Build 180. The checklist applies to the candidate, not earlier builds.
 
 ## Automated gates
 
@@ -42,7 +42,7 @@ Build 176: user confirmed the previously reproducible autoplay failures for Alie
 
 ## Baseline evidence
 
-Build 171 completed successfully: https://github.com/RonimusPrime/Marquee/actions/runs/49413734062 . Automated build, test, APK verification and emulator smoke checks passed. Physical acceptance and in-app installation were not verified. Build 172 must independently pass CI.
+Build 179 completed successfully: https://github.com/RonimusPrime/Marquee/actions/runs/49560280974 . Automated build, test, APK verification and emulator smoke checks passed. Build 178 failed compilation; Build 179 corrected the duplicate annotation. Build 180 must independently pass CI. Physical acceptance beyond the recorded autoplay confirmation remains outstanding. Build 180 bounds loopback connections and request headers; idle or stalled clients can still occupy an allowed connection, and registered stream tokens remain valid until server stop.
 
 ## Decision
 

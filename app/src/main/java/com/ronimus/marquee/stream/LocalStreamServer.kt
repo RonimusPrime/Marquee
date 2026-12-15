@@ -14,6 +14,8 @@ import java.net.SocketException
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.Semaphore
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -29,7 +31,8 @@ class LocalStreamServer(private val fs: com.ronimus.marquee.smb.MediaFs) {
 
     private val entries = ConcurrentHashMap<String, Entry>()
     private val random = SecureRandom()
-    private val workers = Executors.newCachedThreadPool { r -> Thread(r, "marquee-stream").apply { isDaemon = true } }
+    private val permits = Semaphore(MAX_CONNECTIONS)
+    private val workers = Executors.newFixedThreadPool(MAX_CONNECTIONS) { r -> Thread(r, "marquee-stream").apply { isDaemon = true } }
     @Volatile private var server: ServerSocket? = null
     val lastActivityMs = AtomicLong(System.currentTimeMillis())
     private val activeConnections = AtomicLong(0)
@@ -63,7 +66,18 @@ class LocalStreamServer(private val fs: com.ronimus.marquee.smb.MediaFs) {
     private fun acceptLoop(s: ServerSocket) {
         while (!s.isClosed) {
             val socket = try { s.accept() } catch (_: IOException) { break }
-            workers.execute { handle(socket) }
+            if (!permits.tryAcquire()) {
+                runCatching { socket.close() }
+                continue
+            }
+            try {
+                workers.execute {
+                    try { handle(socket) } finally { permits.release() }
+                }
+            } catch (e: RejectedExecutionException) {
+                permits.release()
+                runCatching { socket.close() }
+            }
         }
     }
 
@@ -77,9 +91,11 @@ class LocalStreamServer(private val fs: com.ronimus.marquee.smb.MediaFs) {
                 val out = BufferedOutputStream(sock.getOutputStream(), 256 * 1024)
                 val requestLine = readLine(input) ?: return
                 val headers = HashMap<String, String>()
+                val budget = HeaderBudget()
                 while (true) {
                     val line = readLine(input) ?: return
                     if (line.isEmpty()) break
+                    if (!budget.accept(line.length)) return respondStatus(out, 431, "Request Header Fields Too Large")
                     val i = line.indexOf(':')
                     if (i > 0) headers[line.substring(0, i).trim().lowercase()] = line.substring(i + 1).trim()
                 }
@@ -141,7 +157,7 @@ class LocalStreamServer(private val fs: com.ronimus.marquee.smb.MediaFs) {
                     if (n <= 0) break
                     got += n
                 }
-                if (got == 0) break
+                if (got != want) throw java.io.EOFException("Media source ended before declared HTTP response length")
                 out.write(buf, 0, got)
                 pos += got
                 remaining -= got
@@ -173,5 +189,6 @@ class LocalStreamServer(private val fs: com.ronimus.marquee.smb.MediaFs) {
     companion object {
         private const val TAG = "LocalStreamServer"
         private const val CHUNK = 1 shl 20
+        private const val MAX_CONNECTIONS = 12
     }
 }

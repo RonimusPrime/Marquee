@@ -55,6 +55,8 @@ class SeekThumbnails(
     // The extractor must be used from one thread that has a Looper; this one is ours alone.
     private val thread = HandlerThread("SeekThumbnails").apply { start() }
     private val scope = CoroutineScope(SupervisorJob() + Handler(thread.looper).asCoroutineDispatcher())
+    private val closed = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val mediaUrl by lazy { urlFor() }
     private val cache = LruCache<Long, Bitmap>(80)
     private val requests = Channel<Long>(Channel.CONFLATED)
     private val _latest = MutableStateFlow<Pair<Long, Bitmap>?>(null)
@@ -73,7 +75,8 @@ class SeekThumbnails(
     private var step = 0L
 
     init {
-        scope.launch {
+        val worker = scope.launch {
+            try {
             var prefetch: Long? = null
             var prefetched = 0
             while (true) {
@@ -112,6 +115,15 @@ class SeekThumbnails(
                     if (ahead >= 0) { prefetch = ahead; prefetched++ }
                 }
             }
+            } finally {
+                resetExtractor()
+            }
+        }
+        // Completion runs after the coroutine has stopped using its decoder.
+        worker.invokeOnCompletion {
+            cache.evictAll()
+            _latest.value = null
+            thread.quitSafely()
         }
     }
 
@@ -137,6 +149,7 @@ class SeekThumbnails(
 
     /** The frame for [positionMs] if it's ready; otherwise it's requested and arrives via [latest]. */
     fun frameFor(positionMs: Long): Bitmap? {
+        if (closed.get()) return null
         val bucket = bucketOf(positionMs)
         cache.get(bucket)?.let { return it }
         requests.trySend(bucket)
@@ -153,8 +166,8 @@ class SeekThumbnails(
                 .setMediaCodecSelector(if (useHardware) MediaCodecSelector.DEFAULT else MediaCodecSelector.PREFER_SOFTWARE)
                 .build(),
         ).also {
-            it.setMediaItem(MediaItem.fromUri(urlFor()), listOf(Presentation.createForHeight(HEIGHT)))
             extractor = it
+            it.setMediaItem(MediaItem.fromUri(mediaUrl), listOf(Presentation.createForHeight(HEIGHT)))
         }
         return ex.getFrame(ms).await().bitmap
     }
@@ -165,13 +178,8 @@ class SeekThumbnails(
     }
 
     override fun close() {
+        if (!closed.compareAndSet(false, true)) return
         requests.close()
-        // Release on the extractor's own thread, then let the thread finish.
-        val looperThread = thread
-        Handler(looperThread.looper).post {
-            resetExtractor()
-            looperThread.quitSafely()
-        }
         scope.cancel()
     }
 

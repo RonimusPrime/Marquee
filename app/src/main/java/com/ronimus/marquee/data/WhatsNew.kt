@@ -8,6 +8,11 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(180, listOf(
+            "Bounded loopback streaming connections and request headers; incomplete reads now terminate explicitly rather than silently declaring success.",
+            "Seek-preview cleanup is idempotent, releases the decoder on its owning thread, and reuses its media URL. Timed-out metadata probes cancel outstanding futures.",
+            "Updated release-readiness evidence. Built-in autoplay behavior is unchanged.",
+        )),
         Entry(179, listOf(
             "Periodic library refresh, automatic configuration backups and background subtitle preparation defer new work during built-in playback.",
             "Configuration writes are serialized and unchanged settings no longer trigger storage writes. Manual and automatic backups cannot overlap on this device.",
