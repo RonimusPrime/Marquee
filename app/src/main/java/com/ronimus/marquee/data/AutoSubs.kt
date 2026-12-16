@@ -10,6 +10,7 @@ data class SubtitleResult(
     val downloads: Int,
     val hearingImpaired: Boolean,
     val fileName: String?,
+    val hashMatched: Boolean = false,
 )
 
 /**
@@ -49,10 +50,11 @@ object AutoSubs {
         return want.first().first
     }
 
-    /** The result to take: right language, not hearing-impaired if there's a choice, then most downloaded. */
+    /** Prefer an exact video hash match before hearing-impaired status or download popularity. */
     fun best(results: List<SubtitleResult>, lang: String): SubtitleResult? {
-        val target = normalize(lang)
+        val target = normalize(lang) ?: return null
         val inLang = results.filter { normalize(it.language) == target }
-        return inLang.sortedWith(compareBy<SubtitleResult> { it.hearingImpaired }.thenByDescending { it.downloads }).firstOrNull()
+        return inLang.sortedWith(compareByDescending<SubtitleResult> { it.hashMatched }
+            .thenBy { it.hearingImpaired }.thenByDescending { it.downloads }).firstOrNull()
     }
 }

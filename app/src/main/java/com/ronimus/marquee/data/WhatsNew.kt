@@ -8,6 +8,11 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(183, listOf(
+            "Subtitle selection now identifies embedded and separate tracks and remembers the exact track for each video edition where its ID is available.",
+            "OpenSubtitles search uses the video's content fingerprint when available and prioritizes file-hash matches. Title-only results are marked timing unverified.",
+            "Library scans prefer the longest matching video filename when associating separate subtitles. Playback diagnostics identify the actual selected track, source and playback position.",
+        )),
         Entry(182, listOf(
             "Fixed the TV playback Options layout: long descriptions now use a separate line, and compact values leave room for the label.",
             "Subtitle timing can now delay embedded and separate subtitle cues, and stretch their timeline to compensate for progressive lead. Adjust using Playback Options → Subtitle timing; audio/video playback speed is unchanged.",

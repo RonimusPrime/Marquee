@@ -38,6 +38,16 @@ class AutoSubsTest {
         assertNull(AutoSubs.best(r.filter { it.language == "fr" }, "en"))
     }
 
+    @Test fun exactFingerprintOutranksPopularTitleMatch() {
+        val candidates = listOf(
+            SubtitleResult(1, "different edition", "en", 50000, false, null),
+            SubtitleResult(2, "this edition", "en", 5, true, null, hashMatched = true),
+            SubtitleResult(3, "this edition", "fr", 5000, false, null, hashMatched = true),
+        )
+        assertEquals(2L, AutoSubs.best(candidates, "en")!!.fileId)
+        assertEquals(1L, AutoSubs.best(candidates.take(1), "en")!!.fileId)
+    }
+
     @Test fun alwaysModeWantsSubsForEveryFilm() {
         val pref = AutoSubs.preferred("en")
         assertEquals("en", AutoSubs.needed("eng", emptyList(), pref, always = true))

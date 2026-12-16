@@ -1,6 +1,6 @@
 # Marquee 1.0 readiness
 
-Baseline: Build 181 (successful CI run 49639044526). Candidate: Build 182. The checklist applies to the candidate, not earlier builds.
+Baseline: Build 182 (successful CI run 49682863519). Candidate: Build 183. The checklist applies to the candidate, not earlier builds.
 
 ## Automated gates
 
@@ -26,6 +26,9 @@ Baseline: Build 181 (successful CI run 49639044526). Candidate: Build 182. The c
 - [ ] Test encrypted settings backup and restoration with a known passphrase.
 - [ ] Confirm extended browsing/playback does not produce unacceptable memory growth or stutter.
 - [ ] Verify Options text at Shield resolution, track labels, subtitle delay/stretch on embedded text, bitmap and separate subtitles, pause/resume, seek, resets and episode transitions; compare audio against lip movements and subtitles at early/late movie positions. A large correction may require playback from the beginning; the cue history memory bound can limit dense bitmap tracks.
+
+- [ ] On the same Alien: Romulus file, reset timing, identify the exact embedded or separate subtitle track, compare the same track in another player at early and late positions, and verify that selection survives reopening and edition changes. This is a physical timing investigation, not a proven timing regression fix.
+- [ ] Download a hash-matched subtitle when offered; confirm it is actually selected, survives reopening, and remains in sync. Test title-only search when a fingerprint is unavailable; rescan a folder containing two similarly named video editions and confirm their separate subtitle associations.
 
 ## Signing continuity
 

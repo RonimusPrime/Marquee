@@ -246,14 +246,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val title = library.value.find(request.titleId)
         val langs = settings.value.subtitleLanguages.ifBlank { "en" }
         val os = openSubtitles()
+        val file = when (title) {
+            is Show -> title.episodes.firstOrNull { it.file.key == fileKey }?.file
+            is Movie -> title.allFiles.firstOrNull { it.key == fileKey }
+            null -> null
+        }
+        // A renamed or alternate edition still has its own content fingerprint. Only the hash,
+        // not media bytes, is sent with the existing subtitle search.
+        val hash = file?.let { f ->
+            try {
+                c.fs.open(f.host, f.share, f.path).use { source ->
+                    com.ronimus.marquee.data.MovieHash.calculate(source.size, source::read)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w("Marquee", "Subtitle fingerprint unavailable; searching by title", e)
+                null
+            }
+        }
         when (title) {
             is Show -> {
                 val ep = title.episodes.firstOrNull { it.file.key == fileKey }
                 os.search(null, title.meta?.tmdbId?.takeIf { it > 0 }, ep?.season, ep?.episode,
-                    "${title.displayTitle} ${ep?.code.orEmpty()}", langs)
+                    "${title.displayTitle} ${ep?.code.orEmpty()}", langs, movieHash = hash)
             }
             is Movie -> os.search(title.meta?.tmdbId?.takeIf { it > 0 }, null, null, null,
-                listOfNotNull(title.displayTitle, title.displayYear?.toString()).joinToString(" "), langs)
+                listOfNotNull(title.displayTitle, title.displayYear?.toString()).joinToString(" "), langs, movieHash = hash)
             null -> emptyList()
         }
     }
@@ -951,6 +970,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val a = trackPrefs.getString("a:$titleId", null)
         val t = trackPrefs.getString("t:$titleId", null)
         return if (a == null && t == null) null else TrackMemory(a, t)
+    }
+
+    /** Explicit subtitle selection belongs to the actual video edition, not just the language/title. */
+    fun subtitleTrackMemory(fileKey: String): String? = trackPrefs.getString("sub-track:$fileKey", null)
+
+    fun rememberSubtitleTrack(fileKey: String, key: String?) {
+        trackPrefs.edit().apply {
+            if (key == null) remove("sub-track:$fileKey") else putString("sub-track:$fileKey", key)
+        }.apply()
     }
 
     /** [audio]/[text] are language codes; text "off" means subtitles off. A null leaves that part as it was. */

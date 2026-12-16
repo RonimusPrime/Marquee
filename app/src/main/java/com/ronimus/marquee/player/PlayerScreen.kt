@@ -94,6 +94,7 @@ import com.ronimus.marquee.MainActivity
 import com.ronimus.marquee.MarqueeApp
 import com.ronimus.marquee.data.FilenameParser
 import com.ronimus.marquee.data.Rows
+import com.ronimus.marquee.data.SubtitleIdentity
 import com.ronimus.marquee.model.Movie
 import com.ronimus.marquee.model.Show
 import com.ronimus.marquee.model.Title
@@ -261,7 +262,8 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
             .apply {
                 subtitleOutput.attach(this)
                 setAudioSessionId(audioSession)
-                trackSelectionParameters = preferredTracks(trackSelectionParameters, settings, vm.trackMemory(request.titleId))
+                trackSelectionParameters = preferredTracks(trackSelectionParameters, settings, vm.trackMemory(request.titleId),
+                    vm.subtitleTrackMemory(queue.first().key).takeUnless { isExtra })
                 setMediaItems(queue.mapIndexed { i, f -> mediaItem(f, labels[i], offline = container.offline) }, 0, request.startMs)
                 // Capture even synchronous startup events, before the view is bound.
                 addListener(object : Player.Listener {
@@ -352,6 +354,40 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
     var shiftJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val shiftedItems = remember { mutableMapOf<Int, Long>() }
     val subtitleFiles = remember(queue) { queue.toMutableList() }
+    // Exact choices are per video file, not per title or language.
+    fun restoreSubtitleChoice(tracks: Tracks) {
+        if (isExtra) return
+        val file = subtitleFiles.getOrNull(player.currentMediaItemIndex) ?: return
+        val saved = vm.subtitleTrackMemory(file.key) ?: return
+        val params = player.trackSelectionParameters
+        val disabled = params.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)
+        if (saved == "off") {
+            if (!disabled) player.trackSelectionParameters = params.buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+            return
+        }
+        val matches = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }.flatMap { g ->
+            (0 until g.length).filter { i -> g.isTrackSupported(i) && subtitleKey(player, g.getTrackFormat(i)) == saved }
+                .map { i -> TrackSelectionOverride(g.mediaTrackGroup, i) }
+        }
+        val desired = matches.singleOrNull() ?: return
+        if (!disabled && params.overrides[desired.mediaTrackGroup] == desired) return
+        player.trackSelectionParameters = params.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .setOverrideForType(desired).build()
+    }
+
+    fun selectDownloadedSubtitle(file: VideoFile, path: String, lang: String) {
+        if (!isExtra) {
+            vm.rememberSubtitleTrack(file.key, SubtitleIdentity.sidecarId(path))
+            vm.rememberTracks(request.titleId, null, lang)
+        }
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .setPreferredTextLanguage(lang)
+            .build()
+    }
 
     fun applySubTiming(requestedOffset: Long, requestedStretch: Int, announce: Boolean) {
         val idx = player.currentMediaItemIndex
@@ -510,7 +546,9 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
     // Foreign-language audio and no subtitles in your languages: fetch them once per video, quietly.
     fun autoSubtitles(idx: Int, tracks: Tracks) {
         if (isExtra || !settings.autoSubtitles || !vm.hasOpenSubtitles()) return
-        val f = queue.getOrNull(idx) ?: return
+        val f = subtitleFiles.getOrNull(idx) ?: return
+        val initialChoice = vm.subtitleTrackMemory(f.key)
+        if (initialChoice != null || player.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)) return
         if (f.host == com.ronimus.marquee.smb.LocalFs.HOST) return // subtitles are saved next to the video on the NAS
         val audio = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }
             ?.let { g -> (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it).language } }
@@ -524,7 +562,8 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                 android.util.Log.w("Marquee", "auto subtitles", e); toast = "Couldn't fetch subtitles: ${e.message ?: "error"}"; return@launch
             }
             if (path == null) { toast = "No ${lang.uppercase()} subtitles found on OpenSubtitles"; return@launch }
-            if (player.currentMediaItemIndex != idx) return@launch
+            if (player.currentMediaItemIndex != idx || vm.subtitleTrackMemory(f.key) != initialChoice ||
+                player.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)) return@launch
             val latest = subtitleFiles[idx]
             val updated = latest.copy(subtitles = (latest.subtitles + path).distinct())
             subtitleFiles[idx] = updated
@@ -537,13 +576,10 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
             }
             val pos = player.currentPosition
             val wasPlaying = player.playWhenReady
+            selectDownloadedSubtitle(f, path, lang)
             player.replaceMediaItem(idx, mediaItem(updated, labels[idx], offline = container.offline))
             player.seekTo(idx, pos)
             player.playWhenReady = wasPlaying
-            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                .setPreferredTextLanguage(lang)
-                .build()
             toast = "${lang.uppercase()} subtitles downloaded from OpenSubtitles"
         }
     }
@@ -561,6 +597,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
             }
 
             override fun onTracksChanged(tracks: Tracks) {
+                restoreSubtitleChoice(tracks)
                 // The player knows the real resolution: remember it for the version labels.
                 tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }?.let { g ->
                     (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let(g::getTrackFormat)?.let { fmt ->
@@ -590,6 +627,14 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 playingIndex = player.currentMediaItemIndex
+                if (playingIndex != lastIndex) {
+                    subtitleFiles.getOrNull(playingIndex)?.let { file ->
+                        player.trackSelectionParameters = preferredTracks(
+                            player.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_TEXT).build(),
+                            settings, vm.trackMemory(request.titleId), vm.subtitleTrackMemory(file.key).takeUnless { isExtra },
+                        )
+                    }
+                }
                 if (player.isPlaying) keyAt(playingIndex)?.let { playedKeys += it }
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
                     queue.getOrNull(lastIndex)?.let {
@@ -625,6 +670,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
             }
         }
         player.addListener(listener)
+        restoreSubtitleChoice(player.currentTracks)
         onDispose {
             saveProgress()
             if (player.playbackState != Player.STATE_ENDED) keyAt(player.currentMediaItemIndex)?.let { scrobble("stop", request.titleId, it, pct()) }
@@ -1059,12 +1105,9 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                         subtitleOutput.setTiming(SubtitleTiming(0L, subStretchBps))
                     }
                     val pos = player.currentPosition
+                    selectDownloadedSubtitle(file, path, lang)
                     player.replaceMediaItem(idx, mediaItem(updated, labels[idx], offline = container.offline))
                     player.seekTo(idx, pos)
-                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                        .setPreferredTextLanguage(lang)
-                        .build()
                     panel = null
                     toast = "Subtitles added"
                 },
@@ -1104,6 +1147,13 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                     }
                 },
                 onTracksChosen = { audio, text -> if (!isExtra) vm.rememberTracks(request.titleId, audio, text) },
+                subtitleFile = subtitleFiles.getOrNull(player.currentMediaItemIndex),
+                onSubtitleChosen = { key, lang ->
+                    if (!isExtra) {
+                        subtitleFiles.getOrNull(player.currentMediaItemIndex)?.let { vm.rememberSubtitleTrack(it.key, key) }
+                        if (lang != "off") vm.rememberTracks(request.titleId, null, lang)
+                    }
+                },
                 subOffsetMs = subOffsetMs,
                 subStretchBps = subStretchBps,
                 subtitleHistoryLimited = subtitleOutput.historyLimited,
@@ -1135,7 +1185,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                 doctorWarnings = liveSettings.playbackDoctorWarnings,
                 onDoctorWarnings = { vm.updateSettings { it.copy(playbackDoctorWarnings = !it.playbackDoctorWarnings) } },
                 onDiagnosticReport = {
-                    val file = queue.getOrNull(player.currentMediaItemIndex)
+                    val file = subtitleFiles.getOrNull(player.currentMediaItemIndex)
                     val lines = playbackInfoLines(player, stats, audioOut,
                         when {
                             file == null -> "Unknown source"
@@ -1144,7 +1194,8 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                             else -> "NAS · ${file.share}"
                         },
                         file?.fileName.orEmpty(), file?.size ?: 0L, displayMode(activity)) +
-                        listOf("Subtitle correction: delay=${subOffsetMs}ms stretch=${subStretchBps / 100.0}% history-limited=${subtitleOutput.historyLimited} raw-cue-lag-ms=${subtitleOutput.lastRawCueLagMs ?: "unknown"}")
+                        listOf("Playback position: ${fmt(player.currentPosition)}", "Subtitle correction: delay=${subOffsetMs}ms stretch=${subStretchBps / 100.0}% history-limited=${subtitleOutput.historyLimited} raw-cue-lag-ms=${subtitleOutput.lastRawCueLagMs ?: "unknown"}") +
+                        subtitleDiagnostics(player, file)
                     vm.saveProblemReport(("Marquee playback diagnostics · ${com.ronimus.marquee.BuildConfig.VERSION_NAME}\n" + lines.joinToString("\n")), playback = true)
                     panel = null
                 },
@@ -1220,7 +1271,8 @@ private fun SubtitleSearchPanel(
             else -> list.take(40).forEachIndexed { i, r ->
                 OptionRow(
                     r.release.take(70),
-                    "${r.language.uppercase()} · ${r.downloads} dl" + if (r.hearingImpaired) " · HI" else "",
+                    "${r.language.uppercase()} · ${r.downloads} dl" + (if (r.hearingImpaired) " · HI" else "") +
+                        (if (r.hashMatched) " · File hash match" else " · Timing unverified"),
                     if (i == 0) Modifier.focusRequester(first) else Modifier,
                 ) {
                     busy = true
@@ -1273,6 +1325,8 @@ private fun OptionsPanel(
     onIntro: (Boolean?) -> Unit,
     /** The viewer picked a track: (audio language, subtitle language or "off"); null = unchanged. */
     onTracksChosen: (String?, String?) -> Unit,
+    subtitleFile: VideoFile?,
+    onSubtitleChosen: (String?, String?) -> Unit,
     subOffsetMs: Long,
     subStretchBps: Int,
     subtitleHistoryLimited: Boolean,
@@ -1391,18 +1445,26 @@ private fun OptionsPanel(
             Panel.SUBS -> {
                 val off = player.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)
                 OptionRow("Off", if (off) "✓" else "", Modifier.firstFocus()) {
-                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
-                    onTracksChosen(null, "off")
+                    onSubtitleChosen("off", "off")
+                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                        .clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
                     onNavigate(Panel.MAIN)
                 }
                 tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }.forEach { g ->
                     for (i in 0 until g.length) {
-                        OptionRow(describeTrack(g.getTrackFormat(i)), if (!off && g.isTrackSelected(i)) "✓" else "") {
-                            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                                .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i)).build()
-                            onTracksChosen(null, g.getTrackFormat(i).language)
-                            onNavigate(Panel.MAIN)
+                        val format = g.getTrackFormat(i)
+                        val supported = g.isTrackSupported(i)
+                        val source = subtitleSource(player, format, subtitleFile)
+                        val detail = (if (!off && g.isTrackSelected(i)) "✓ · " else "") + source +
+                            (if (supported) "" else " · Not supported")
+                        OptionRow(describeTrack(format), detail) {
+                            if (supported) {
+                                onSubtitleChosen(subtitleKey(player, format), format.language)
+                                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                                    .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i)).build()
+                                onNavigate(Panel.MAIN)
+                            }
                         }
                     }
                 }
@@ -1422,7 +1484,7 @@ private fun OptionsPanel(
                 OptionRow("25 to 23.976 fps", "+4.27% stretch") { onSubTiming(subOffsetMs, 427) }
                 OptionRow("Reset timing", "Original subtitle timestamps") { onSubTiming(0L, 0) }
                 if (subtitleHistoryLimited) Text("Cue history limit reached. A matching subtitle file is recommended if cues are missing.", color = Color(0xFFFFD180), fontSize = 13.sp)
-                Text("Saved per video. Delay and stretch do not change playback speed. Earlier-than-source timing needs a separate subtitle file. Large corrections may need a restart from the beginning to build cue history.", color = TextDim, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+                Text("Saved per video. Reset timing when comparing a different subtitle track. Delay and stretch do not change playback speed. Earlier-than-source timing needs a separate subtitle file. Large corrections may need a restart from the beginning to build cue history.", color = TextDim, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
             }
             Panel.SUB_SIZE -> SUB_SIZES.forEachIndexed { i, (name, _) ->
                 OptionRow(name, if (i == tweaks.subSize) "✓" else "", if (i == tweaks.subSize) Modifier.firstFocus() else Modifier) { tweaks.subSize = i; onNavigate(Panel.MAIN) }
@@ -1522,6 +1584,32 @@ private fun selectedLabel(tracks: Tracks, type: Int): String? =
         (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { describeTrack(g.getTrackFormat(it)) }
     }
 
+private fun hasMergedSubtitles(player: ExoPlayer): Boolean =
+    player.currentMediaItem?.localConfiguration?.subtitleConfigurations?.isNotEmpty() == true
+
+private fun subtitleKey(player: ExoPlayer, format: Format): String? =
+    SubtitleIdentity.key(format.id, hasMergedSubtitles(player))
+
+private fun subtitleSource(player: ExoPlayer, format: Format, file: VideoFile?): String {
+    val sidecar = SubtitleIdentity.sidecarKey(format.id)
+    if (sidecar != null) {
+        val name = file?.subtitles?.firstOrNull { SubtitleIdentity.sidecarId(it) == sidecar }
+            ?.substringAfterLast('/')
+        return name?.let { "File: $it" } ?: "External subtitle"
+    }
+    return if (hasMergedSubtitles(player) && format.id?.startsWith("0:") != true)
+        "Source unidentified" else "Embedded"
+}
+
+private fun subtitleDiagnostics(player: ExoPlayer, file: VideoFile?): List<String> =
+    player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }.flatMap { g ->
+        (0 until g.length).map { i ->
+            val format = g.getTrackFormat(i)
+            "Subtitle track: ${if (g.isTrackSelected(i)) "selected" else "not selected"} · " +
+                "${describeTrack(format)} · ${subtitleSource(player, format, file)} · id=${format.id ?: "unknown"}"
+        }
+    }
+
 private fun describeTrack(f: Format): String {
     val lang = f.language?.takeIf { it != "und" }?.let { Locale.forLanguageTag(it).displayLanguage }
     val channels = when (f.channelCount) { Format.NO_VALUE -> null; 1 -> "mono"; 2 -> "stereo"; 6 -> "5.1"; 8 -> "7.1"; else -> "${f.channelCount}ch" }
@@ -1565,13 +1653,20 @@ private fun preferredTracks(
     base: androidx.media3.common.TrackSelectionParameters,
     settings: com.ronimus.marquee.data.AppSettings,
     memory: com.ronimus.marquee.ui.AppViewModel.TrackMemory?,
+    fileSubtitleChoice: String? = null,
 ): androidx.media3.common.TrackSelectionParameters {
     val b = base.buildUpon()
     (memory?.audio ?: settings.audioLanguage.ifBlank { null })?.let { b.setPreferredAudioLanguage(it) }
     val subLang = settings.subtitleLanguages.split(',', ' ', ';').map { it.trim() }.firstOrNull { it.isNotEmpty() }
+    val explicitOff = fileSubtitleChoice == "off" || (fileSubtitleChoice == null && memory?.text == "off")
+    b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, explicitOff)
+        .setPreferredTextLanguage(null).setSelectUndeterminedTextLanguage(false)
     when {
-        memory?.text == "off" -> b.setIgnoredTextSelectionFlags(C.SELECTION_FLAG_DEFAULT or C.SELECTION_FLAG_FORCED)
-        memory?.text != null -> b.setPreferredTextLanguage(memory.text).setSelectUndeterminedTextLanguage(true)
+        explicitOff -> b.setIgnoredTextSelectionFlags(C.SELECTION_FLAG_DEFAULT or C.SELECTION_FLAG_FORCED)
+        memory?.text != null && memory.text != "off" -> b.setPreferredTextLanguage(memory.text)
+            .setSelectUndeterminedTextLanguage(true).setIgnoredTextSelectionFlags(0)
+        fileSubtitleChoice != null -> b.setPreferredTextLanguage(subLang)
+            .setSelectUndeterminedTextLanguage(true).setIgnoredTextSelectionFlags(0)
         settings.subtitleMode == "ALWAYS" -> b.setPreferredTextLanguage(subLang).setSelectUndeterminedTextLanguage(true)
             .setIgnoredTextSelectionFlags(0)
         settings.subtitleMode == "OFF" -> b.setIgnoredTextSelectionFlags(C.SELECTION_FLAG_DEFAULT or C.SELECTION_FLAG_FORCED)
@@ -1599,6 +1694,7 @@ private fun mediaItem(
         val localSub = offline?.localSubtitleUri(f.key, path)
         MediaItem.SubtitleConfiguration.Builder(shifted?.get(path) ?: localSub ?: SmbUri.build(f.host, f.share, path))
             .setMimeType(mime)
+            .setId(SubtitleIdentity.sidecarId(path))
             .setLanguage(lang)
             .setLabel(tags.ifEmpty { "External" })
             .setSelectionFlags(if (tags.contains("forced", true)) C.SELECTION_FLAG_FORCED else 0)

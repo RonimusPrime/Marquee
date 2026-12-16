@@ -25,6 +25,7 @@ class OpenSubtitles(private val http: OkHttpClient, private val apiKey: String, 
         val release: String? = null,
         @SerialName("download_count") val downloads: Int = 0,
         @SerialName("hearing_impaired") val hearingImpaired: Boolean = false,
+        @SerialName("moviehash_match") val movieHashMatch: Boolean = false,
         val files: List<FileRef> = emptyList(),
     )
     @Serializable private data class Item(val attributes: Attrs)
@@ -33,7 +34,7 @@ class OpenSubtitles(private val http: OkHttpClient, private val apiKey: String, 
     @Serializable private data class DownloadResponse(val link: String? = null, val remaining: Int? = null, val message: String? = null)
 
     /** Movies: [tmdbId]. Episodes: [parentTmdbId] + season + episode. [query] is the fallback. */
-    fun search(tmdbId: Int?, parentTmdbId: Int?, season: Int?, episode: Int?, query: String?, languages: String): List<SubtitleResult> {
+    fun search(tmdbId: Int?, parentTmdbId: Int?, season: Int?, episode: Int?, query: String?, languages: String, movieHash: String? = null): List<SubtitleResult> {
         val url = "$BASE/subtitles".toHttpUrl().newBuilder().apply {
             when {
                 parentTmdbId != null && season != null && episode != null -> {
@@ -45,13 +46,18 @@ class OpenSubtitles(private val http: OkHttpClient, private val apiKey: String, 
                 query != null -> addQueryParameter("query", query)
             }
             addQueryParameter("languages", languages)
+            if (movieHash != null) addQueryParameter("moviehash", movieHash)
         }.build()
         val body = call(Request.Builder().url(url).get())
-        return json.decodeFromString(SearchResponse.serializer(), body).data.mapNotNull { item ->
+        val matches = json.decodeFromString(SearchResponse.serializer(), body).data.mapNotNull { item ->
             val a = item.attributes
             val f = a.files.firstOrNull() ?: return@mapNotNull null
-            SubtitleResult(f.fileId, a.release ?: f.fileName ?: "Subtitle", a.language ?: languages, a.downloads, a.hearingImpaired, f.fileName)
-        }.sortedByDescending { it.downloads }
+            SubtitleResult(f.fileId, a.release ?: f.fileName ?: "Subtitle", a.language ?: languages, a.downloads, a.hearingImpaired, f.fileName,
+                hashMatched = movieHash != null && a.movieHashMatch)
+        }.sortedWith(compareByDescending<SubtitleResult> { it.hashMatched }.thenByDescending { it.downloads })
+        // Some searches may return no candidates with a hash filter even though title matches exist.
+        return if (matches.isEmpty() && movieHash != null)
+            search(tmdbId, parentTmdbId, season, episode, query, languages) else matches
     }
 
     /** Returns the subtitle file's bytes. Logs in first when a username is set (bigger quota). */

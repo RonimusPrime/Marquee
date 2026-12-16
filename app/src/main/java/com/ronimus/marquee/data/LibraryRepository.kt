@@ -312,7 +312,8 @@ class LibraryRepository(
         val mainVideos = files.filter { FilenameParser.isVideo(it.name) && !FilenameParser.isExtraFile(it.name) }
         val singleVideo = mainVideos.size == 1
         val videoStems = files.filter { FilenameParser.isVideo(it.name) }.map { it.name.substringBeforeLast('.').lowercase() }
-        val looseSubs = if (!singleVideo) emptyList() else subtitleNames.filter { n -> videoStems.none { n.lowercase().startsWith(it) } }
+        val subtitleOwners = subtitleNames.associateWith { SubtitleIdentity.owner(it, videoStems) }
+        val looseSubs = if (!singleVideo) emptyList() else subtitleNames.filter { subtitleOwners[it] == null }
         val folderSubs = if (!singleVideo) emptyList() else looseSubs + subsDirs.flatMap { d ->
             runCatching { fs.list(src.host, src.share, if (dir.isEmpty()) d.name else "$dir/${d.name}") }.getOrDefault(emptyList())
                 .filter { !it.isDirectory && FilenameParser.isSubtitle(it.name) }.map { "${d.name}/${it.name}" }
@@ -354,7 +355,8 @@ class LibraryRepository(
             if (e.name.contains("sample", true) && e.size < 300L * 1024 * 1024) continue
             val stem = e.name.substringBeforeLast('.')
             val lstem = stem.lowercase()
-            val subs = (subtitleNames.filter { it.startsWith(stem, ignoreCase = true) } + folderSubs).map { if (dir.isEmpty()) it else "$dir/$it" }
+            val subs = (subtitleNames.filter { subtitleOwners[it] == lstem } + folderSubs)
+                .distinct().sortedBy { it.lowercase() }.map { if (dir.isEmpty()) it else "$dir/$it" }
             val (poster, backdrop) = if (src.kind == SourceKind.TV) {
                 (here.poster ?: inherited.poster) to (here.backdrop ?: inherited.backdrop)
             } else {
