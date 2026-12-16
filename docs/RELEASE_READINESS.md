@@ -1,6 +1,6 @@
 # Marquee 1.0 readiness
 
-Baseline: Build 180 (successful CI run 49595401613 and published). Candidate: Build 181. The checklist applies to the candidate, not earlier builds.
+Baseline: Build 181 (successful CI run 49639044526). Candidate: Build 182. The checklist applies to the candidate, not earlier builds.
 
 ## Automated gates
 
@@ -25,6 +25,7 @@ Baseline: Build 180 (successful CI run 49595401613 and published). Candidate: Bu
 - [ ] Verify Cinema Mode ends at the final queued movie, and Back exits.
 - [ ] Test encrypted settings backup and restoration with a known passphrase.
 - [ ] Confirm extended browsing/playback does not produce unacceptable memory growth or stutter.
+- [ ] Verify Options text at Shield resolution, track labels, subtitle delay/stretch on embedded text, bitmap and separate subtitles, pause/resume, seek, resets and episode transitions; compare audio against lip movements and subtitles at early/late movie positions. A large correction may require playback from the beginning; the cue history memory bound can limit dense bitmap tracks.
 
 ## Signing continuity
 
@@ -39,11 +40,11 @@ The in-app updater checks the APK package, version, size, SHA-256 when GitHub pr
 
 ## Playback regression evidence
 
-Build 176: user confirmed the previously reproducible autoplay failures for Alien: Romulus and Godzilla Minus One were corrected; other tested movies also played normally. Subtitle stutter/blur remains open. Build 177 reduces seek-preview decoder contention and adds subtitle diagnostics; it is not a verified subtitle-rendering fix.
+Build 176: user confirmed the previously reproducible autoplay failures for Alien: Romulus and Godzilla Minus One were corrected; other tested movies also played normally. Subtitle stutter/blur remains open. Build 181 user reported broken Options row text and progressive subtitle lead. Build 182 fixes row constraints and adds playback-clock-based subtitle delay/stretch, pending device verification; timing is manual, not automatic lip-sync detection. Cue history is bounded and seek/track changes discard old cues, so large corrections may not render immediately after a seek. Build 177 reduces seek-preview decoder contention and adds subtitle diagnostics; it is not a verified subtitle-rendering fix.
 
 ## Baseline evidence
 
-Build 179 completed successfully: https://github.com/RonimusPrime/Marquee/actions/runs/49560280974 . Automated build, test, APK verification and emulator smoke checks passed. Build 178 failed compilation; Build 179 corrected the duplicate annotation. Build 180 completed successfully: https://github.com/RonimusPrime/Marquee/actions/runs/49595401613 . Its APK and checksum were published. Build 181 must independently pass CI. Physical acceptance beyond the recorded autoplay confirmation remains outstanding. Build 180 bounds loopback connections and request headers; idle or stalled clients can still occupy an allowed connection, and registered stream tokens remain valid until server stop.
+Build 179 completed successfully: https://github.com/RonimusPrime/Marquee/actions/runs/49560280974 . Automated build, test, APK verification and emulator smoke checks passed. Build 178 failed compilation; Build 179 corrected the duplicate annotation. Build 180 completed successfully: https://github.com/RonimusPrime/Marquee/actions/runs/49595401613 . Its APK and checksum were published. Build 181 completed successfully: https://github.com/RonimusPrime/Marquee/actions/runs/49639044526 . Build 182 must independently pass CI. Physical acceptance beyond the recorded autoplay confirmation remains outstanding. Build 180 bounds loopback connections and request headers; idle or stalled clients can still occupy an allowed connection, and registered stream tokens remain valid until server stop.
 
 ## Decision
 

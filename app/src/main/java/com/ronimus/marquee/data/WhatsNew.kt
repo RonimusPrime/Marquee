@@ -8,6 +8,11 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(182, listOf(
+            "Fixed the TV playback Options layout: long descriptions now use a separate line, and compact values leave room for the label.",
+            "Subtitle timing can now delay embedded and separate subtitle cues, and stretch their timeline to compensate for progressive lead. Adjust using Playback Options → Subtitle timing; audio/video playback speed is unchanged.",
+            "Timing corrections are saved per video. Subtitle track descriptions use the original format where available. Added timing and cue history regression tests; physical playback testing remains required.",
+        )),
         Entry(181, listOf(
             "LAN remote access now opens and closes the TV listener and network advertisement with the setting. Disabling closes accepted connections and clears pending pairing prompts.",
             "The TV remote address updates when the listener becomes available. Existing paired devices stay paired when the setting is turned off and back on.",

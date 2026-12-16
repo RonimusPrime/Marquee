@@ -61,6 +61,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -244,8 +245,11 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
     var playingIndex by remember { mutableStateOf(0) }
 
     val startupTrace = remember(request) { StartupTrace() }
+    val subtitleOutput = remember { SubtitleTimingOutput { key ->
+        SubtitleTiming(vm.subtitleOffset(key).coerceAtLeast(0L), vm.subtitleStretch(key))
+    } }
     val player = remember {
-        ExoPlayer.Builder(context, renderersFactory(context, decodeAudio = settings.audioOutput == "decode").setEnableDecoderFallback(true))
+        ExoPlayer.Builder(context, renderersFactory(context, decodeAudio = settings.audioOutput == "decode", subtitleOutput = subtitleOutput).setEnableDecoderFallback(true))
             .setMediaSourceFactory(DefaultMediaSourceFactory(SmbDataSource.Factory(context, container.fs)))
             .setSeekBackIncrementMs(settings.skipSeconds * 1000L)
             .setSeekForwardIncrementMs(settings.skipSeconds * 1000L)
@@ -255,6 +259,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
             .setHandleAudioBecomingNoisy(!isTv || settings.pauseOnTvAudioRouteChange)
             .build()
             .apply {
+                subtitleOutput.attach(this)
                 setAudioSessionId(audioSession)
                 trackSelectionParameters = preferredTracks(trackSelectionParameters, settings, vm.trackMemory(request.titleId))
                 setMediaItems(queue.mapIndexed { i, f -> mediaItem(f, labels[i], offline = container.offline) }, 0, request.startMs)
@@ -340,53 +345,76 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
         scrubCommit = playerScope.launch { kotlinx.coroutines.delay(800); commitScrub() }
     }
 
-    // Subtitle timing: the player plays shifted copies of the subtitle files beside the video.
-    var subOffsetMs by remember { mutableStateOf(0L) }
-    fun applySubOffset(offset: Long, announce: Boolean) {
+    // Delays and progressive stretch operate on all subtitle cue types. Earlier-than-source
+    // timing still needs a shifted sidecar because future embedded cues may not be decoded yet.
+    var subOffsetMs by remember { mutableLongStateOf(vm.subtitleOffset(queue.first().key).coerceIn(-SubtitleTiming.MAX_DELAY_MS, SubtitleTiming.MAX_DELAY_MS)) }
+    var subStretchBps by remember { mutableIntStateOf(vm.subtitleStretch(queue.first().key).coerceIn(0, SubtitleTiming.MAX_STRETCH_BPS)) }
+    var shiftJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val shiftedItems = remember { mutableMapOf<Int, Long>() }
+    val subtitleFiles = remember(queue) { queue.toMutableList() }
+
+    fun applySubTiming(requestedOffset: Long, requestedStretch: Int, announce: Boolean) {
         val idx = player.currentMediaItemIndex
-        val f = queue.getOrNull(idx) ?: return
+        val f = subtitleFiles.getOrNull(idx) ?: return
+        val offset = requestedOffset.coerceIn(-SubtitleTiming.MAX_DELAY_MS, SubtitleTiming.MAX_DELAY_MS)
+        val stretch = requestedStretch.coerceIn(0, SubtitleTiming.MAX_STRETCH_BPS)
         val shiftable = f.subtitles.filter { com.ronimus.marquee.data.SubtitleShift.supports(it) }
-        if (shiftable.isEmpty()) { if (announce) toast = "Timing works for subtitle files beside the video, not ones inside it"; return }
+        if (offset < 0L && shiftable.isEmpty()) {
+            if (announce) toast = "Earlier-than-source timing requires a separate subtitle file"
+            return
+        }
+        shiftJob?.cancel()
         subOffsetMs = offset
+        subStretchBps = stretch
         vm.saveSubtitleOffset(f.key, offset)
-        playerScope.launch {
-            val shifted = try {
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    if (offset == 0L) null else {
+        vm.saveSubtitleStretch(f.key, stretch)
+        subtitleOutput.setTiming(SubtitleTiming(offset.coerceAtLeast(0L), stretch))
+        // The common delay/drift path never replaces the item or interrupts playback.
+        val previousShift = shiftedItems[idx] ?: 0L
+        val nextShift = offset.coerceAtMost(0L)
+        if (previousShift == nextShift) return
+        shiftJob = playerScope.launch {
+            try {
+                val shifted = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    if (nextShift == 0L) null else {
                         val dir = java.io.File(context.cacheDir, "subs-shifted").apply { mkdirs() }
                         shiftable.associateWith { path ->
-                            // Downloaded copies work away from the NAS too.
                             val text = (container.offline.readLocalSubtitle(f.key, path)
                                 ?: container.fs.readAll(f.host, f.share, path)).decodeToString()
-                            val out = java.io.File(dir, "${f.key.hashCode().toUInt()}-${path.hashCode().toUInt()}-$offset.${FilenameParser.extension(path)}")
-                            out.writeText(com.ronimus.marquee.data.SubtitleShift.shift(text, path, offset))
+                            val out = java.io.File(dir, "${f.key.hashCode().toUInt()}-${path.hashCode().toUInt()}-$nextShift.${FilenameParser.extension(path)}")
+                            out.writeText(com.ronimus.marquee.data.SubtitleShift.shift(text, path, nextShift))
                             android.net.Uri.fromFile(out)
                         }
                     }
                 }
+                if (player.currentMediaItemIndex != idx || subOffsetMs != offset) return@launch
+                val pos = player.currentPosition
+                val wasPlaying = player.playWhenReady
+                player.replaceMediaItem(idx, mediaItem(f, labels[idx], shifted, container.offline))
+                if (nextShift == 0L) shiftedItems.remove(idx) else shiftedItems[idx] = nextShift
+                player.seekTo(idx, pos)
+                player.playWhenReady = wasPlaying
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
-                toast = "Couldn't shift subtitles: ${e.message ?: e.javaClass.simpleName}"; return@launch
+                android.util.Log.w("Marquee", "subtitle timing", e)
+                if (player.currentMediaItemIndex == idx && subOffsetMs == offset) {
+                    subOffsetMs = previousShift
+                    vm.saveSubtitleOffset(f.key, previousShift)
+                    subtitleOutput.setTiming(SubtitleTiming(previousShift.coerceAtLeast(0L), stretch))
+                    toast = "Couldn't adjust subtitle file: ${e.message ?: e.javaClass.simpleName}"
+                }
             }
-            if (player.currentMediaItemIndex != idx) return@launch
-            val pos = player.currentPosition
-            val wasPlaying = player.playWhenReady
-            val textLang = player.currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
-                ?.let { g -> (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it).language } }
-            player.replaceMediaItem(idx, mediaItem(f, labels[idx], shifted, container.offline))
-            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                .clearOverridesOfType(C.TRACK_TYPE_TEXT).setPreferredTextLanguage(textLang).build()
-            player.seekTo(idx, pos)
-            player.playWhenReady = wasPlaying
-            if (announce) toast = if (offset == 0L) "Subtitle timing reset" else "Subtitles ${if (offset > 0) "later" else "earlier"} by %.2fs".format(kotlin.math.abs(offset) / 1000.0)
         }
     }
 
-    // A timing saved for this file is applied when it starts (including the next episode).
     LaunchedEffect(playingIndex) {
-        val f = queue.getOrNull(playingIndex) ?: return@LaunchedEffect
-        subOffsetMs = 0L
-        val saved = vm.subtitleOffset(f.key)
-        if (saved != 0L) { kotlinx.coroutines.delay(400); applySubOffset(saved, announce = false) }
+        shiftJob?.cancel()
+        val f = subtitleFiles.getOrNull(playingIndex) ?: return@LaunchedEffect
+        subOffsetMs = vm.subtitleOffset(f.key).coerceIn(-SubtitleTiming.MAX_DELAY_MS, SubtitleTiming.MAX_DELAY_MS)
+        subStretchBps = vm.subtitleStretch(f.key).coerceIn(0, SubtitleTiming.MAX_STRETCH_BPS)
+        subtitleOutput.setTiming(SubtitleTiming(subOffsetMs.coerceAtLeast(0L), subStretchBps))
+        if (subOffsetMs < 0L || playingIndex in shiftedItems) applySubTiming(subOffsetMs, subStretchBps, announce = false)
     }
 
     // Only open the preview decoder when the user scrubs. Close old episode previews promptly.
@@ -497,7 +525,16 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
             }
             if (path == null) { toast = "No ${lang.uppercase()} subtitles found on OpenSubtitles"; return@launch }
             if (player.currentMediaItemIndex != idx) return@launch
-            val updated = f.copy(subtitles = f.subtitles + path)
+            val latest = subtitleFiles[idx]
+            val updated = latest.copy(subtitles = (latest.subtitles + path).distinct())
+            subtitleFiles[idx] = updated
+            if (idx in shiftedItems || subOffsetMs < 0L) {
+                shiftJob?.cancel()
+                shiftedItems.remove(idx)
+                subOffsetMs = 0L
+                vm.saveSubtitleOffset(f.key, 0L)
+                subtitleOutput.setTiming(SubtitleTiming(0L, subStretchBps))
+            }
             val pos = player.currentPosition
             val wasPlaying = player.playWhenReady
             player.replaceMediaItem(idx, mediaItem(updated, labels[idx], offline = container.offline))
@@ -592,6 +629,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
             saveProgress()
             if (player.playbackState != Player.STATE_ENDED) keyAt(player.currentMediaItemIndex)?.let { scrobble("stop", request.titleId, it, pct()) }
             player.removeListener(listener)
+            subtitleOutput.close()
             player.release()
             runCatching { equalizer?.release() }
             runCatching { loudness?.release() }
@@ -1009,7 +1047,17 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
             if (file != null) SubtitleSearchPanel(
                 vm = vm, request = currentRequest(), fileKey = file.key,
                 onPicked = { path, lang ->
-                    val updated = file.copy(subtitles = file.subtitles + path)
+                    if (player.currentMediaItemIndex != idx) return@SubtitleSearchPanel
+                    val latest = subtitleFiles[idx]
+                    val updated = latest.copy(subtitles = (latest.subtitles + path).distinct())
+                    subtitleFiles[idx] = updated
+                    if (idx in shiftedItems || subOffsetMs < 0L) {
+                        shiftJob?.cancel()
+                        shiftedItems.remove(idx)
+                        subOffsetMs = 0L
+                        vm.saveSubtitleOffset(file.key, 0L)
+                        subtitleOutput.setTiming(SubtitleTiming(0L, subStretchBps))
+                    }
                     val pos = player.currentPosition
                     player.replaceMediaItem(idx, mediaItem(updated, labels[idx], offline = container.offline))
                     player.seekTo(idx, pos)
@@ -1057,7 +1105,9 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                 },
                 onTracksChosen = { audio, text -> if (!isExtra) vm.rememberTracks(request.titleId, audio, text) },
                 subOffsetMs = subOffsetMs,
-                onSubOffset = { applySubOffset(it, announce = true) },
+                subStretchBps = subStretchBps,
+                subtitleHistoryLimited = subtitleOutput.historyLimited,
+                onSubTiming = { offset, stretch -> applySubTiming(offset, stretch, announce = true) },
                 audioOut = audioOut,
                 audioMode = audioMode,
                 onAudioMode = {
@@ -1093,7 +1143,8 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                             file.host == com.ronimus.marquee.smb.LocalFs.HOST -> "Local storage"
                             else -> "NAS · ${file.share}"
                         },
-                        file?.fileName.orEmpty(), file?.size ?: 0L, displayMode(activity))
+                        file?.fileName.orEmpty(), file?.size ?: 0L, displayMode(activity)) +
+                        listOf("Subtitle correction: delay=${subOffsetMs}ms stretch=${subStretchBps / 100.0}% history-limited=${subtitleOutput.historyLimited} raw-cue-lag-ms=${subtitleOutput.lastRawCueLagMs ?: "unknown"}")
                     vm.saveProblemReport(("Marquee playback diagnostics · ${com.ronimus.marquee.BuildConfig.VERSION_NAME}\n" + lines.joinToString("\n")), playback = true)
                     panel = null
                 },
@@ -1223,7 +1274,9 @@ private fun OptionsPanel(
     /** The viewer picked a track: (audio language, subtitle language or "off"); null = unchanged. */
     onTracksChosen: (String?, String?) -> Unit,
     subOffsetMs: Long,
-    onSubOffset: (Long) -> Unit,
+    subStretchBps: Int,
+    subtitleHistoryLimited: Boolean,
+    onSubTiming: (Long, Int) -> Unit,
     /** What the audio is doing right now, and the Settings choice ("auto"/"decode"). */
     audioOut: String?,
     audioMode: String,
@@ -1277,10 +1330,10 @@ private fun OptionsPanel(
                 )
                 if (chapters.isNotEmpty()) OptionRow("Chapters", "${chapters.size} · ${com.ronimus.marquee.data.MkvChapters.at(chapters, player.currentPosition)?.title ?: ""}") { onNavigate(Panel.CHAPTERS) }
                 OptionRow("Subtitles", selectedLabel(tracks, C.TRACK_TYPE_TEXT) ?: "Off") { onNavigate(Panel.SUBS) }
-                OptionRow("Download subtitles…", "From OpenSubtitles, saved next to the video") { onNavigate(Panel.SUB_SEARCH) }
+                OptionRow("Download subtitles…", "From OpenSubtitles") { onNavigate(Panel.SUB_SEARCH) }
                 OptionRow("Subtitle size", SUB_SIZES[tweaks.subSize].first) { onNavigate(Panel.SUB_SIZE) }
                 OptionRow("Subtitle style", subStyle.summary) { onNavigate(Panel.SUB_STYLE) }
-                OptionRow("Subtitle timing", if (subOffsetMs == 0L) "In sync" else "%+.2fs".format(subOffsetMs / 1000.0)) { onNavigate(Panel.SUB_DELAY) }
+                OptionRow("Subtitle timing", if (subOffsetMs == 0L && subStretchBps == 0) "Original timing" else "%+.2fs · +%.2f%%".format(Locale.US, subOffsetMs / 1000.0, subStretchBps / 100.0)) { onNavigate(Panel.SUB_DELAY) }
                 OptionRow("Aspect ratio", ASPECTS[tweaks.aspect].first) { onNavigate(Panel.ASPECT) }
                 if (equalizer != null) OptionRow("Equalizer", if (tweaks.eqPreset < 0) "Off" else equalizer.getPresetName(tweaks.eqPreset.toShort())) { onNavigate(Panel.EQ) }
                 if (hasLoudness) OptionRow("Volume boost", BOOSTS[tweaks.boost].first) { onNavigate(Panel.BOOST) }
@@ -1355,14 +1408,21 @@ private fun OptionsPanel(
                 }
             }
             Panel.SUB_DELAY -> {
-                Text("Now: " + if (subOffsetMs == 0L) "in sync" else "%+.2fs (%s)".format(subOffsetMs / 1000.0, if (subOffsetMs > 0) "later" else "earlier"),
-                    color = Color.White, modifier = Modifier.padding(bottom = 6.dp))
-                OptionRow("Earlier by 0.25s", "Words appear too late", Modifier.firstFocus()) { onSubOffset(subOffsetMs - 250) }
-                OptionRow("Later by 0.25s", "Words appear too early") { onSubOffset(subOffsetMs + 250) }
-                OptionRow("Earlier by 1s", "") { onSubOffset(subOffsetMs - 1000) }
-                OptionRow("Later by 1s", "") { onSubOffset(subOffsetMs + 1000) }
-                OptionRow("Reset", "Back to the file's own timing") { onSubOffset(0L) }
-                Text("Remembered for this file. Works for subtitle files beside the video.", color = TextDim, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+                Text("Delay: %+.2fs · Stretch: +%.2f%%".format(Locale.US, subOffsetMs / 1000.0, subStretchBps / 100.0),
+                    color = Color.White, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 4.dp))
+                OptionRow("Later by 0.25s", "Words appear too early", Modifier.firstFocus()) { onSubTiming(subOffsetMs + 250, subStretchBps) }
+                OptionRow("Earlier by 0.25s", "Words appear too late") { onSubTiming(subOffsetMs - 250, subStretchBps) }
+                OptionRow("Later by 1s", "") { onSubTiming(subOffsetMs + 1000, subStretchBps) }
+                OptionRow("Earlier by 1s", "") { onSubTiming(subOffsetMs - 1000, subStretchBps) }
+                Text("If subtitles get further ahead as the movie plays, increase stretch. +0.10% adds 3.6s per hour.", color = TextDim, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
+                OptionRow("Stretch +0.10%", "Slower subtitle timeline") { onSubTiming(subOffsetMs, subStretchBps + 10) }
+                OptionRow("Stretch −0.10%", "Less correction") { onSubTiming(subOffsetMs, subStretchBps - 10) }
+                OptionRow("Stretch +1.00%", "Adds 36s per hour") { onSubTiming(subOffsetMs, subStretchBps + 100) }
+                OptionRow("Stretch −1.00%", "") { onSubTiming(subOffsetMs, subStretchBps - 100) }
+                OptionRow("25 to 23.976 fps", "+4.27% stretch") { onSubTiming(subOffsetMs, 427) }
+                OptionRow("Reset timing", "Original subtitle timestamps") { onSubTiming(0L, 0) }
+                if (subtitleHistoryLimited) Text("Cue history limit reached. A matching subtitle file is recommended if cues are missing.", color = Color(0xFFFFD180), fontSize = 13.sp)
+                Text("Saved per video. Delay and stretch do not change playback speed. Earlier-than-source timing needs a separate subtitle file. Large corrections may need a restart from the beginning to build cue history.", color = TextDim, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
             }
             Panel.SUB_SIZE -> SUB_SIZES.forEachIndexed { i, (name, _) ->
                 OptionRow(name, if (i == tweaks.subSize) "✓" else "", if (i == tweaks.subSize) Modifier.firstFocus() else Modifier) { tweaks.subSize = i; onNavigate(Panel.MAIN) }
@@ -1421,9 +1481,22 @@ private fun OptionsPanel(
 @Composable
 private fun OptionRow(title: String, value: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Focusable(onClick = onClick, focusScale = 1.02f, shape = RoundedCornerShape(6.dp), modifier = modifier.fillMaxWidth()) { focused ->
-        Row(Modifier.fillMaxWidth().background(if (focused) Color.White else SurfaceRaised).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, color = if (focused) Color.Black else Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
-            if (value.isNotEmpty()) Text(value, color = if (focused) Color.DarkGray else TextDim, fontSize = 13.sp)
+        val titleColor = if (focused) Color.Black else Color.White
+        val valueColor = if (focused) Color.DarkGray else TextDim
+        val rowModifier = Modifier.fillMaxWidth().background(if (focused) Color.White else SurfaceRaised)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+        // Long descriptions get the full width; compact values cannot squeeze the title to a few letters.
+        if (value.length > 27) {
+            Column(rowModifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(title, color = titleColor, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text(value, color = valueColor, fontSize = 13.sp)
+            }
+        } else {
+            Row(rowModifier, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(title, color = titleColor, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                if (value.isNotEmpty()) Text(value, color = valueColor, fontSize = 13.sp,
+                    textAlign = TextAlign.End, modifier = Modifier.weight(0.85f, fill = false))
+            }
         }
     }
 }
@@ -1455,7 +1528,9 @@ private fun describeTrack(f: Format): String {
     return listOfNotNull(f.label, lang, describeCodec(f).takeIf { it.isNotEmpty() }, channels).distinct().joinToString(" · ").ifEmpty { "Track" }
 }
 
-private fun describeCodec(f: Format): String = when (f.sampleMimeType) {
+private fun describeCodec(f: Format): String {
+    val mime = if (f.sampleMimeType == MimeTypes.APPLICATION_MEDIA3_CUES) f.codecs else f.sampleMimeType
+    return when (mime) {
     MimeTypes.AUDIO_TRUEHD -> "TrueHD"
     MimeTypes.AUDIO_DTS -> "DTS"
     MimeTypes.AUDIO_DTS_HD -> "DTS-HD"
@@ -1476,7 +1551,9 @@ private fun describeCodec(f: Format): String = when (f.sampleMimeType) {
     MimeTypes.TEXT_SSA -> "SSA/ASS"
     MimeTypes.APPLICATION_PGS -> "PGS"
     MimeTypes.APPLICATION_VOBSUB -> "VobSub"
-    else -> f.sampleMimeType?.substringAfter('/')?.uppercase() ?: ""
+    MimeTypes.TEXT_VTT -> "WebVTT"
+    else -> if (f.sampleMimeType == MimeTypes.APPLICATION_MEDIA3_CUES) "Subtitles" else mime?.substringAfter('/')?.uppercase() ?: ""
+    }
 }
 
 /**
@@ -1680,14 +1757,25 @@ private fun ScrubOverlay(target: Long, duration: Long, thumbs: SeekThumbnails?, 
  * receiver or TV that reports support for it (and decodes what it doesn't support).
  */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-private fun renderersFactory(context: android.content.Context, decodeAudio: Boolean): DefaultRenderersFactory =
-    if (!decodeAudio) DefaultRenderersFactory(context) else object : DefaultRenderersFactory(context) {
+private fun renderersFactory(context: android.content.Context, decodeAudio: Boolean, subtitleOutput: SubtitleTimingOutput): DefaultRenderersFactory =
+    object : DefaultRenderersFactory(context) {
         @Suppress("DEPRECATION") // the context-free builder is exactly "no passthrough"
         override fun buildAudioSink(context: android.content.Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean) =
-            androidx.media3.exoplayer.audio.DefaultAudioSink.Builder()
+            if (!decodeAudio) super.buildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams)
+            else androidx.media3.exoplayer.audio.DefaultAudioSink.Builder()
                 .setEnableFloatOutput(enableFloatOutput)
                 .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                 .build()
+
+        override fun buildTextRenderers(
+            context: Context,
+            output: androidx.media3.exoplayer.text.TextOutput,
+            outputLooper: Looper,
+            extensionRendererMode: Int,
+            out: java.util.ArrayList<androidx.media3.exoplayer.Renderer>,
+        ) {
+            super.buildTextRenderers(context, subtitleOutput.wrap(output, outputLooper), outputLooper, extensionRendererMode, out)
+        }
     }
 
 /** "Dolby TrueHD → receiver (bitstream)" or "Decoded here · 5.1 PCM". */
@@ -1788,7 +1876,7 @@ private fun playbackInfoLines(
     }
     val subtitle = player.currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
     val subtitleFormat = subtitle?.let { group -> (0 until group.length).firstOrNull { group.isTrackSelected(it) }?.let(group::getTrackFormat) }
-    add("Subtitles: " + (subtitleFormat?.let { "${it.sampleMimeType ?: "unknown"} · ${it.language ?: "unknown language"}" } ?: "off"))
+    add("Subtitles: " + (subtitleFormat?.let { "${describeCodec(it)} · ${it.sampleMimeType ?: "unknown"} · ${it.language ?: "unknown language"}" } ?: "off"))
     add("Subtitle events: ${stats.startup.cueUpdates} · bitmap updates ${stats.startup.bitmapCueUpdates} · active ${stats.startup.activeCues}")
     add("Playback: ready=${player.playWhenReady} · state=${player.playbackState} · suppression=${player.playbackSuppressionReason}")
     addAll(stats.startup.snapshot().map { "Startup: $it" })

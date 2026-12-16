@@ -996,6 +996,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         trackPrefs.edit().apply { if (ms == 0L) remove("sub:$fileKey") else putLong("sub:$fileKey", ms) }.apply()
     }
 
+    /** Subtitle timeline stretch in basis points (10 = +0.10%), local to this device. */
+    fun subtitleStretch(fileKey: String): Int = trackPrefs.getInt("sub-stretch:$fileKey", 0)
+    fun saveSubtitleStretch(fileKey: String, bps: Int) {
+        trackPrefs.edit().apply { if (bps == 0) remove("sub-stretch:$fileKey") else putInt("sub-stretch:$fileKey", bps) }.apply()
+    }
+
     // --- Version labels: edition and real resolution. The resolution comes from the file's header
     // (organized names like "Alien Romulus (2024).mkv" no longer say 4K) and is cached per file.
     private fun resolutionLabel(h: Int) = when { h >= 1600 -> "4K"; h >= 1000 -> "1080p"; h >= 700 -> "720p"; else -> "SD" }
