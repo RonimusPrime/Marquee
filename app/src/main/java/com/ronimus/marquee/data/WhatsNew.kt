@@ -8,6 +8,11 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(185, listOf(
+            "Selecting a TV season now opens its episode list. On Android TV, pressing OK moves focus to the first episode; moving across posters alone does not switch seasons.",
+            "Season posters and labels are selectable, and the episode header identifies the selected season. Season actions follow the same selection.",
+            "Added season-selection regression tests, including specials and nonconsecutive seasons. Physical Shield navigation still needs verification.",
+        )),
         Entry(184, listOf(
             "Seek preview decoding retires the secondary decoder after every failed, timed-out or cancelled frame; avoids cancelling Media3's underlying future and removes speculative look-ahead.",
             "Crash and playback reports now use unique UTC date/time-stamped filenames in the NAS .marquee folder, with the original crash time where available.",

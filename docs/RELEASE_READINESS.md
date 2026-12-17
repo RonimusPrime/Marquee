@@ -1,6 +1,6 @@
 # Marquee 1.0 readiness
 
-Baseline: Build 183 (successful CI run 49879208489). Candidate: Build 184. The checklist applies to the candidate, not earlier builds.
+Baseline: Build 184 (successful CI run 49957911998). Candidate: Build 185. The checklist applies to the candidate, not earlier builds.
 
 ## Automated gates
 
@@ -17,6 +17,7 @@ Baseline: Build 183 (successful CI run 49879208489). Candidate: Build 184. The c
 - [ ] Play starts without a second press; Resume uses the correct position and edition.
 - [ ] D-pad moves through Settings, details, version picker, collections and search without lost focus.
 - [ ] Confirm only the focused action appears selected on TV.
+- [ ] In a multi-season show, move across season posters without changing the selection, then press OK on another season. Verify its header and episodes, first-episode focus, playback of the selected episode, and D-pad Up back to the season controls. Repeat for the same season, Specials and a nonconsecutive season; verify watched actions apply to the displayed season. On touch, tap the poster and label and confirm the episode list opens.
 - [ ] Test representative 1080p, 4K HDR, Dolby Vision and surround-sound files supported by the actual equipment; verify seek, pause, subtitles and external fallback.
 - [ ] Disconnect/reconnect NAS during scan and playback; verify existing library and progress are preserved.
 - [ ] Test trash recovery using disposable copies, collision refusal and interrupted restoration. Never use irreplaceable media as a test fixture.

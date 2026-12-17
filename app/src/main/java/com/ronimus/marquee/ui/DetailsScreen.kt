@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -46,6 +47,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -71,6 +73,7 @@ import coil.request.SuccessResult
 import com.ronimus.marquee.data.MediaTags
 import com.ronimus.marquee.data.PlayTarget
 import com.ronimus.marquee.data.Rows
+import com.ronimus.marquee.data.SeasonBrowse
 import com.ronimus.marquee.model.Episode
 import com.ronimus.marquee.model.Movie
 import com.ronimus.marquee.model.Progress
@@ -85,6 +88,8 @@ import com.ronimus.marquee.data.externalOption
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
+
+private data class SeasonOpenRequest(val season: Int, val pickerIndex: Int)
 
 @Composable
 fun DetailsScreen(vm: AppViewModel, titleId: String) {
@@ -105,6 +110,7 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
     val target = remember(title, state) { Rows.playTarget(title, state) }
     val similar = remember(title, library, state) { Rows.similar(title, library, state) }
     val playFocus = remember(titleId) { FocusRequester() }
+    var initialFocusApplied by remember(titleId) { mutableStateOf(false) }
     val versionFocus = remember(titleId) { FocusRequester() }
     val badgeFocus = remember(titleId) { FocusRequester() }
     var confirmRemove by remember(titleId) { mutableStateOf(false) }
@@ -133,7 +139,43 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
     val show = title as? Show
     var episodeMenu by remember(titleId) { mutableStateOf<Episode?>(null) }
     var catchUp by remember(titleId) { mutableStateOf<Pair<Episode, List<Episode>>?>(null) }
-    var season by remember(titleId) { mutableIntStateOf(target.episode?.season ?: show?.seasons?.firstOrNull() ?: 1) }
+    var requestedSeason by remember(titleId) { mutableStateOf(target.episode?.season ?: show?.seasons?.firstOrNull()) }
+    // Resolve the active season in composition, not inside the lazy list's deferred item builder.
+    val browse = remember(show, requestedSeason, target.episode?.season) {
+        show?.let { SeasonBrowse.resolve(it, requestedSeason, target.episode?.season) }
+    }
+    val season = browse?.season
+    val seasonEpisodes = browse?.episodes.orEmpty()
+    val detailsList = rememberLazyListState()
+    val firstEpisodeFocus = remember(titleId) { FocusRequester() }
+    var openSeason by remember(titleId) { mutableStateOf<SeasonOpenRequest?>(null) }
+
+    // OK/tap also opens the selected list, even if this season was already selected.
+    LaunchedEffect(titleId, openSeason, season) {
+        val request = openSeason ?: return@LaunchedEffect
+        if (request.season != season || seasonEpisodes.isEmpty()) {
+            openSeason = null
+            return@LaunchedEffect
+        }
+        val pickerIndex = detailsList.layoutInfo.visibleItemsInfo
+            .firstOrNull { it.key == "season-picker" }?.index ?: request.pickerIndex
+        val headerIndex = pickerIndex + 1
+        detailsList.scrollToItem(headerIndex)
+        if (isTv) {
+            // If the first episode does not fit below the header, bring it into composition.
+            val firstKey = seasonEpisodes.first().file.key
+            if (detailsList.layoutInfo.visibleItemsInfo.none { it.key == firstKey }) {
+                detailsList.scrollToItem(headerIndex + 1)
+            }
+            withFrameNanos { }
+            try {
+                firstEpisodeFocus.requestFocus()
+            } catch (e: IllegalStateException) {
+                android.util.Log.w("Marquee", "Season selected but first episode focus unavailable", e)
+            }
+        }
+        if (openSeason === request) openSeason = null
+    }
 
     LaunchedEffect(titleId) { vm.loadExtras(titleId) }
 
@@ -149,7 +191,7 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
         AsyncImage(com.ronimus.marquee.data.TmdbImages.backdrop(title.backdropUrl, isTv), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().alpha(0.35f))
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(tintAnimated.copy(alpha = 0.75f), Surface.copy(alpha = 0.92f), Surface))))
 
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = if (isTv) PaddingValues(start = TV_SAFE_H, end = TV_SAFE_H, top = TV_SAFE_V, bottom = 48.dp)
+        LazyColumn(Modifier.fillMaxSize(), state = detailsList, contentPadding = if (isTv) PaddingValues(start = TV_SAFE_H, end = TV_SAFE_H, top = TV_SAFE_V, bottom = 48.dp)
         else sized(PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 48.dp), PaddingValues(start = 32.dp, end = 32.dp, top = 12.dp, bottom = 48.dp), PaddingValues())) {
             item { TopNav(vm, modifier = Modifier.statusBarsPadding().padding(bottom = 12.dp)) }
 
@@ -200,7 +242,13 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
                         onDelete = if (title is Movie && !settings.currentProfile.kids) ({ deleting = true }) else null,
                     ) { fixing = true }
                 }
-                LaunchedEffect(titleId) { kotlinx.coroutines.delay(80); runCatching { playFocus.requestFocus() } }
+                LaunchedEffect(titleId) {
+                    if (!initialFocusApplied) {
+                        kotlinx.coroutines.delay(80)
+                        initialFocusApplied = true
+                        runCatching { playFocus.requestFocus() }
+                    }
+                }
             }
 
             if (collection != null) {
@@ -292,22 +340,31 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
                 }
             }
 
-            if (show != null) {
-                item {
+            if (show != null && season != null) {
+                item(key = "season-picker") {
                     // Season posters (TMDB) with progress under each; the show's own poster where a season has none.
                     val seasonArt by vm.seasonPosters.collectAsState()
                     LaunchedEffect(show.id) { vm.requestSeasonPosters(show) }
                     val posters = seasonArt.byShow[show.id].orEmpty()
                     val w = sized(78.dp, 92.dp, 100.dp)
                     LazyRow(Modifier.padding(top = 24.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 6.dp, horizontal = 4.dp)) {
-                        items(show.seasons) { s ->
+                        items(show.seasons, key = { it }) { s ->
                             val eps = show.episodes.filter { it.season == s }
                             val seen = eps.count { state.progress[it.file.key]?.watched == true }
                             val selected = s == season
-                            Column(Modifier.width(w)) {
-                                Focusable(onClick = { season = s }, shape = RoundedCornerShape(8.dp), focusScale = 1.08f, onFocused = if (isTv) ({ season = s }) else null) { focused ->
+                            Focusable(
+                                onClick = {
+                                    requestedSeason = s
+                                    val pickerIndex = detailsList.layoutInfo.visibleItemsInfo
+                                        .firstOrNull { it.key == "season-picker" }?.index
+                                    if (pickerIndex != null) openSeason = SeasonOpenRequest(s, pickerIndex)
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                focusScale = 1.04f,
+                            ) { focused ->
+                                Column(Modifier.width(w)) {
                                     Box(
-                                        Modifier.width(w).height(w * 1.5f).background(SurfaceRaised)
+                                        Modifier.width(w).height(w * 1.5f).clip(RoundedCornerShape(8.dp)).background(SurfaceRaised)
                                             .then(if (selected && !focused) Modifier.border(2.dp, Accent, RoundedCornerShape(8.dp)) else Modifier),
                                     ) {
                                         (posters[s] ?: show.posterUrl)?.let { AsyncImage(it, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
@@ -315,35 +372,40 @@ fun DetailsScreen(vm: AppViewModel, titleId: String) {
                                             Box(Modifier.fillMaxHeight().fillMaxWidth(seen.toFloat() / eps.size.coerceAtLeast(1)).background(Accent))
                                         }
                                     }
+                                    Text(
+                                        if (s == 0) "Specials" else "Season $s",
+                                        color = if (selected) Color.White else TextDim, fontSize = 13.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, maxLines = 1,
+                                        modifier = Modifier.padding(top = 6.dp),
+                                    )
+                                    Text(
+                                        when { seen == eps.size -> "✓ Watched"; seen > 0 -> "$seen of ${eps.size}"; else -> "${eps.size} episodes" },
+                                        color = TextDim, fontSize = 11.sp, maxLines = 1,
+                                    )
                                 }
-                                Text(
-                                    if (s == 0) "Specials" else "Season $s",
-                                    color = if (selected) Color.White else TextDim, fontSize = 13.sp,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, maxLines = 1,
-                                    modifier = Modifier.padding(top = 6.dp),
-                                )
-                                Text(
-                                    when { seen == eps.size -> "✓ Watched"; seen > 0 -> "$seen of ${eps.size}"; else -> "${eps.size} episodes" },
-                                    color = TextDim, fontSize = 11.sp, maxLines = 1,
-                                )
                             }
                         }
                     }
                 }
-                item {
-                    // Whole-season watched state, e.g. when starting a show partway through.
-                    val eps = show.episodes.filter { it.season == season }
-                    val allSeen = eps.isNotEmpty() && eps.all { state.progress[it.file.key]?.watched == true }
-                    Row(Modifier.padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        ActionButton(if (allSeen) "Mark season unwatched" else "Mark season watched", null, { vm.setEpisodesWatched(eps, !allSeen) })
+                item(key = "season-episodes-header") {
+                    // The selected season is explicit, including after scrolling past the posters.
+                    val allSeen = seasonEpisodes.isNotEmpty() && seasonEpisodes.all { state.progress[it.file.key]?.watched == true }
+                    Column(Modifier.padding(bottom = 4.dp)) {
+                        Text(
+                            "${if (season == 0) "Specials" else "Season $season"} · ${seasonEpisodes.size} episodes",
+                            color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(bottom = 8.dp),
+                        )
+                        ActionButton(if (allSeen) "Mark season unwatched" else "Mark season watched", null, { vm.setEpisodesWatched(seasonEpisodes, !allSeen) })
                     }
                 }
                 if (!isTv) item {
                     SeasonDownloadButtons(vm, show, season) { f -> state.progress[f.key]?.watched == true }
                 }
-                items(show.episodes.filter { it.season == season }, key = { it.file.key }) { ep ->
+                items(seasonEpisodes, key = { it.file.key }) { ep ->
                     EpisodeRow(
                         ep, state.progress[ep.file.key], isTv,
+                        playFocus = if (isTv && ep == seasonEpisodes.firstOrNull()) firstEpisodeFocus else null,
                         onPlay = { vm.play(show, episode = ep) },
                         onToggleWatched = {
                             val nowWatched = state.progress[ep.file.key]?.watched != true
@@ -604,9 +666,11 @@ private fun EpisodeRow(
     onMenu: (() -> Unit)? = null,
     /** Phones and tablets: a download button for this episode. */
     download: (@Composable () -> Unit)? = null,
+    playFocus: FocusRequester? = null,
 ) {
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Focusable(onClick = onPlay, focusScale = 1.02f, onLongClick = onMenu, modifier = Modifier.weight(1f)) { focused ->
+        val playModifier = Modifier.weight(1f).then(if (playFocus != null) Modifier.focusRequester(playFocus) else Modifier)
+        Focusable(onClick = onPlay, focusScale = 1.02f, onLongClick = onMenu, modifier = playModifier) { focused ->
             Row(Modifier.fillMaxWidth().background(if (focused) Color(0x33FFFFFF) else Color.Transparent).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.width(sized(120.dp, 180.dp, 200.dp)).height(sized(68.dp, 101.dp, 112.dp)).background(SurfaceRaised)) {
                     ep.still?.let { AsyncImage(it, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
