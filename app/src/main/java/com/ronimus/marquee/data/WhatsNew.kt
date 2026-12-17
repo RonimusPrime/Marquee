@@ -8,6 +8,11 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(184, listOf(
+            "Seek preview decoding retires the secondary decoder after every failed, timed-out or cancelled frame; avoids cancelling Media3's underlying future and removes speculative look-ahead.",
+            "Crash and playback reports now use unique UTC date/time-stamped filenames in the NAS .marquee folder, with the original crash time where available.",
+            "Added decoder lifetime and report filename regression tests. Physical Shield scrubbing and NAS report export still need verification.",
+        )),
         Entry(183, listOf(
             "Subtitle selection now identifies embedded and separate tracks and remembers the exact track for each video edition where its ID is available.",
             "OpenSubtitles search uses the video's content fingerprint when available and prioritizes file-hash matches. Title-only results are marked timing unverified.",

@@ -63,7 +63,6 @@ class SeekThumbnails(
     /** The most recent frame made: (bucket start ms, bitmap). */
     val latest: StateFlow<Pair<Long, Bitmap>?> = _latest.asStateFlow()
 
-    private var extractor: ExperimentalFrameExtractor? = null
     private var broken = false
     private var failures = 0
     private val _problem = MutableStateFlow<String?>(null)
@@ -71,52 +70,36 @@ class SeekThumbnails(
     val problem: StateFlow<String?> = _problem.asStateFlow()
 
     private var useHardware = true
-    private var lastUserBucket: Long? = null
-    private var step = 0L
+    private val decoder = FrameDecodeSession(
+        create = {
+            ExperimentalFrameExtractor(
+                appContext,
+                ExperimentalFrameExtractor.Configuration.Builder()
+                    .setSeekParameters(SeekParameters.CLOSEST_SYNC)
+                    .setMediaCodecSelector(if (useHardware) MediaCodecSelector.DEFAULT else MediaCodecSelector.PREFER_SOFTWARE)
+                    .build(),
+            )
+        },
+        prepare = { it.setMediaItem(MediaItem.fromUri(mediaUrl), listOf(Presentation.createForHeight(HEIGHT))) },
+        release = { releaseExtractor(it) },
+    )
 
     init {
         val worker = scope.launch {
             try {
-            var prefetch: Long? = null
-            var prefetched = 0
-            while (true) {
-                // A new user request always wins over a look-ahead frame.
-                val asked = requests.tryReceive().getOrNull()
-                    ?: if (prefetch == null) {
-                        // Release decoder resources after an idle period; keep cached preview frames.
-                        val next = withTimeoutOrNull(IDLE_RELEASE_MS) { requests.receiveCatching() }
-                        if (next == null) {
-                            resetExtractor()
-                            lastUserBucket = null
-                            step = 0L
-                            requests.receiveCatching().getOrNull() ?: break
-                        } else next.getOrNull() ?: break
-                    } else null
-                val bucket = asked ?: prefetch!!
-                val isPrefetch = asked == null
-                prefetch = null
-                if (broken) continue
-                if (!isPrefetch) {
-                    lastUserBucket?.let { prev -> if (bucket != prev) step = bucket - prev }
-                    lastUserBucket = bucket
-                    prefetched = 0
+                while (true) {
+                    // Only user-demanded frames; release the secondary decoder once scrubbing stops.
+                    val next = withTimeoutOrNull(IDLE_RELEASE_MS) { requests.receiveCatching() }
+                    val bucket = if (next == null) {
+                        decoder.close()
+                        requests.receiveCatching().getOrNull() ?: break
+                    } else next.getOrNull() ?: break
+                    if (broken) continue
+                    val bmp = cache.get(bucket) ?: decode(bucket)?.also { cache.put(bucket, it) } ?: continue
+                    _latest.value = bucket to bmp
                 }
-                val cached = cache.get(bucket)
-                if (cached != null) {
-                    if (!isPrefetch) _latest.value = bucket to cached
-                } else {
-                    val bmp = decode(bucket, isPrefetch) ?: continue
-                    cache.put(bucket, bmp)
-                    if (!isPrefetch) _latest.value = bucket to bmp
-                }
-                // Look ahead in the direction of scrubbing, a few frames at most.
-                if (step != 0L && prefetched < PREFETCH) {
-                    val ahead = bucket + step
-                    if (ahead >= 0) { prefetch = ahead; prefetched++ }
-                }
-            }
             } finally {
-                resetExtractor()
+                decoder.close()
             }
         }
         // Completion runs after the coroutine has stopped using its decoder.
@@ -127,25 +110,23 @@ class SeekThumbnails(
         }
     }
 
-    private suspend fun decode(bucket: Long, isPrefetch: Boolean): Bitmap? = try {
-        withTimeoutOrNull(FRAME_TIMEOUT_MS) { frameAt(bucket) }
+    private suspend fun decode(bucket: Long): Bitmap? = try {
+        decoder.read(FRAME_TIMEOUT_MS) { it.getFrame(bucket).awaitFrame().bitmap }
             ?: throw IllegalStateException("timed out decoding a preview frame")
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (e: Exception) {
-        val cause = (e as? ExecutionException)?.cause ?: e
-        Log.w(TAG, "thumbnail failed at $bucket (hw=$useHardware, prefetch=$isPrefetch) for ${file.path}", cause)
+        // The session has already retired the failed decoder, including on software retries.
+        Log.w(TAG, "thumbnail failed at $bucket (hw=$useHardware) for ${file.path}", e)
         if (useHardware) {
-            // Some hardware decoders refuse a second session or a flush; software always works, just slower.
             useHardware = false
-            resetExtractor()
-        } else if (!isPrefetch && ++failures >= 3) {
+        } else if (++failures >= 3) {
             broken = true
-            _problem.value = "No preview: ${cause.message ?: cause.javaClass.simpleName}"
-            resetExtractor()
+            _latest.value = null
+            _problem.value = "No preview: ${e.message ?: e.javaClass.simpleName}"
         }
         null
-    }.also { if (it != null && !isPrefetch) failures = 0 }
+    }.also { if (it != null) failures = 0 }
 
     /** The frame for [positionMs] if it's ready; otherwise it's requested and arrives via [latest]. */
     fun frameFor(positionMs: Long): Bitmap? {
@@ -158,25 +139,6 @@ class SeekThumbnails(
 
     fun bucketOf(positionMs: Long) = (positionMs.coerceAtLeast(0) / STEP_MS) * STEP_MS
 
-    private suspend fun frameAt(ms: Long): Bitmap {
-        val ex = extractor ?: ExperimentalFrameExtractor(
-            appContext,
-            ExperimentalFrameExtractor.Configuration.Builder()
-                .setSeekParameters(SeekParameters.CLOSEST_SYNC) // keyframes only: fast
-                .setMediaCodecSelector(if (useHardware) MediaCodecSelector.DEFAULT else MediaCodecSelector.PREFER_SOFTWARE)
-                .build(),
-        ).also {
-            extractor = it
-            it.setMediaItem(MediaItem.fromUri(mediaUrl), listOf(Presentation.createForHeight(HEIGHT)))
-        }
-        return ex.getFrame(ms).await().bitmap
-    }
-
-    private fun resetExtractor() {
-        runCatching { extractor?.release() }
-        extractor = null
-    }
-
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         requests.close()
@@ -188,22 +150,37 @@ class SeekThumbnails(
         const val STEP_MS = 10_000L
         private const val HEIGHT = 180
         private const val FRAME_TIMEOUT_MS = 8_000L
-        private const val PREFETCH = 1
         private const val IDLE_RELEASE_MS = 1500L
     }
 }
 
-private suspend fun <T> ListenableFuture<T>.await(): T = suspendCancellableCoroutine { cont ->
+@OptIn(UnstableApi::class)
+private fun releaseExtractor(extractor: ExperimentalFrameExtractor) {
+    try {
+        extractor.release()
+    } catch (e: Exception) {
+        Log.w("SeekThumbnails", "Frame extractor release failed", e)
+    }
+}
+
+/**
+ * Do not cancel Media3's future when a coroutine stops waiting. In 1.8.0 cancellation can
+ * complete its request chain before the internal frame completer has been cleared. The
+ * owning session releases the decoder instead and will never issue another request to it.
+ */
+private suspend fun <T> ListenableFuture<T>.awaitFrame(): T = suspendCancellableCoroutine { cont ->
     addListener({
+        if (!cont.isActive) return@addListener
         try {
             cont.resume(get())
         } catch (e: ExecutionException) {
             cont.resumeWithException(e.cause ?: e)
-        } catch (e: Throwable) {
+        } catch (e: java.util.concurrent.CancellationException) {
+            cont.resumeWithException(IllegalStateException("Frame extractor cancelled its request", e))
+        } catch (e: Exception) {
             cont.resumeWithException(e)
         }
     }, Runnable::run)
-    cont.invokeOnCancellation { cancel(false) }
 }
 
 /** Lets Android's MediaMetadataRetriever read a NAS/local file through Marquee's own file access. */
@@ -246,18 +223,23 @@ suspend fun grabFrames(context: Context, url: String, positionsMs: List<Long>, h
         return kotlinx.coroutines.withContext(Handler(thread.looper).asCoroutineDispatcher()) {
             val out = mutableListOf<Pair<Long, Bitmap>>()
             for (software in listOf(false, true)) {
-                val ex = ExperimentalFrameExtractor(
-                    context.applicationContext,
-                    ExperimentalFrameExtractor.Configuration.Builder()
-                        .setSeekParameters(SeekParameters.CLOSEST_SYNC)
-                        .setMediaCodecSelector(if (software) MediaCodecSelector.PREFER_SOFTWARE else MediaCodecSelector.DEFAULT)
-                        .build(),
+                val session = FrameDecodeSession(
+                    create = {
+                        ExperimentalFrameExtractor(
+                            context.applicationContext,
+                            ExperimentalFrameExtractor.Configuration.Builder()
+                                .setSeekParameters(SeekParameters.CLOSEST_SYNC)
+                                .setMediaCodecSelector(if (software) MediaCodecSelector.PREFER_SOFTWARE else MediaCodecSelector.DEFAULT)
+                                .build(),
+                        )
+                    },
+                    prepare = { it.setMediaItem(MediaItem.fromUri(url), listOf(Presentation.createForHeight(height))) },
+                    release = { releaseExtractor(it) },
                 )
                 try {
-                    ex.setMediaItem(MediaItem.fromUri(url), listOf(Presentation.createForHeight(height)))
                     for (ms in positionsMs) {
                         val bmp = try {
-                            withTimeoutOrNull(15_000L) { ex.getFrame(ms).await().bitmap }
+                            session.read(15_000L) { it.getFrame(ms).awaitFrame().bitmap }
                         } catch (e: kotlinx.coroutines.CancellationException) {
                             throw e
                         } catch (e: Exception) {
@@ -267,7 +249,7 @@ suspend fun grabFrames(context: Context, url: String, positionsMs: List<Long>, h
                         onFrame(out.size)
                     }
                 } finally {
-                    runCatching { ex.release() }
+                    session.close()
                 }
                 if (out.isNotEmpty()) break
             }

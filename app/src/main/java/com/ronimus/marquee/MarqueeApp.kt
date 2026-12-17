@@ -141,6 +141,7 @@ class MarqueeApp : Application(), ImageLoaderFactory {
             val whenText = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date(info.timestamp))
             java.io.File(filesDir, CRASH_FILE).writeText(
                 "$reason at $whenText\nMarquee ${BuildConfig.VERSION_NAME} · Android ${android.os.Build.VERSION.RELEASE} · ${android.os.Build.MODEL}\n" +
+                    com.ronimus.marquee.data.ReportNames.captureLine(java.time.Instant.ofEpochMilli(info.timestamp)) + "\n" +
                     "Memory at exit: ${info.pss / 1024} MB · ${info.description ?: ""}\n\n" + (trace ?: "(no thread dump)"),
             )
         }
@@ -162,6 +163,7 @@ class MarqueeApp : Application(), ImageLoaderFactory {
                 val trace = java.io.StringWriter().also { error.printStackTrace(java.io.PrintWriter(it)) }.toString()
                 java.io.File(filesDir, CRASH_FILE).writeText(
                     "Marquee ${BuildConfig.VERSION_NAME} · Android ${android.os.Build.VERSION.RELEASE} · ${android.os.Build.MODEL}\n" +
+                        com.ronimus.marquee.data.ReportNames.captureLine() + "\n" +
                         "Thread: ${thread.name}\n\n$trace",
                 )
             }

@@ -1820,7 +1820,7 @@ private fun ScrubOverlay(target: Long, duration: Long, thumbs: SeekThumbnails?, 
                     )
                     if (problem != null && shown == null) {
                         Text(problem!!, color = Color(0xFFDDDDDD), fontSize = 12.sp, modifier = Modifier.align(Alignment.Center).padding(10.dp))
-                    } else if (!isExact) {
+                    } else if (!isExact && problem == null) {
                         // Still making this picture: keep the last one fully visible and show a small spinner.
                         androidx.compose.material3.CircularProgressIndicator(
                             color = Color.White, strokeWidth = 2.dp,

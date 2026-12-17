@@ -416,7 +416,7 @@ class MainActivity : ComponentActivity() {
                             title = { Text(if (text.startsWith("Froze") || text.startsWith("Stopped")) "Marquee stopped responding last time" else "Marquee crashed last time") },
                             text = {
                                 Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
-                                    Text("Use “Save to NAS”, then send Claude .marquee/last-problem.txt (or take a photo).", fontSize = 13.sp)
+                                    Text("Use “Save to NAS”, then share the timestamped problem report from the .marquee folder (or take a photo).", fontSize = 13.sp)
                                     Text(text, fontSize = 11.sp, fontFamily = FontFamily.Monospace, lineHeight = 13.sp)
                                 }
                             },

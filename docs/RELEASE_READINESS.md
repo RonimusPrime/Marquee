@@ -1,6 +1,6 @@
 # Marquee 1.0 readiness
 
-Baseline: Build 182 (successful CI run 49682863519). Candidate: Build 183. The checklist applies to the candidate, not earlier builds.
+Baseline: Build 183 (successful CI run 49879208489). Candidate: Build 184. The checklist applies to the candidate, not earlier builds.
 
 ## Automated gates
 
@@ -29,6 +29,9 @@ Baseline: Build 182 (successful CI run 49682863519). Candidate: Build 183. The c
 
 - [ ] On the same Alien: Romulus file, reset timing, identify the exact embedded or separate subtitle track, compare the same track in another player at early and late positions, and verify that selection survives reopening and edition changes. This is a physical timing investigation, not a proven timing regression fix.
 - [ ] Download a hash-matched subtitle when offered; confirm it is actually selected, survives reopening, and remains in sync. Test title-only search when a fingerprint is unavailable; rescan a folder containing two similarly named video editions and confirm their separate subtitle associations.
+
+- [ ] On Shield reproduce rapid seek scrubbing, decoder refusal, stalled NAS reads, seek cancellation, and navigation away during preview decoding. Verify playback remains available and failed previews do not crash the app; repeat one-off backdrop capture after a failed frame.
+- [ ] Save two playback diagnostics and a crash report to the NAS; verify distinct Windows-safe filenames with UTC timestamps and correct recorded crash time where available.
 
 ## Signing continuity
 

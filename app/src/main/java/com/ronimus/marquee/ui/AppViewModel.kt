@@ -897,9 +897,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun dismissCleanup() { if (cleanupJob?.isActive != true) _cleanupUi.value = CleanupUi.Idle }
 
     fun saveProblemReport(text: String, playback: Boolean = false) {
+        val report = com.ronimus.marquee.data.ReportNames.export(text, playback)
         viewModelScope.launch {
             _message.value = try {
-                "Saved to " + c.library.writeReport(if (playback) "last-playback.txt" else "last-problem.txt", text)
+                "Saved to " + c.library.writeReport(report.name, report.body)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 "Couldn't save to the NAS: ${e.message ?: e.javaClass.simpleName}"
             }
