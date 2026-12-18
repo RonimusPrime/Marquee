@@ -1,6 +1,6 @@
 # Marquee 1.0 readiness
 
-Baseline: Build 187 (successful CI run 50349462279). Candidate: Build 188. The checklist applies to the candidate, not earlier builds.
+Previous candidate: Build 188 (CI run 50367775179; unit tests, APK compile and signature verified at preparation time). Candidate: Build 189. The checklist applies to the candidate, not earlier builds.
 
 ## Automated gates
 
@@ -42,6 +42,10 @@ Baseline: Build 187 (successful CI run 50349462279). Candidate: Build 188. The c
 
 - [ ] Upgrade from 187 with multiple SMB media folders (including movies and TV) and saved viewing history. Open Settings → NAS connections, confirm existing addresses appear, test login, reconnect and sign-in failure. Replace the old address after testing the new IP and credentials; verify all source IDs, media paths, playback, progress and collections. If one folder is inaccessible, Test & save must leave settings unchanged. Repeat when one media folder already points at the new address and ensure all affected folders are tested. Remove only the unused old connection; verify its password is forgotten and current folders/media files remain unchanged.
 - [ ] Test a NAS that permits direct SMB folder access but denies SRVSVC share enumeration. Confirm successful direct-folder checks and manual share-name entry. A failed folder listing must not allow selecting the inaccessible folder; retry and Up must work. Check actual Shield D-pad and touch navigation in the manager and dialogs.
+
+- [ ] Play a movie while optional missing/denied artwork or subtitle files are requested and while a NAS folder listing encounters a missing/denied path. These server file errors must not reset an otherwise healthy SMB session. Unplug the NAS during playback and restore it; confirm normal reconnect/recovery, seek, and retained viewing progress.
+- [ ] Enable folder watching, verify new media appears, then change only the password through Manage NAS connections, edit an address/folder and reconnect. Confirm watching uses the new login and old watches retire. Repeat with multiple watched folders, an external player, and activity background/foreground cycles; monitor for stranded SMB sessions, duplicate or lost change notifications and slow shutdown. Watch cancellation depends on the SMB wait/close behavior of the actual NAS.
+- [ ] Browse a large library containing oversized poster/backdrop images, extreme aspect ratios, and invalid artwork on NAS and USB. Confirm ordinary art loads, files over 16 MB fall back to another available image or placeholder, and originals stay intact. Cache version changes trigger one-time local artwork re-fetch; compare memory and scroll performance after cache warm-up. Verify 4K playback remains responsive during browsing and artwork prefetch. Measure peak and sustained memory rather than assuming improvement.
 
 ## Signing continuity
 

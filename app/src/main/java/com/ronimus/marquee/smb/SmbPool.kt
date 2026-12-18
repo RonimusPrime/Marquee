@@ -115,8 +115,7 @@ class SmbPool(private val credentialsFor: (host: String) -> SmbCredentials) {
     private inline fun <T> retrying(host: String, block: () -> T): T = try {
         block()
     } catch (e: Exception) {
-        if (e is SmbAccessException && e.message?.startsWith("Sign-in") == true) throw e
-        if (e is ShareMissingException) throw e // reconnecting won't make the share appear
+        if (!NasRetry.shouldReconnect(e)) throw e
         invalidate(host)
         block()
     }
@@ -151,6 +150,12 @@ class SmbPool(private val credentialsFor: (host: String) -> SmbCredentials) {
 
     fun readAll(host: String, share: String, path: String): ByteArray =
         openRead(host, share, path).use { f -> f.inputStream.use { it.readBytes() } }
+
+    internal fun readArtwork(host: String, share: String, path: String): ByteArray =
+        openRead(host, share, path).use { f ->
+            if (size(f) > ArtworkLimits.MAX_BYTES) throw IOException("Artwork exceeds the 16 MB limit")
+            f.inputStream.use { ArtworkLimits.read(it) }
+        }
 
     /**
      * A share that has just been used successfully. A NAS drops idle sessions while smbj may still

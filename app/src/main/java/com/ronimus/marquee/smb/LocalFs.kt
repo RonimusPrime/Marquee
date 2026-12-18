@@ -82,6 +82,12 @@ class LocalFs(private val context: Context, private val treeUriFor: (sourceId: S
     fun readAll(sourceId: String, path: String): ByteArray =
         openFd(sourceId, path).use { pfd -> FileInputStream(pfd.fileDescriptor).use { it.readBytes() } }
 
+    internal fun readArtwork(sourceId: String, path: String): ByteArray =
+        openFd(sourceId, path).use { pfd ->
+            if (pfd.statSize > ArtworkLimits.MAX_BYTES) throw java.io.IOException("Artwork exceeds the 16 MB limit")
+            FileInputStream(pfd.fileDescriptor).use { ArtworkLimits.read(it) }
+        }
+
     companion object {
         const val HOST = "local"
     }
@@ -106,6 +112,9 @@ class MediaFs(val smb: SmbPool, val local: LocalFs) {
     fun readAll(host: String, share: String, path: String): ByteArray =
         if (isLocal(host)) local.readAll(share, path) else smb.readAll(host, share, path)
 
+    internal fun readArtwork(host: String, share: String, path: String): ByteArray =
+        if (isLocal(host)) local.readArtwork(share, path) else smb.readArtwork(host, share, path)
+
     fun exists(host: String, share: String, path: String): Boolean =
         if (isLocal(host)) local.exists(share, path) else smb.exists(host, share, path)
 
@@ -120,8 +129,12 @@ class MediaFs(val smb: SmbPool, val local: LocalFs) {
         }
     } else {
         val f = smb.openRead(host, share, path)
+        val length = try { smb.size(f) } catch (e: Exception) {
+            runCatching { f.close() }
+            throw e
+        }
         object : RandomSource {
-            override val size = smb.size(f)
+            override val size = length
             override fun read(buf: ByteArray, position: Long, offset: Int, length: Int): Int = f.read(buf, position, offset, length)
             override fun close() { runCatching { f.close() } }
         }

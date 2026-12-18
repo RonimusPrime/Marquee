@@ -213,9 +213,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun applyRestore(snapshot: com.ronimus.marquee.data.ConfigSnapshot, passphrase: String?) = viewModelScope.launch(Dispatchers.IO) {
         c.backup.restore(snapshot, passphrase)
+        snapshot.settings.sources.filter { it.type == SourceType.SMB }.map { it.host }.distinct().forEach(c.watcher::refresh)
         _backupUi.value = BackupUi.Idle
         _message.value = "Settings restored from ${snapshot.fromDevice}. Rescanning…"
-        rescan()
+        rescan(waitForCurrent = true)
     }
 
     fun dismissBackupUi() { _backupUi.value = BackupUi.Idle }
@@ -2394,6 +2395,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (next.username.isNotBlank()) c.settings.setPassword(next.host, next.username, credentials.password)
             c.settings.update { NasConnections.save(it, old, next) }
+            c.watcher.refresh(next.host)
             // Finish reconnect/rescan even if the manager is dismissed after settings are saved.
             viewModelScope.launch(Dispatchers.IO) {
                 if (old != null && !old.host.equals(next.host, true)) c.smb.invalidate(old.host)
@@ -2405,6 +2407,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     suspend fun reconnectNas(login: NasConnection): String {
+        c.watcher.refresh(login.host)
         withContext(Dispatchers.IO) { c.smb.invalidate(login.host) }
         val result = checkNas(login, browserCredentials(login.host, login.username, "", login.domain),
             NasConnections.folders(settings.value, login.host))
@@ -2436,8 +2439,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 NasConnections.save(updated, login, login)
             } else updated
         }
+        if (source.type == SourceType.SMB) c.watcher.refresh(source.host)
         viewModelScope.launch(Dispatchers.IO) {
-            if (before?.type == SourceType.SMB) c.smb.invalidate(before.host)
+            if (before?.type == SourceType.SMB && (!before.host.equals(source.host, true) || source.type != SourceType.SMB)) c.smb.invalidate(before.host)
             if (source.type == SourceType.SMB) c.smb.invalidate(source.host)
             rescan(waitForCurrent = true)
         }
@@ -2481,8 +2485,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             })
         }
         _shareFix.value = null
-        c.smb.invalidate(host)
-        rescan()
+        viewModelScope.launch(Dispatchers.IO) {
+            c.smb.invalidate(host)
+            rescan(waitForCurrent = true)
+        }
         showMessage("Switched to \"$newShare\": rescanning")
     }
 

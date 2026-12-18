@@ -12,10 +12,11 @@ import com.hierynomus.smbj.SmbConfig
 import com.hierynomus.smbj.auth.AuthenticationContext
 import com.hierynomus.smbj.share.DiskShare
 import com.ronimus.marquee.model.Source
-import com.ronimus.marquee.model.SourceType
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -27,9 +28,9 @@ import java.util.concurrent.TimeoutException
  * Asks the NAS to say when files appear in, move within or leave the library's folders (SMB2
  * CHANGE_NOTIFY, whole folder trees), so new films show up without waiting for the 6-hourly rescan.
  *
- * It uses its own connection without a read timeout: a watch is a request the NAS only answers when
- * something changes, and the main pool's 60-second socket timeout would drop it. Every 10 minutes
- * the watch is renewed (closing and reopening the folder), which also keeps the connection alive.
+ * Watches use their own long-lived sessions. Every 10 minutes the request is renewed. The
+ * blocking wait is interruptible so switching sources or leaving the app does not strand an
+ * IO worker for the remaining watch interval.
  * Only video files and folders count, so Marquee's own .nfo writes don't trigger rescans.
  */
 class FolderWatcher(
@@ -42,27 +43,17 @@ class FolderWatcher(
         SmbConfig.builder()
             .withSecurityProvider(BCSecurityProvider())
             .withTimeout(30, TimeUnit.SECONDS)
-            .withSoTimeout(0, TimeUnit.SECONDS)
+            .withSoTimeout(12, TimeUnit.MINUTES)
             .withMultiProtocolNegotiate(true)
             .build(),
     )
-    private val jobs = HashMap<String, Job>()
-
-    /** Watches exactly [sources] (SMB only); stops watching any others. */
-    @Synchronized
-    fun watch(sources: List<Source>) {
-        val wanted = sources.filter { it.type == SourceType.SMB }.associateBy { key(it) }
-        (jobs.keys - wanted.keys).forEach { jobs.remove(it)?.cancel() }
-        wanted.forEach { (k, src) -> if (jobs[k]?.isActive != true) jobs[k] = scope.launch(Dispatchers.IO) { loop(src) } }
+    private val jobs = FolderWatchJobs { src ->
+        scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) { loop(src) }
     }
 
-    @Synchronized
-    fun stopAll() {
-        jobs.values.forEach { it.cancel() }
-        jobs.clear()
-    }
-
-    private fun key(s: Source) = "${s.host}|${s.share}|${s.path}".lowercase()
+    fun watch(sources: List<Source>) = jobs.watch(sources)
+    fun refresh(host: String) = jobs.refresh(host)
+    fun stopAll() = jobs.stopAll()
 
     private suspend fun loop(src: Source) {
         var failures = 0
@@ -87,29 +78,29 @@ class FolderWatcher(
         val auth = if (c.username.isBlank()) AuthenticationContext.guest()
         else AuthenticationContext(c.username, c.password.toCharArray(), c.domain.ifBlank { null })
         client.connect(src.host).use { connection ->
-            // Stopping closes the connection, which ends a watch that's waiting on the NAS.
-            kotlinx.coroutines.currentCoroutineContext()[Job]?.invokeOnCompletion { runCatching { connection.close() } }
-            val session = connection.authenticate(auth)
-            (session.connectShare(src.share) as DiskShare).use { share ->
-                val path = SmbPool.toSmb(src.path.trim('/'))
-                while (kotlinx.coroutines.currentCoroutineContext().isActive) {
-                    share.openDirectory(
-                        path, EnumSet.of(AccessMask.FILE_LIST_DIRECTORY, AccessMask.FILE_READ_ATTRIBUTES), null,
-                        SMB2ShareAccess.ALL, SMB2CreateDisposition.FILE_OPEN, null,
-                    ).use { dir ->
-                        val pending = dir.watchAsync(FILTER, true)
-                        val response = try {
-                            pending.get(RENEW_MINUTES, TimeUnit.MINUTES)
-                        } catch (_: TimeoutException) {
-                            null // nothing happened: closing the folder ends this watch; a new one starts
-                        }
-                        if (response != null) {
-                            val status = response.header.statusCode
-                            val names = response.fileNotifyInfoList.map { it.fileName }
-                            // ENUM_DIR: too many changes to list; treat as "something changed".
-                            if (status == NtStatus.STATUS_NOTIFY_ENUM_DIR.value || names.any(com.ronimus.marquee.data.NasChanges::matters)) {
-                                Log.i(TAG, "${src.label} changed: ${names.take(5)}")
-                                onChange(src)
+            connection.authenticate(auth).use { session ->
+                (session.connectShare(src.share) as DiskShare).use { share ->
+                    val path = SmbPool.toSmb(src.path.trim('/'))
+                    while (kotlinx.coroutines.currentCoroutineContext().isActive) {
+                        share.openDirectory(
+                            path, EnumSet.of(AccessMask.FILE_LIST_DIRECTORY, AccessMask.FILE_READ_ATTRIBUTES), null,
+                            SMB2ShareAccess.ALL, SMB2CreateDisposition.FILE_OPEN, null,
+                        ).use { dir ->
+                            val pending = dir.watchAsync(FILTER, true)
+                            val response = try {
+                                runInterruptible { pending.get(RENEW_MINUTES, TimeUnit.MINUTES) }
+                            } catch (_: TimeoutException) {
+                                null // nothing happened: closing the folder ends this watch; a new one starts
+                            }
+                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                            if (response != null) {
+                                val status = response.header.statusCode
+                                val names = response.fileNotifyInfoList.map { it.fileName }
+                                // ENUM_DIR: too many changes to list; treat as "something changed".
+                                if (status == NtStatus.STATUS_NOTIFY_ENUM_DIR.value || names.any(com.ronimus.marquee.data.NasChanges::matters)) {
+                                    Log.i(TAG, "${src.label} changed: ${names.take(5)}")
+                                    onChange(src)
+                                }
                             }
                         }
                     }

@@ -107,12 +107,12 @@ class SmbDataSource(private val pool: SmbPool) : BaseDataSource(/* isNetwork = *
         try {
             while (got < want) {
                 val n = f.read(bytes, at + got, got, want - got)
-                if (n <= 0) throw java.io.EOFException("SMB source ended before the expected length")
+                if (n <= 0) throw MediaTruncatedException()
                 got += n
             }
         } catch (e: Exception) {
             // Drop the dead session so ExoPlayer's automatic retry reopens on a fresh one.
-            host?.let { runCatching { pool.invalidate(it) } }
+            if (NasRetry.shouldReconnect(e)) host?.let { runCatching { pool.invalidate(it) } }
             throw DataSourceException(e, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)
         }
         return got

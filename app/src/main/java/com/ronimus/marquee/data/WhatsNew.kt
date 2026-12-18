@@ -8,6 +8,11 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(189, listOf(
+            "Missing, locked, or denied NAS files no longer reset the shared SMB session. Genuine stale connections still receive a reconnect retry.",
+            "NAS folder monitors restart when an address, login, folder, or password changes; their long notification waits are interruptible when stopping. Share repair no longer reconnects on the UI thread.",
+            "NAS and USB artwork cache misses now limit encoded images to 16 MB, sample large dimensions in both directions, and process no more than two uncached images at once. Artwork is rebuilt lazily in a new cache version; originals are not modified.",
+        )),
         Entry(188, listOf(
             "Settings → NAS connections → Manage NAS connections: add, test, reconnect, edit or remove saved NAS logins, including old addresses with no media folders.",
             "Replace NAS address tests every linked folder on the new NAS before switching settings. Folder IDs, shares, paths, viewing history and collections are retained; passwords are not copied to another address.",

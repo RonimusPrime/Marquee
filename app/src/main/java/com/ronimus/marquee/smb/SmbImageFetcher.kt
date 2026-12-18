@@ -11,6 +11,8 @@ import coil.fetch.SourceResult
 import coil.request.Options
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import okio.Buffer
 
 /**
@@ -42,25 +44,27 @@ class SmbImageFetcher(
         val p = SmbUri.parse(uri)
         // NAS artwork is often 2000×3000+ and several MB; cache a screen-sized copy instead so later
         // loads (and the decode) are fast.
-        val bytes = shrink(fs.readAll(p.host, p.share, p.path))
+        decodeSlots.withPermit {
+            val bytes = shrink(fs.readArtwork(p.host, p.share, p.path))
 
-        if (diskCache != null && writeCache) {
-            diskCache.openEditor(key)?.let { editor ->
-                try {
-                    diskCache.fileSystem.write(editor.data) { write(bytes) }
-                    editor.commitAndOpenSnapshot()?.let { snap ->
-                        return@withContext SourceResult(
-                            source = ImageSource(file = snap.data, fileSystem = diskCache.fileSystem, diskCacheKey = key, closeable = snap),
-                            mimeType = null,
-                            dataSource = DataSource.NETWORK,
-                        )
+            if (diskCache != null && writeCache) {
+                diskCache.openEditor(key)?.let { editor ->
+                    try {
+                        diskCache.fileSystem.write(editor.data) { write(bytes) }
+                        editor.commitAndOpenSnapshot()?.let { snap ->
+                            return@withPermit SourceResult(
+                                source = ImageSource(file = snap.data, fileSystem = diskCache.fileSystem, diskCacheKey = key, closeable = snap),
+                                mimeType = null,
+                                dataSource = DataSource.NETWORK,
+                            )
+                        }
+                    } catch (e: Exception) {
+                        runCatching { editor.abort() }
                     }
-                } catch (e: Exception) {
-                    runCatching { editor.abort() }
                 }
             }
+            SourceResult(source = ImageSource(Buffer().write(bytes), options.context), mimeType = null, dataSource = DataSource.NETWORK)
         }
-        SourceResult(source = ImageSource(Buffer().write(bytes), options.context), mimeType = null, dataSource = DataSource.NETWORK)
     }
 
     private fun shrink(original: ByteArray): ByteArray {
@@ -69,22 +73,27 @@ class SmbImageFetcher(
         val w = bounds.outWidth
         val h = bounds.outHeight
         if (w <= 0 || h <= 0) return original
-        val maxW = if (h > w) 600 else 1600 // posters vs backdrops
-        if (w <= maxW * 1.3) return original
-        var sample = 1
-        while (w / (sample * 2) >= maxW) sample *= 2
+        val sample = ArtworkLimits.sampleSize(w, h)
+        if (sample == 1) return original
         val bmp = android.graphics.BitmapFactory.decodeByteArray(original, 0, original.size,
-            android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }) ?: return original
-        return java.io.ByteArrayOutputStream().use { out ->
-            bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, out)
+            android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
+            ?: throw java.io.IOException("Unable to decode artwork")
+        return try {
+            java.io.ByteArrayOutputStream().use { out ->
+                if (!bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, out)) {
+                    throw java.io.IOException("Unable to resize artwork")
+                }
+                out.toByteArray()
+            }
+        } finally {
             bmp.recycle()
-            out.toByteArray()
         }
     }
 
     companion object {
-        /** Versioned so originals cached by older builds are replaced by the shrunk copies. */
-        fun cacheKey(url: String) = "t1|$url"
+        private val decodeSlots = Semaphore(2)
+        /** A new cache version retires older, potentially oversized local artwork. */
+        fun cacheKey(url: String) = "t2|$url"
     }
 
     class Factory(private val fs: MediaFs) : Fetcher.Factory<Uri> {
