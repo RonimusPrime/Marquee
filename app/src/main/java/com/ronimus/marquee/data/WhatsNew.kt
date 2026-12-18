@@ -8,6 +8,11 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(190, listOf(
+            "SMB connections and recovery locks are now isolated per NAS address. An unreachable NAS no longer holds the connection-cache lock for healthy NAS units.",
+            "Playback, external streaming, artwork and other read handles track the exact SMB session generation they used. Multiple late errors from an old connection cannot reset a newer session.",
+            "NAS reachability checks run in parallel (up to four hosts), refresh after explicit reconnect, and stop reporting replaced addresses. The 16 MB artwork limit is treated as a local limit, not a NAS failure.",
+        )),
         Entry(189, listOf(
             "Missing, locked, or denied NAS files no longer reset the shared SMB session. Genuine stale connections still receive a reconnect retry.",
             "NAS folder monitors restart when an address, login, folder, or password changes; their long notification waits are interruptible when stopping. Share repair no longer reconnects on the UI thread.",

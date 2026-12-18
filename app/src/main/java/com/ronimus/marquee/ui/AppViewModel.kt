@@ -36,6 +36,11 @@ import com.ronimus.marquee.smb.SmbCredentials
 import com.ronimus.marquee.stream.HttpRange
 import com.ronimus.marquee.stream.StreamService
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.Job
 import com.ronimus.marquee.data.NfoWriter
@@ -719,24 +724,43 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val nasDown: StateFlow<List<String>> = _nasDown.asStateFlow()
     private val nasRecheck = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
 
-    private fun nasHosts(): List<String> =
-        settings.value.sources.filter { it.type == com.ronimus.marquee.model.SourceType.SMB }.map { it.host }.filter { it.isNotBlank() }.distinct()
+    private fun nasHosts(s: AppSettings): List<String> =
+        s.sources.filter { it.type == SourceType.SMB }.map { it.host }
+            .filter { it.isNotBlank() }.distinctBy { it.lowercase() }
 
-    private suspend fun probeNas(): List<String> = withContext(Dispatchers.IO) {
-        nasHosts().filter { host ->
-            // Two tries: one dropped SYN on Wi-Fi shouldn't raise the banner.
-            (1..2).none {
-                runCatching { java.net.Socket().use { s -> s.connect(java.net.InetSocketAddress(host, 445), 2_500) } }.isSuccess
+    private suspend fun probeNas(hosts: List<String>): List<String> = coroutineScope {
+        val slots = Semaphore(4)
+        // A sleeping or unreachable NAS must not serially delay checks for every other NAS.
+        hosts.map { host ->
+            async(Dispatchers.IO) {
+                slots.withPermit {
+                    val reachable = (1..2).any {
+                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                        try {
+                            java.net.Socket().use { s -> s.connect(java.net.InetSocketAddress(host, 445), 2_500) }
+                            true
+                        } catch (_: Exception) {
+                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                            false
+                        }
+                    }
+                    if (reachable) null else host
+                }
             }
-        }
+        }.awaitAll().filterNotNull()
     }
 
-    /** Runs while the app is on screen (called from MainActivity's started scope). */
+    /** Runs while the app is on screen. Changing the configured addresses cancels old probes. */
     suspend fun monitorNas() {
-        while (true) {
-            _nasDown.value = probeNas()
-            // Down: look again soon so the banner clears quickly once it wakes up.
-            kotlinx.coroutines.withTimeoutOrNull(if (_nasDown.value.isEmpty()) 60_000L else 10_000L) { nasRecheck.receive() }
+        settings.map { nasHosts(it) }.distinctUntilChanged().collectLatest { hosts ->
+            _nasDown.update { down -> down.filter { failed -> hosts.any { it.equals(failed, true) } } }
+            while (true) {
+                val down = probeNas(hosts)
+                // Also check the current settings, in case a host edit raced the last probe result.
+                if (nasHosts(settings.value) != hosts) return@collectLatest
+                _nasDown.value = down
+                kotlinx.coroutines.withTimeoutOrNull(if (down.isEmpty()) 60_000L else 10_000L) { nasRecheck.receive() }
+            }
         }
     }
 
@@ -2409,10 +2433,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun reconnectNas(login: NasConnection): String {
         c.watcher.refresh(login.host)
         withContext(Dispatchers.IO) { c.smb.invalidate(login.host) }
-        val result = checkNas(login, browserCredentials(login.host, login.username, "", login.domain),
-            NasConnections.folders(settings.value, login.host))
-        rescan(waitForCurrent = true)
-        return result
+        return try {
+            val result = checkNas(login, browserCredentials(login.host, login.username, "", login.domain),
+                NasConnections.folders(settings.value, login.host))
+            rescan(waitForCurrent = true)
+            result
+        } finally { recheckNas() }
     }
 
     suspend fun removeNas(login: NasConnection) {

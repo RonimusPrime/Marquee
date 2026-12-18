@@ -4,6 +4,9 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 
+/** Local input limit, not a failed NAS connection. */
+internal class ArtworkTooLargeException(limit: Int) : IOException("Artwork exceeds the ${limit / (1024 * 1024)} MB limit")
+
 /** Limits apply only to artwork, not videos, subtitles, backups or other NAS reads. */
 internal object ArtworkLimits {
     const val MAX_BYTES = 16 * 1024 * 1024
@@ -19,7 +22,7 @@ internal object ArtworkLimits {
             // Read at most one byte beyond the cap, to distinguish exact-size files from oversized ones.
             val allowed = minOf(buffer.size, limit - output.size())
             if (allowed == 0) {
-                if (input.read() != -1) throw IOException("Artwork exceeds the ${limit / (1024 * 1024)} MB limit")
+                if (input.read() != -1) throw ArtworkTooLargeException(limit)
                 return output.toByteArray()
             }
             val n = input.read(buffer, 0, allowed)

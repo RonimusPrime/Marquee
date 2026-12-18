@@ -1,6 +1,6 @@
 # Marquee 1.0 readiness
 
-Previous candidate: Build 188 (CI run 50367775179; unit tests, APK compile and signature verified at preparation time). Candidate: Build 189. The checklist applies to the candidate, not earlier builds.
+Baseline: Build 189 (successful CI run 50369322653). Candidate: Build 190. The checklist applies to the candidate, not earlier builds.
 
 ## Automated gates
 
@@ -46,6 +46,10 @@ Previous candidate: Build 188 (CI run 50367775179; unit tests, APK compile and s
 - [ ] Play a movie while optional missing/denied artwork or subtitle files are requested and while a NAS folder listing encounters a missing/denied path. These server file errors must not reset an otherwise healthy SMB session. Unplug the NAS during playback and restore it; confirm normal reconnect/recovery, seek, and retained viewing progress.
 - [ ] Enable folder watching, verify new media appears, then change only the password through Manage NAS connections, edit an address/folder and reconnect. Confirm watching uses the new login and old watches retire. Repeat with multiple watched folders, an external player, and activity background/foreground cycles; monitor for stranded SMB sessions, duplicate or lost change notifications and slow shutdown. Watch cancellation depends on the SMB wait/close behavior of the actual NAS.
 - [ ] Browse a large library containing oversized poster/backdrop images, extreme aspect ratios, and invalid artwork on NAS and USB. Confirm ordinary art loads, files over 16 MB fall back to another available image or placeholder, and originals stay intact. Cache version changes trigger one-time local artwork re-fetch; compare memory and scroll performance after cache warm-up. Verify 4K playback remains responsive during browsing and artwork prefetch. Measure peak and sustained memory rather than assuming improvement.
+
+- [ ] With two NAS units, take one offline during a media scan, then browse, start playback, seek and read artwork on the healthy NAS. Confirm connection establishment and session recovery on one host do not block the other host's cache. Real hardware/network timing still requires measurement.
+- [ ] Disconnect and reconnect a NAS while video, optional subtitles, artwork and a background scan have outstanding reads. Verify a late error from the old generation cannot invalidate the replacement, and actual interruption still supports normal recovery. Test internal player, external streaming and offline download reads. Explicit user reconnect and credential changes intentionally retire the currently cached session; resume using the normal retry flow.
+- [ ] Change an unreachable NAS address while the reachability banner is present. Verify obsolete addresses disappear and the correct host status returns; repeat with several hosts and an explicit reconnect. Port 445 reachability is not proof of authentication or share access.
 
 ## Signing continuity
 

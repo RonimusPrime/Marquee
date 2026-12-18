@@ -11,7 +11,6 @@ import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSourceException
 import androidx.media3.datasource.DataSpec
-import com.hierynomus.smbj.share.File
 import java.io.IOException
 
 /** smb://host/share/path/to/file.mkv — path segments are URI-encoded. */
@@ -42,7 +41,6 @@ object SmbUri {
 @OptIn(UnstableApi::class)
 class SmbDataSource(private val pool: SmbPool) : BaseDataSource(/* isNetwork = */ true) {
 
-    private var file: File? = null
     private var uri: Uri? = null
     private var position = 0L
     private var bytesRemaining = 0L
@@ -51,20 +49,19 @@ class SmbDataSource(private val pool: SmbPool) : BaseDataSource(/* isNetwork = *
     private var bufferStart = 0L
     private var bufferLength = 0
     private var opened = false
-    private var host: String? = null
+    private var lease: SmbPool.ReadLease? = null
 
     override fun open(dataSpec: DataSpec): Long {
         uri = dataSpec.uri
         transferInitializing(dataSpec)
         val parts = SmbUri.parse(dataSpec.uri)
-        host = parts.host
-        val f = try {
-            pool.openRead(parts.host, parts.share, parts.path)
+        val tracked = try {
+            pool.openReadTracked(parts.host, parts.share, parts.path)
         } catch (e: Exception) {
             throw DataSourceException(e, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)
         }
-        file = f
-        val size = try { pool.size(f) } catch (e: Exception) {
+        lease = tracked
+        val size = try { pool.useRead(tracked, pool::size) } catch (e: Exception) {
             close()
             throw DataSourceException(e, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)
         }
@@ -84,11 +81,11 @@ class SmbDataSource(private val pool: SmbPool) : BaseDataSource(/* isNetwork = *
     override fun read(target: ByteArray, offset: Int, length: Int): Int {
         if (length == 0) return 0
         if (bytesRemaining == 0L) return C.RESULT_END_OF_INPUT
-        val f = file ?: throw IOException("read() before open()")
+        val tracked = lease ?: throw IOException("read() before open()")
         val inBuffer = position - bufferStart
         if (bufferLength == 0 || inBuffer < 0 || inBuffer >= bufferLength) {
             bufferStart = position
-            bufferLength = fill(f, position)
+            bufferLength = fill(tracked, position)
             if (bufferLength <= 0) return C.RESULT_END_OF_INPUT
         }
         val from = (position - bufferStart).toInt()
@@ -100,7 +97,8 @@ class SmbDataSource(private val pool: SmbPool) : BaseDataSource(/* isNetwork = *
         return n
     }
 
-    private fun fill(f: File, at: Long): Int {
+    private fun fill(tracked: SmbPool.ReadLease, at: Long): Int {
+        val f = tracked.file
         val bytes = buffer ?: ByteArray(BUFFER).also { buffer = it }
         val want = minOf(bytes.size.toLong(), bytesRemaining).toInt()
         var got = 0
@@ -111,8 +109,8 @@ class SmbDataSource(private val pool: SmbPool) : BaseDataSource(/* isNetwork = *
                 got += n
             }
         } catch (e: Exception) {
-            // Drop the dead session so ExoPlayer's automatic retry reopens on a fresh one.
-            if (NasRetry.shouldReconnect(e)) host?.let { runCatching { pool.invalidate(it) } }
+            // A late error from an old file must not evict an already-reconnected session.
+            runCatching { pool.readFailed(tracked, e) }
             throw DataSourceException(e, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)
         }
         return got
@@ -123,11 +121,11 @@ class SmbDataSource(private val pool: SmbPool) : BaseDataSource(/* isNetwork = *
     override fun close() {
         uri = null
         try {
-            file?.close()
+            lease?.file?.close()
         } catch (_: Exception) {
             // Closing a handle on a dropped connection fails; nothing to recover.
         } finally {
-            file = null
+            lease = null
             buffer = null
             bufferLength = 0
             if (opened) {

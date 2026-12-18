@@ -22,7 +22,7 @@ internal object NasRetry {
     fun shouldReconnect(error: Throwable): Boolean {
         val causes = generateSequence(error) { it.cause }.take(16).toList()
         if (causes.any { it is CancellationException || it is InterruptedException || it is ShareMissingException ||
-                it is FileNotFoundException || it is MediaTruncatedException || it is SecurityException ||
+                it is FileNotFoundException || it is ArtworkTooLargeException || it is MediaTruncatedException || it is SecurityException ||
                 (it is SmbAccessException && it.message?.startsWith("Sign-in") == true) }) return false
         // A server response is not a transport failure merely because the requested file is missing,
         // denied, locked or invalid. Retrying such operations would also interrupt unrelated playback.

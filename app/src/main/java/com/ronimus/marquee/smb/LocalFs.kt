@@ -84,7 +84,7 @@ class LocalFs(private val context: Context, private val treeUriFor: (sourceId: S
 
     internal fun readArtwork(sourceId: String, path: String): ByteArray =
         openFd(sourceId, path).use { pfd ->
-            if (pfd.statSize > ArtworkLimits.MAX_BYTES) throw java.io.IOException("Artwork exceeds the 16 MB limit")
+            if (pfd.statSize > ArtworkLimits.MAX_BYTES) throw ArtworkTooLargeException(ArtworkLimits.MAX_BYTES)
             FileInputStream(pfd.fileDescriptor).use { ArtworkLimits.read(it) }
         }
 
@@ -128,15 +128,16 @@ class MediaFs(val smb: SmbPool, val local: LocalFs) {
             override fun close() { runCatching { channel.close() }; runCatching { pfd.close() } }
         }
     } else {
-        val f = smb.openRead(host, share, path)
-        val length = try { smb.size(f) } catch (e: Exception) {
-            runCatching { f.close() }
+        val lease = smb.openReadTracked(host, share, path)
+        val length = try { smb.useRead(lease, smb::size) } catch (e: Exception) {
+            runCatching { lease.file.close() }
             throw e
         }
         object : RandomSource {
             override val size = length
-            override fun read(buf: ByteArray, position: Long, offset: Int, length: Int): Int = f.read(buf, position, offset, length)
-            override fun close() { runCatching { f.close() } }
+            override fun read(buf: ByteArray, position: Long, offset: Int, length: Int): Int =
+                smb.useRead(lease) { it.read(buf, position, offset, length) }
+            override fun close() { runCatching { lease.file.close() } }
         }
     }
 

@@ -43,28 +43,35 @@ class ShareMissingException(val host: String, val share: String, cause: Throwabl
  */
 class SmbPool(private val credentialsFor: (host: String) -> SmbCredentials) {
 
-    private val client = SMBClient(
+    private fun newClient() = SMBClient(
         SmbConfig.builder()
             // Android's stripped BouncyCastle lacks MD4 (NTLM); use the bundled bcprov instead.
             .withSecurityProvider(BCSecurityProvider())
             .withTimeout(30, TimeUnit.SECONDS)
-            // smbj closes a connection when its socket has been quiet this long; 60 s meant a full
-            // reconnect (connect, sign in, open share) for nearly every action after a short pause.
             .withSoTimeout(10, TimeUnit.MINUTES)
             .withMultiProtocolNegotiate(true)
             .build(),
     )
 
-    private val lock = Any()
-    private val connections = HashMap<String, Connection>()
-    private val sessions = HashMap<String, Session>()
-    private val shares = HashMap<String, DiskShare>()
+    private class HostState {
+        var client: SMBClient? = null
+        var connection: Connection? = null
+        var session: Session? = null
+        val shares = HashMap<String, DiskShare>()
+    }
 
-    fun share(host: String, shareName: String): DiskShare = synchronized(lock) {
-        val key = "${host.lowercase()}/${shareName.lowercase()}"
-        shares[key]?.takeIf { it.isConnected }?.let { return it }
-        shares.remove(key)
-        val session = session(host)
+    // Each host gets its own client as well as its own lock, so connection setup/teardown on an
+    // unreachable NAS does not hold the cache lock for a different, healthy NAS.
+    private val hosts = HostSessions { HostState() }
+    private data class ShareLease(val disk: DiskShare, val epoch: Long)
+    internal data class ReadLease(val file: File, val host: String, val epoch: Long)
+
+    /** Called with the host's slot locked. */
+    private fun share(state: HostState, host: String, shareName: String): DiskShare {
+        val key = shareName.lowercase()
+        state.shares[key]?.takeIf { it.isConnected }?.let { return it }
+        state.shares.remove(key)
+        val session = session(state, host)
         val share = try {
             session.connectShare(shareName) as? DiskShare
                 ?: throw SmbAccessException("\\\\$host\\$shareName is not a disk share")
@@ -76,17 +83,15 @@ class SmbPool(private val credentialsFor: (host: String) -> SmbCredentials) {
         } catch (e: Exception) {
             throw SmbAccessException("Can't open share \"$shareName\" on $host: ${e.message}", e)
         }
-        shares[key] = share
-        share
+        state.shares[key] = share
+        return share
     }
 
-    private fun session(host: String): Session {
-        val key = host.lowercase()
-        val conn = connections[key]?.takeIf { it.isConnected }
-        sessions[key]?.takeIf { conn != null }?.let { return it }
-        sessions.remove(key)
-        val connection = conn ?: try {
-            client.connect(host).also { connections[key] = it }
+    private fun session(state: HostState, host: String): Session {
+        state.session?.let { return it }
+        val connection = state.connection ?: try {
+            val client = state.client ?: newClient().also { state.client = it }
+            client.connect(host).also { state.connection = it }
         } catch (e: Exception) {
             throw SmbAccessException("Can't reach $host on port 445. Is this device on the same Wi-Fi/LAN as the NAS (not mobile data, a guest network or a VPN)? (${e.message})", e)
         }
@@ -94,34 +99,68 @@ class SmbPool(private val credentialsFor: (host: String) -> SmbCredentials) {
         val auth = if (c.username.isBlank()) AuthenticationContext.guest()
         else AuthenticationContext(c.username, c.password.toCharArray(), c.domain.ifBlank { null })
         return try {
-            connection.authenticate(auth).also { sessions[key] = it }
+            connection.authenticate(auth).also { state.session = it }
         } catch (e: Exception) {
             throw SmbAccessException("Sign-in to $host failed — check the username and password", e)
         }
     }
 
-    /** Drop cached sessions for [host], e.g. after its credentials change. */
-    fun invalidate(host: String) = synchronized(lock) {
-        val key = host.lowercase()
-        shares.keys.filter { it.startsWith("$key/") }.forEach { shares.remove(it) }
-        runCatching { sessions.remove(key)?.close() }
-        runCatching { connections.remove(key)?.close(true) }
+    private fun clear(state: HostState) {
+        // Detach before closing, so resources cannot remain in the cache even if a close fails.
+        val session = state.session
+        val connection = state.connection
+        val client = state.client
+        state.shares.clear()
+        state.session = null
+        state.connection = null
+        state.client = null
+        runCatching { session?.close() }
+        runCatching { connection?.close(true) }
+        runCatching { client?.close() }
+    }
+
+    /** Explicit user/credentials reconnect: intentionally drops the currently cached generation. */
+    fun invalidate(host: String) { hosts.slot(host).invalidate(close = ::clear) }
+
+    /** Only retire the exact generation that produced the failure. */
+    internal fun readFailed(lease: ReadLease, error: Throwable) {
+        if (NasRetry.shouldReconnect(error)) hosts.slot(lease.host).invalidate(lease.epoch, ::clear)
     }
 
     /**
-     * NAS units drop idle SMB sessions (and smbj may still report them connected), so the first
-     * call after a pause fails. Retry once on a fresh connection; bad credentials aren't retried.
+     * Retry once for a recoverable transport failure. Setup is serialized per host, but
+     * the actual disk operations run outside the monitor and carry the acquired generation.
      */
-    private inline fun <T> retrying(host: String, block: () -> T): T = try {
-        block()
-    } catch (e: Exception) {
-        if (!NasRetry.shouldReconnect(e)) throw e
-        invalidate(host)
-        block()
+    private fun <T> retrying(host: String, shareName: String, block: (DiskShare, Long) -> T): T {
+        val slot = hosts.slot(host)
+        var attempted: Long? = null
+        fun attempt(): T {
+            val lease = slot.locked { state ->
+                if (state.connection?.isConnected == false) slot.invalidate(close = ::clear)
+                val epoch = slot.epoch()
+                attempted = epoch
+                try {
+                    ShareLease(share(state, host, shareName), epoch)
+                } catch (e: Exception) {
+                    // Setup failed while holding the slot. Retire its generation now, before
+                    // a waiting caller can establish a healthy connection under the same epoch.
+                    if (NasRetry.shouldReconnect(e)) slot.invalidate(epoch, ::clear)
+                    throw e
+                }
+            }
+            return block(lease.disk, lease.epoch)
+        }
+        return try {
+            attempt()
+        } catch (e: Exception) {
+            if (!NasRetry.shouldReconnect(e)) throw e
+            attempted?.let { slot.invalidate(it, ::clear) }
+            attempt()
+        }
     }
 
-    fun list(host: String, share: String, path: String): List<SmbEntry> = retrying(host) {
-        share(host, share).list(toSmb(path))
+    fun list(host: String, share: String, path: String): List<SmbEntry> = retrying(host, share) { disk, _ ->
+        disk.list(toSmb(path))
             .filter { it.fileName != "." && it.fileName != ".." }
             .map {
                 SmbEntry(
@@ -133,27 +172,40 @@ class SmbPool(private val credentialsFor: (host: String) -> SmbCredentials) {
             }
     }
 
-    fun openRead(host: String, share: String, path: String): File = retrying(host) {
-        share(host, share).openFile(
+    internal fun openReadTracked(host: String, share: String, path: String): ReadLease = retrying(host, share) { disk, epoch ->
+        ReadLease(disk.openFile(
             toSmb(path),
             EnumSet.of(AccessMask.GENERIC_READ),
             null,
             SMB2ShareAccess.ALL,
             SMB2CreateDisposition.FILE_OPEN,
             EnumSet.of(SMB2CreateOptions.FILE_NON_DIRECTORY_FILE),
-        )
+        ), host, epoch)
+    }
+
+    /** Existing handles must report failures with their own generation, not the host's latest one. */
+    internal fun <T> useRead(lease: ReadLease, read: (File) -> T): T = try {
+        read(lease.file)
+    } catch (e: Exception) {
+        runCatching { readFailed(lease, e) }
+        throw e
+    }
+
+    internal fun <T> readFile(host: String, share: String, path: String, read: (File) -> T): T {
+        val lease = openReadTracked(host, share, path)
+        return useRead(lease) { file -> file.use(read) }
     }
 
     fun size(file: File): Long = file.getFileInformation(FileStandardInformation::class.java).endOfFile
 
-    fun exists(host: String, share: String, path: String): Boolean = retrying(host) { share(host, share).fileExists(toSmb(path)) }
+    fun exists(host: String, share: String, path: String): Boolean = retrying(host, share) { disk, _ -> disk.fileExists(toSmb(path)) }
 
     fun readAll(host: String, share: String, path: String): ByteArray =
-        openRead(host, share, path).use { f -> f.inputStream.use { it.readBytes() } }
+        readFile(host, share, path) { f -> f.inputStream.use { it.readBytes() } }
 
     internal fun readArtwork(host: String, share: String, path: String): ByteArray =
-        openRead(host, share, path).use { f ->
-            if (size(f) > ArtworkLimits.MAX_BYTES) throw IOException("Artwork exceeds the 16 MB limit")
+        readFile(host, share, path) { f ->
+            if (size(f) > ArtworkLimits.MAX_BYTES) throw ArtworkTooLargeException(ArtworkLimits.MAX_BYTES)
             f.inputStream.use { ArtworkLimits.read(it) }
         }
 
@@ -162,20 +214,17 @@ class SmbPool(private val credentialsFor: (host: String) -> SmbCredentials) {
      * think they're up, so the first real request after a pause can time out; reconnect once if so.
      * For operations that mustn't be repeated (rename, delete), this is checked before the operation.
      */
-    private fun liveShare(host: String, shareName: String): DiskShare = retrying(host) {
-        share(host, shareName).also { it.folderExists("") }
+    private fun liveShare(host: String, shareName: String): DiskShare = retrying(host, shareName) { disk, _ ->
+        disk.also { it.folderExists("") }
     }
 
     /**
      * Writes via a temp file and rename so a reader never sees a half-written file. Safe to repeat
      * (the rename replaces), so it retries once on a fresh connection. Each writer has its own temp.
      */
-    fun writeAtomically(host: String, share: String, path: String, bytes: ByteArray) = retrying(host) {
-        writeOnce(host, share, path, bytes)
+    fun writeAtomically(host: String, share: String, path: String, bytes: ByteArray) = retrying(host, share) { disk, _ ->
+        writeOnShare(disk, path, bytes)
     }
-
-    private fun writeOnce(host: String, share: String, path: String, bytes: ByteArray) =
-        writeOnShare(share(host, share), path, bytes)
 
     /**
      * Cross-device read/modify/write for small shared records. An exclusive SMB open is released
@@ -245,10 +294,9 @@ class SmbPool(private val credentialsFor: (host: String) -> SmbCredentials) {
         }
     }
 
-    fun folderExists(host: String, share: String, path: String): Boolean = retrying(host) { share(host, share).folderExists(toSmb(path)) }
+    fun folderExists(host: String, share: String, path: String): Boolean = retrying(host, share) { disk, _ -> disk.folderExists(toSmb(path)) }
 
-    fun mkdir(host: String, share: String, path: String) = retrying(host) {
-        val disk = share(host, share)
+    fun mkdir(host: String, share: String, path: String) = retrying(host, share) { disk, _ ->
         // A retry after a dropped connection may find the first attempt's folder already there.
         if (!disk.folderExists(toSmb(path))) disk.mkdir(toSmb(path))
     }
