@@ -101,7 +101,9 @@ internal class SubtitleTimingOutput(
             else {
                 val original = event.value
                 val lag = timing.dueAt(event.sourceMs) - event.sourceMs
-                emit(CueGroup(original.cues, original.presentationTimeUs + lag * 1_000L))
+                val presentation = if (original.presentationTimeUs == C.TIME_UNSET) C.TIME_UNSET
+                    else original.presentationTimeUs + lag * 1_000L
+                emit(CueGroup(original.cues, presentation))
             }
         } else if (event == null) clearVisible()
         // Follow the media clock: no queue advances during a pause or buffer stall.
@@ -128,7 +130,7 @@ internal class SubtitleTimingOutput(
         history.clear()
         lastRawCueLagMs = null
         shown = null
-        if (timing.active) clearVisible()
+        clearVisible()
     }
 
     override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {

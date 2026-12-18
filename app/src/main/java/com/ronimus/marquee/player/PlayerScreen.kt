@@ -101,6 +101,7 @@ import com.ronimus.marquee.model.Movie
 import com.ronimus.marquee.model.Show
 import com.ronimus.marquee.model.Title
 import com.ronimus.marquee.model.VideoFile
+import com.ronimus.marquee.smb.MediaReadException
 import com.ronimus.marquee.smb.SmbDataSource
 import com.ronimus.marquee.smb.SmbUri
 import com.ronimus.marquee.ui.AppViewModel
@@ -242,12 +243,19 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
     var panel by remember { mutableStateOf<Panel?>(null) }
     var toast by remember { mutableStateOf<String?>(null) }
     var ioError by remember { mutableStateOf<String?>(null) }
+    var ioRetryIntent by remember { mutableStateOf(true) }
     var controllerVisible by remember { mutableStateOf(false) }
     val audioSession = remember { Util.generateAudioSessionIdV21(context) }
     var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
     var playingIndex by remember { mutableStateOf(0) }
 
     val startupTrace = remember(request) { StartupTrace() }
+    val subtitleRecovery = remember(request) { SubtitleRecovery() }
+    val sourceFailures = remember(request) { SourceFailureEvidence() }
+    val automaticSubtitleChecks = remember(request) { mutableSetOf<String>() }
+
+    fun eligiblePaths(file: VideoFile): List<String> =
+        subtitlePathsForPlayback(file, container.offline, subtitleRecovery.excludedFor(file.key))
     val subtitleOutput = remember { SubtitleTimingOutput { key ->
         SubtitleTiming(vm.subtitleOffset(key).coerceAtLeast(0L), vm.subtitleStretch(key))
     } }
@@ -267,6 +275,23 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                 trackSelectionParameters = preferredTracks(trackSelectionParameters, settings, vm.trackMemory(request.titleId),
                     vm.subtitleTrackMemory(queue.first().key).takeUnless { isExtra })
                 setMediaItems(queue.mapIndexed { i, f -> mediaItem(f, labels[i], offline = container.offline) }, 0, request.startMs)
+                // Capture source identity for parser errors too; a shared error code is not evidence
+                // that a failed read belongs to a subtitle. Register before prepare().
+                addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+                    override fun onLoadError(
+                        eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                        loadEventInfo: androidx.media3.exoplayer.source.LoadEventInfo,
+                        mediaLoadData: androidx.media3.exoplayer.source.MediaLoadData,
+                        error: java.io.IOException,
+                        wasCanceled: Boolean,
+                    ) {
+                        val timeline = eventTime.timeline
+                        val index = eventTime.windowIndex
+                        if (index !in 0 until timeline.windowCount) return
+                        val mediaId = timeline.getWindow(index, androidx.media3.common.Timeline.Window()).mediaItem.mediaId
+                        sourceFailures.record(mediaId, loadEventInfo.dataSpec.uri.toString(), error)
+                    }
+                })
                 // Capture even synchronous startup events, before the view is bound.
                 addListener(object : Player.Listener {
                     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -356,7 +381,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
     var shiftJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val shiftedItems = remember { mutableMapOf<Int, Long>() }
     val subtitleFiles = remember(queue) { queue.toMutableStateList() }
-    val loadedSubtitlePaths = remember(queue) { queue.map { SubtitleDiscovery.playable(it.subtitles) }.toMutableList() }
+    val loadedSubtitlePaths = remember(queue) { queue.map(::eligiblePaths).toMutableList() }
     var visibleTracks by remember(player) { mutableStateOf(player.currentTracks) }
     var pendingSubtitleLoad by remember { mutableStateOf<Pair<Int, Set<String>>?>(null) }
     var subtitleRefreshStatus by remember { mutableStateOf("Not refreshed yet") }
@@ -388,26 +413,35 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
         }
     }
 
+    fun restartAtCurrentItem(idx: Int, item: MediaItem, paths: List<String>) {
+        check(player.currentMediaItemIndex == idx)
+        val items = (0 until player.mediaItemCount).map { i -> if (i == idx) item else player.getMediaItemAt(i) }
+        val position = player.currentPosition.coerceAtLeast(0L)
+        val wasPlaying = player.playWhenReady
+        // The old track groups belong to a retired source, not the new configuration.
+        visibleTracks = Tracks.EMPTY
+        player.setMediaItems(items, idx, position)
+        loadedSubtitlePaths[idx] = paths
+        player.prepare()
+        player.playWhenReady = wasPlaying
+    }
+
     // Recreate the merged MediaSource instead of relying on replaceMediaItem's in-place update.
     // The same player, playlist position, playback intent and track preferences are retained.
     fun reloadCurrentSubtitles(idx: Int, f: VideoFile, shifted: Map<String, android.net.Uri>?, announce: Boolean) {
         if (player.currentMediaItemIndex != idx || player.playbackState == Player.STATE_ENDED) return
-        val paths = SubtitleDiscovery.playable(f.subtitles)
-        val item = mediaItem(f, labels[idx], shifted, container.offline)
-        val items = (0 until player.mediaItemCount).map { i -> if (i == idx) item else player.getMediaItemAt(i) }
-        val position = player.currentPosition
-        val wasPlaying = player.playWhenReady
+        val item = mediaItem(f, labels[idx], shifted, container.offline, subtitleRecovery.excludedFor(f.key))
+        val configuredIds = item.localConfiguration?.subtitleConfigurations.orEmpty().mapNotNull { it.id }.toSet()
+        val paths = eligiblePaths(f).filter { SubtitleIdentity.sidecarId(it) in configuredIds }
         if (announce) {
             pendingSubtitleLoad = if (paths.isNotEmpty()) idx to paths.map(SubtitleIdentity::sidecarId).toSet() else null
             subtitleRefreshStatus = if (paths.isEmpty()) "No external subtitle files" else "Loading ${paths.size} external subtitle file(s)"
             startupTrace.add("subtitle refresh: ${paths.size} sidecars configured")
             toast = if (paths.isEmpty()) "No external subtitle files found" else "Loading subtitle tracks…"
         }
-        player.setMediaItems(items, idx, position)
-        loadedSubtitlePaths[idx] = paths
-        player.prepare()
-        player.playWhenReady = wasPlaying
+        restartAtCurrentItem(idx, item, paths)
     }
+
     // Exact choices are per video file, not per title or language.
     fun restoreSubtitleChoice(tracks: Tracks) {
         if (isExtra) return
@@ -450,7 +484,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
         val f = subtitleFiles.getOrNull(idx) ?: return
         val offset = requestedOffset.coerceIn(-SubtitleTiming.MAX_DELAY_MS, SubtitleTiming.MAX_DELAY_MS)
         val stretch = requestedStretch.coerceIn(0, SubtitleTiming.MAX_STRETCH_BPS)
-        val shiftable = f.subtitles.filter { com.ronimus.marquee.data.SubtitleShift.supports(it) }
+        val shiftable = eligiblePaths(f)
         if (offset < 0L && shiftable.isEmpty() && !reloadSubtitles) {
             if (announce) toast = "Earlier-than-source timing requires a separate subtitle file"
             return
@@ -464,7 +498,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
         // The common delay/drift path never replaces the item or interrupts playback.
         val previousShift = shiftedItems[idx] ?: 0L
         val nextShift = if (shiftable.isEmpty()) 0L else offset.coerceAtMost(0L)
-        val needsReload = reloadSubtitles || loadedSubtitlePaths[idx] != SubtitleDiscovery.playable(f.subtitles)
+        val needsReload = reloadSubtitles || loadedSubtitlePaths[idx] != shiftable
         if (previousShift == nextShift && !needsReload) return
         shiftJob = playerScope.launch {
             try {
@@ -472,25 +506,24 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                     if (nextShift == 0L) null else {
                         val dir = java.io.File(context.cacheDir, "subs-shifted").apply { mkdirs() }
                         shiftable.associateWith { path ->
-                            val text = (container.offline.readLocalSubtitle(f.key, path)
-                                ?: container.fs.readAll(f.host, f.share, path)).decodeToString()
-                            val out = java.io.File(dir, "${f.key.hashCode().toUInt()}-${path.hashCode().toUInt()}-$nextShift.${FilenameParser.extension(path)}")
-                            out.writeText(com.ronimus.marquee.data.SubtitleShift.shift(text, path, nextShift))
+                            val localBytes = container.offline.readLocalSubtitle(f.key, path)
+                            val text = (localBytes ?: if (container.offline.localVideoUri(f.key) != null)
+                                throw java.io.IOException("Downloaded subtitle copy unavailable")
+                            else container.fs.readAll(f.host, f.share, path)).decodeToString()
+                            val id = SubtitleIdentity.sidecarId("${f.host}|${f.share}|$path")
+                            val out = java.io.File(dir, "$id-$nextShift.${FilenameParser.extension(path)}")
+                            val temp = java.io.File.createTempFile("shift-", ".tmp", dir)
+                            try {
+                                temp.writeText(com.ronimus.marquee.data.SubtitleShift.shift(text, path, nextShift))
+                                check(temp.renameTo(out)) { "Could not install adjusted subtitle copy" }
+                            } finally { temp.delete() }
                             android.net.Uri.fromFile(out)
                         }
                     }
                 }
                 if (player.currentMediaItemIndex != idx || subOffsetMs != offset) return@launch
                 if (subtitleFiles[idx].subtitles != f.subtitles) return@launch
-                if (needsReload) {
-                    reloadCurrentSubtitles(idx, f, shifted, announce = true)
-                } else {
-                    val pos = player.currentPosition
-                    val wasPlaying = player.playWhenReady
-                    player.replaceMediaItem(idx, mediaItem(f, labels[idx], shifted, container.offline))
-                    player.seekTo(idx, pos)
-                    player.playWhenReady = wasPlaying
-                }
+                reloadCurrentSubtitles(idx, f, shifted, announce = needsReload)
                 if (nextShift == 0L) shiftedItems.remove(idx) else shiftedItems[idx] = nextShift
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -521,7 +554,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
         val previous = subtitleFiles.getOrNull(idx) ?: return
         val updated = previous.copy(subtitles = paths.distinct())
         if (previous != updated) subtitleFiles[idx] = updated
-        val playable = SubtitleDiscovery.playable(updated.subtitles)
+        val playable = eligiblePaths(updated)
         if (!force && playable == loadedSubtitlePaths[idx] && previous.subtitles == updated.subtitles) return
         if (idx == player.currentMediaItemIndex) {
             if (force || playable != loadedSubtitlePaths[idx]) {
@@ -529,7 +562,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                     announce = false, reloadSubtitles = true)
             }
         } else if (playable != loadedSubtitlePaths[idx]) {
-            player.replaceMediaItem(idx, mediaItem(updated, labels[idx], offline = container.offline))
+            player.replaceMediaItem(idx, mediaItem(updated, labels[idx], offline = container.offline, excludedSubtitleIds = subtitleRecovery.excludedFor(updated.key)))
             loadedSubtitlePaths[idx] = playable
             shiftedItems.remove(idx)
         }
@@ -562,19 +595,33 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
 
     suspend fun discoverSubtitles(idx: Int, manual: Boolean): Boolean {
         val file = subtitleFiles.getOrNull(idx) ?: return false
-        if (isExtra || container.offline.localVideoUri(file.key) != null) {
+        if (isExtra) {
             if (manual) {
-                subtitleRefreshStatus = "Not available for extras or offline copies"
-                toast = "Refresh subtitles is available when playing library source files"
+                subtitleRefreshStatus = "Not available for extras"
+                toast = "Refresh subtitles is available for library videos"
+            }
+            return false
+        }
+        if (container.offline.localVideoUri(file.key) != null) {
+            // A manual retry for a downloaded video only reloads the available local sidecars.
+            if (manual && player.currentMediaItemIndex == idx) {
+                subtitleRecovery.retry(file.key)
+                syncSubtitlePaths(idx, file.subtitles, force = true)
+                return true
             }
             return false
         }
         try {
             vm.refreshSubtitles(file.key)
             val paths = latestSubtitlePaths(file)
-            syncSubtitlePaths(idx, paths, force = manual && player.currentMediaItemIndex == idx && paths == file.subtitles)
-            if (player.currentMediaItemIndex == idx && paths == file.subtitles && !manual && pendingSubtitleLoad == null)
-                subtitleRefreshStatus = "Folder checked: ${SubtitleDiscovery.playable(paths).size} external subtitle file(s)"
+            // Re-enable previously skipped sources only after a successful explicit refresh.
+            val retrySkipped = manual && subtitleRecovery.excludedFor(file.key).isNotEmpty()
+            if (retrySkipped) subtitleRecovery.retry(file.key)
+            syncSubtitlePaths(idx, paths, force = manual && player.currentMediaItemIndex == idx &&
+                (paths == file.subtitles || retrySkipped))
+            if (player.currentMediaItemIndex == idx && paths == file.subtitles && !manual &&
+                pendingSubtitleLoad == null && subtitleRecovery.excludedFor(file.key).isEmpty())
+                subtitleRefreshStatus = "Folder checked: ${eligiblePaths(file).size} external subtitle file(s)"
             return true
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -595,7 +642,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
         subOffsetMs = vm.subtitleOffset(f.key).coerceIn(-SubtitleTiming.MAX_DELAY_MS, SubtitleTiming.MAX_DELAY_MS)
         subStretchBps = vm.subtitleStretch(f.key).coerceIn(0, SubtitleTiming.MAX_STRETCH_BPS)
         subtitleOutput.setTiming(SubtitleTiming(subOffsetMs.coerceAtLeast(0L), subStretchBps))
-        if (subOffsetMs < 0L || playingIndex in shiftedItems || loadedSubtitlePaths[playingIndex] != SubtitleDiscovery.playable(f.subtitles)) applySubTiming(subOffsetMs, subStretchBps, announce = false)
+        if (subOffsetMs < 0L || playingIndex in shiftedItems || loadedSubtitlePaths[playingIndex] != eligiblePaths(f)) applySubTiming(subOffsetMs, subStretchBps, announce = false)
     }
 
     // Only open the preview decoder when the user scrubs. Close old episode previews promptly.
@@ -692,7 +739,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
     fun autoSubtitles(idx: Int, tracks: Tracks) {
         if (isExtra) return
         val original = subtitleFiles.getOrNull(idx) ?: return
-        if (container.offline.localVideoUri(original.key) != null) return
+        if (container.offline.localVideoUri(original.key) != null || !automaticSubtitleChecks.add(original.key)) return
         playerScope.launch {
             if (!discoverSubtitles(idx, manual = false)) return@launch
             if (player.currentMediaItemIndex != idx || !settings.autoSubtitles || !vm.hasOpenSubtitles()) return@launch
@@ -703,7 +750,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
             val audio = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }
                 ?.let { g -> (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it).language } }
             val texts = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }.flatMap { g -> (0 until g.length).map { g.getTrackFormat(it).language } } +
-                SubtitleDiscovery.playable(f.subtitles).map { SubtitleDiscovery.language(f.fileName, it) }
+                eligiblePaths(f).map { SubtitleDiscovery.language(f.fileName, it) }
             val lang = com.ronimus.marquee.data.AutoSubs.needed(audio, texts, com.ronimus.marquee.data.AutoSubs.preferred(settings.subtitleLanguages.ifBlank { "en" }),
                 always = settings.subtitleMode == "ALWAYS") ?: return@launch
             val path = try { vm.autoSubtitle(request, f.key, lang) } catch (e: kotlinx.coroutines.CancellationException) {
@@ -728,6 +775,49 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
             }
             syncSubtitlePaths(idx, (latestSubtitlePaths(f) + path).distinct())
             if (player.currentMediaItemIndex == idx) restoreSubtitleChoice(player.currentTracks)
+        }
+    }
+
+    fun recoverSubtitleFailure(error: PlaybackException): Boolean {
+        val idx = player.currentMediaItemIndex
+        val file = subtitleFiles.getOrNull(idx) ?: return false
+        val item = player.currentMediaItem?.takeIf { it.mediaId == file.key } ?: return false
+        val configuration = item.localConfiguration ?: return false
+        val sidecars = configuration.subtitleConfigurations
+        if (sidecars.isEmpty()) return false
+        // The read wrapper preserves both the URI and Media3's original error reason.
+        // For extractor/parser errors require an exception-linked analytics load event.
+        val read = SourceFailureEvidence.causeChain(error).filterIsInstance<MediaReadException>().firstOrNull()
+        val uri = read?.sourceUri?.toString() ?: sourceFailures.matchingUri(file.key, error)
+        if (uri == configuration.uri.toString()) return false
+        val available = sidecars.mapNotNull { sub ->
+            sub.id?.let { SubtitleRecovery.Source(it, sub.uri.toString()) }
+        }
+        val excludedId = subtitleRecovery.excludeFailed(file.key, uri, available) ?: return false
+        val remaining = sidecars.filterNot { it.id == excludedId }
+        val remainingIds = remaining.mapNotNull { it.id }.toSet()
+        val remainingPaths = file.subtitles.filter { SubtitleIdentity.sidecarId(it) in remainingIds }
+
+        // Cancel any in-flight timing reload so it cannot reattach the broken source.
+        shiftJob?.cancel()
+        pendingSubtitleLoad = null
+        val skippedName = file.subtitles.firstOrNull { SubtitleIdentity.sidecarId(it) == excludedId }
+            ?.substringAfterLast('/') ?: "External subtitle"
+        subtitleRefreshStatus = "Skipped unavailable subtitle: $skippedName"
+        startupTrace.add("subtitle source failed: ${error.errorCodeName}; retrying without one sidecar")
+        android.util.Log.w("Marquee", "External subtitle source failed; retrying video without that source")
+
+        return try {
+            // Keep the other sidecars, including shifted copies, and leave saved choices intact.
+            val params = player.trackSelectionParameters
+            player.trackSelectionParameters = params.buildUpon().clearOverridesOfType(C.TRACK_TYPE_TEXT).build()
+            restartAtCurrentItem(idx, item.buildUpon().setSubtitleConfigurations(remaining).build(), remainingPaths)
+            toast = "Unavailable subtitle skipped — video will continue"
+            true
+        } catch (e: Exception) {
+            startupTrace.add("subtitle recovery failed: ${e.javaClass.simpleName}")
+            android.util.Log.w("Marquee", "Could not restart playback after a subtitle failure", e)
+            false
         }
     }
 
@@ -780,6 +870,8 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                     pendingSubtitleLoad = null
                     subtitleRefreshStatus = "Not refreshed yet"
                     subtitleFiles.getOrNull(playingIndex)?.let { file ->
+                        if (subtitleRecovery.excludedFor(file.key).isNotEmpty())
+                            subtitleRefreshStatus = "Some external subtitles skipped — Refresh subtitles to retry"
                         player.trackSelectionParameters = preferredTracks(
                             player.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_TEXT).build(),
                             settings, vm.trackMemory(request.titleId), vm.subtitleTrackMemory(file.key).takeUnless { isExtra },
@@ -813,8 +905,14 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                if (recoverSubtitleFailure(error)) return
                 if (error.errorCode in 2000..2999) {
-                    ioError = "Lost the connection to the NAS (${error.errorCodeName})."
+                    ioRetryIntent = player.playWhenReady
+                    val current = subtitleFiles.getOrNull(player.currentMediaItemIndex)
+                    val local = current != null && (current.host == com.ronimus.marquee.smb.LocalFs.HOST ||
+                        container.offline.localVideoUri(current.key) != null)
+                    ioError = if (local) "Couldn't read the local media file (${error.errorCodeName})."
+                        else "Couldn't read media from the NAS (${error.errorCodeName})."
                 } else {
                     vm.builtInCannotPlay(currentRequest(), "The built-in player failed: ${error.errorCodeName}")
                 }
@@ -825,6 +923,7 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
         restoreSubtitleChoice(player.currentTracks)
         // Track discovery can finish before the Compose listener is attached.
         if (player.currentTracks.groups.isNotEmpty()) listener.onTracksChanged(player.currentTracks)
+        player.playerError?.let(listener::onPlayerError)
         onDispose {
             saveProgress()
             if (player.playbackState != Player.STATE_ENDED) keyAt(player.currentMediaItemIndex)?.let { scrobble("stop", request.titleId, it, pct()) }
@@ -1354,7 +1453,8 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                         listOf("Playback position: ${fmt(player.currentPosition)}", "Subtitle correction: delay=${subOffsetMs}ms stretch=${subStretchBps / 100.0}% history-limited=${subtitleOutput.historyLimited} raw-cue-lag-ms=${subtitleOutput.lastRawCueLagMs ?: "unknown"}") +
                         listOf("Subtitle refresh: $subtitleRefreshStatus",
                             "Subtitle files in live record: ${file?.subtitles?.size ?: 0}",
-                            "Configured subtitle sources: ${player.currentMediaItem?.localConfiguration?.subtitleConfigurations?.size ?: 0}") +
+                            "Configured subtitle sources: ${player.currentMediaItem?.localConfiguration?.subtitleConfigurations?.size ?: 0}",
+                            "Skipped external subtitle sources this session: ${file?.let { subtitleRecovery.excludedFor(it.key).size } ?: 0}") +
                         subtitleDiagnostics(player, file)
                     vm.saveProblemReport(("Marquee playback diagnostics · ${com.ronimus.marquee.BuildConfig.VERSION_NAME}\n" + lines.joinToString("\n")), playback = true)
                     panel = null
@@ -1378,15 +1478,18 @@ fun PlayerScreen(vm: AppViewModel, request: PlayRequest) {
                         ioError = null
                         val idx = player.currentMediaItemIndex.coerceIn(0, queue.lastIndex)
                         val pos = player.currentPosition.coerceAtLeast(0L)
+                        val playIntent = ioRetryIntent
+                        val usingOffline = container.offline.localVideoUri(queue[idx].key) != null
                         playerScope.launch {
                             // Reconnecting can take seconds; never block the TV UI thread.
                             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                if (queue[idx].host != com.ronimus.marquee.smb.LocalFs.HOST)
+                                if (!usingOffline && queue[idx].host != com.ronimus.marquee.smb.LocalFs.HOST)
                                     container.smb.invalidate(queue[idx].host)
                             }
+                            if (player.currentMediaItemIndex != idx) return@launch
                             player.seekTo(idx, pos)
                             player.prepare()
-                            player.play()
+                            player.playWhenReady = playIntent
                         }
                     }) { Text("Retry") }
                 },
@@ -1616,7 +1719,7 @@ private fun OptionsPanel(
                         .clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
                     onNavigate(Panel.MAIN)
                 }
-                OptionRow("Refresh subtitles", if (subtitleRefreshing) "Refreshing…" else "Check this video's folder", onClick = onRefreshSubtitles)
+                OptionRow("Refresh subtitles", if (subtitleRefreshing) "Refreshing…" else "Reload available subtitle files", onClick = onRefreshSubtitles)
                 Text(subtitleRefreshStatus, color = TextDim, fontSize = 13.sp, modifier = Modifier.padding(vertical = 4.dp))
                 tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }.forEach { g ->
                     for (i in 0 until g.length) {
@@ -1843,13 +1946,24 @@ private fun preferredTracks(
     return b.build()
 }
 
+private fun subtitlePathsForPlayback(
+    f: VideoFile, offline: com.ronimus.marquee.data.OfflineStore?,
+    excludedSubtitleIds: Set<String>,
+): List<String> = eligibleSidecars(
+    SubtitleDiscovery.playable(f.subtitles), offlineVideo = offline?.localVideoUri(f.key) != null,
+    hasLocalCopy = { offline?.localSubtitleUri(f.key, it) != null },
+    excluded = { excludedSubtitleIds.isNotEmpty() && SubtitleIdentity.sidecarId(it) in excludedSubtitleIds },
+)
+
 private fun mediaItem(
     f: VideoFile, label: String, shifted: Map<String, android.net.Uri>? = null,
     /** A downloaded copy on this device: played instead of the NAS file. */
     offline: com.ronimus.marquee.data.OfflineStore? = null,
+    excludedSubtitleIds: Set<String> = emptySet(),
 ): MediaItem {
     val localVideo = offline?.localVideoUri(f.key)
-    val subs = f.subtitles.mapNotNull { path ->
+    val paths = subtitlePathsForPlayback(f, offline, excludedSubtitleIds)
+    val subs = paths.mapNotNull { path ->
         val mime = when (FilenameParser.extension(path)) {
             "srt" -> MimeTypes.APPLICATION_SUBRIP
             "ass", "ssa" -> MimeTypes.TEXT_SSA
@@ -1860,7 +1974,10 @@ private fun mediaItem(
         val tags = SubtitleDiscovery.tags(f.fileName, path)
         val lang = SubtitleDiscovery.language(f.fileName, path)
         val localSub = offline?.localSubtitleUri(f.key, path)
-        MediaItem.SubtitleConfiguration.Builder(shifted?.get(path) ?: localSub ?: SmbUri.build(f.host, f.share, path))
+        // A local subtitle may disappear between filter and configuration; never fall back to NAS.
+        val source = shifted?.get(path) ?: localSub ?: if (localVideo != null) return@mapNotNull null
+            else SmbUri.build(f.host, f.share, path)
+        MediaItem.SubtitleConfiguration.Builder(source)
             .setMimeType(mime)
             .setId(SubtitleIdentity.sidecarId(path))
             .setLanguage(lang)

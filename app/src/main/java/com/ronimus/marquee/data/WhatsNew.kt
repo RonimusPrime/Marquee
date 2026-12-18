@@ -8,6 +8,11 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(187, listOf(
+            "If a confirmed external subtitle source fails, Marquee retries the same video at its current position without that source. The file, library record, saved selection and other subtitles are retained; Refresh subtitles retries skipped files.",
+            "Downloaded videos only use locally available subtitle copies, avoiding NAS reads for unavailable sidecars. Automatic subtitle checks no longer repeat for the same video within a playback session.",
+            "Negative subtitle timing rebuilds the source reliably; shifted files are written atomically, stale cues are cleared on seek/track change, and read-error retries preserve play/pause intent. Playback Doctor reports skipped subtitle sources.",
+        )),
         Entry(186, listOf(
             "Downloaded subtitles are added to the live player and its track menu as soon as their sources are available. No full library rescan or app restart is needed.",
             "Playback Options → Subtitles → Refresh subtitles checks only the current video's folder. Existing subtitle choices, delay/stretch and playback position are preserved; loading new tracks may briefly buffer.",

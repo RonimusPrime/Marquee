@@ -147,6 +147,11 @@ class SmbDataSource(private val pool: SmbPool) : BaseDataSource(/* isNetwork = *
     }
 }
 
+/** Retain the original (not resolved content-provider) URI when Media3 reports the failure. */
+internal class MediaReadException(val sourceUri: Uri, cause: IOException) : DataSourceException(
+    cause, (cause as? DataSourceException)?.reason ?: PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+)
+
 @OptIn(UnstableApi::class)
 private class RoutingDataSource(context: android.content.Context, private val fs: MediaFs) : DataSource {
     private val smb = SmbDataSource(fs.smb)
@@ -161,20 +166,30 @@ private class RoutingDataSource(context: android.content.Context, private val fs
 
     override fun open(dataSpec: DataSpec): Long {
         originalUri = dataSpec.uri
-        return when (dataSpec.uri.scheme) {
-            "smb" -> smb.also { active = it }.open(dataSpec)
-            "local" -> {
-                val p = SmbUri.parse(dataSpec.uri)
-                val content = try { fs.local.documentUri(p.share, p.path) } catch (e: Exception) {
-                    throw DataSourceException(e, PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND)
+        try {
+            return when (dataSpec.uri.scheme) {
+                "smb" -> smb.also { active = it }.open(dataSpec)
+                "local" -> {
+                    val p = SmbUri.parse(dataSpec.uri)
+                    val content = try { fs.local.documentUri(p.share, p.path) } catch (e: Exception) {
+                        throw DataSourceException(e, PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND)
+                    }
+                    other.also { active = it }.open(dataSpec.buildUpon().setUri(content).build())
                 }
-                other.also { active = it }.open(dataSpec.buildUpon().setUri(content).build())
+                else -> other.also { active = it }.open(dataSpec)
             }
-            else -> other.also { active = it }.open(dataSpec)
+        } catch (e: IOException) {
+            throw MediaReadException(dataSpec.uri, e)
         }
     }
 
-    override fun read(buffer: ByteArray, offset: Int, length: Int): Int = active!!.read(buffer, offset, length)
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        try {
+            return checkNotNull(active).read(buffer, offset, length)
+        } catch (e: IOException) {
+            throw (originalUri?.let { MediaReadException(it, e) } ?: e)
+        }
+    }
     override fun getUri(): Uri? = originalUri
     override fun getResponseHeaders(): Map<String, List<String>> = active?.responseHeaders ?: emptyMap()
     override fun close() {

@@ -1,6 +1,6 @@
 # Marquee 1.0 readiness
 
-Baseline: Build 185 (successful CI run 49970359111). Candidate: Build 186. The checklist applies to the candidate, not earlier builds.
+Baseline: Build 186 (successful CI run 50211942521). Candidate: Build 187. The checklist applies to the candidate, not earlier builds.
 
 ## Automated gates
 
@@ -36,6 +36,9 @@ Baseline: Build 185 (successful CI run 49970359111). Candidate: Build 186. The c
 
 - [ ] With a movie playing from the NAS, add matching subtitle files externally and use Options → Subtitles → Refresh subtitles. Confirm that all supported files appear without leaving playback, and that new tracks are individually selectable. Repeat with a manual OpenSubtitles download and an automatic download; confirm the track menu updates if already open.
 - [ ] Test download completion after switching episodes or selecting Off. Confirm no selection changes on the wrong episode, that saved files remain discoverable, and that Off remains in effect. Test paused playback, positive/negative delay and stretch, duplicate-language downloads, and an unreachable NAS. Verify saved Playback Doctor diagnostics report discovery status without logging subtitle content.
+
+- [ ] Use disposable movie fixtures with a missing or unreadable external subtitle, then a healthy second subtitle. Verify only the confirmed failing source is omitted, playback retries at the same position, and the library/files/saved track choice are unchanged. Test a true video IO failure: it must still present normal recovery rather than being misidentified as a subtitle failure. Verify the automatic recovery limit and explicit Refresh subtitles retry.
+- [ ] Play an offline downloaded video where associated NAS subtitles are absent locally and disconnect the network. Verify playback remains local; Refresh subtitles should only use local copies. Repeat negative delay, timing reset, rapid timing adjustments, seeking and paused NAS error retry. Confirm remaining subtitles and audio/video play correctly on the Shield.
 
 ## Signing continuity
 
