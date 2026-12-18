@@ -48,6 +48,8 @@ class SmbBrowser(private val host: String, private val credentials: SmbCredentia
         }
     }
 
+    fun testAuthentication() { session() }
+
     /**
      * Visible disk shares via the SRVSVC NetShareEnum RPC. Hidden/admin shares (ending in $) are
      * skipped. Some servers refuse share enumeration to guests; the caller falls back to typing.

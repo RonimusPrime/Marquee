@@ -8,6 +8,11 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(188, listOf(
+            "Settings → NAS connections → Manage NAS connections: add, test, reconnect, edit or remove saved NAS logins, including old addresses with no media folders.",
+            "Replace NAS address tests every linked folder on the new NAS before switching settings. Folder IDs, shares, paths, viewing history and collections are retained; passwords are not copied to another address.",
+            "Connection tests distinguish sign-in, share-listing and media-folder access. Reconnect clears cached SMB sessions; the folder picker cannot select a folder it failed to open.",
+        )),
         Entry(187, listOf(
             "If a confirmed external subtitle source fails, Marquee retries the same video at its current position without that source. The file, library record, saved selection and other subtitles are retained; Refresh subtitles retries skipped files.",
             "Downloaded videos only use locally available subtitle copies, avoiding NAS reads for unavailable sidecars. Automatic subtitle checks no longer repeat for the same video within a playback session.",

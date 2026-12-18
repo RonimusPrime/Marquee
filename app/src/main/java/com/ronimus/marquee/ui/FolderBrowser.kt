@@ -45,7 +45,8 @@ fun FolderBrowserDialog(
     onPick: (share: String, path: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val browser = remember(host, credentials) { SmbBrowser(host, credentials) }
+    var retry by remember { mutableStateOf(0) }
+    val browser = remember(host, credentials, retry) { SmbBrowser(host, credentials) }
     DisposableEffect(browser) { onDispose { Thread { browser.close() }.start() } }
 
     var share by remember { mutableStateOf(startShare) }
@@ -54,13 +55,15 @@ fun FolderBrowserDialog(
     var error by remember { mutableStateOf<String?>(null) }
     val first = remember { FocusRequester() }
 
-    LaunchedEffect(share, path) {
+    LaunchedEffect(share, path, retry) {
         entries = null
         error = null
         try {
             entries = withContext(Dispatchers.IO) {
                 if (share.isEmpty()) browser.listShares() else browser.listFolders(share, path)
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             error = if (share.isEmpty()) {
                 "Couldn't list the shares on $host (${e.message}). Some NAS units hide them from guests: enter a username, or type the share name instead."
@@ -77,6 +80,7 @@ fun FolderBrowserDialog(
     }
 
     fun goUp() {
+        entries = null; error = null
         when {
             path.isNotEmpty() -> path = path.substringBeforeLast('/', "")
             share.isNotEmpty() -> share = ""
@@ -89,12 +93,15 @@ fun FolderBrowserDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(location, color = TextDim, fontSize = 13.sp)
-                if (share.isNotEmpty()) {
+                if (share.isNotEmpty() && entries != null && error == null) {
                     ActionButton("Use this folder", null, { onPick(share, path) }, primary = true, modifier = Modifier.padding(vertical = 4.dp))
                 }
                 val list = entries
                 when {
-                    error != null -> Text(error!!, color = Color(0xFFFF8A80), fontSize = 13.sp)
+                    error != null -> {
+                        Text(error!!, color = Color(0xFFFF8A80), fontSize = 13.sp)
+                        ActionButton("Retry", null, { entries = null; error = null; retry++ })
+                    }
                     list == null -> CircularProgressIndicator(color = Accent, modifier = Modifier.padding(16.dp))
                     else -> LazyColumn(Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         if (share.isNotEmpty()) {
@@ -106,6 +113,7 @@ fun FolderBrowserDialog(
                         items(list, key = { it }) { name ->
                             val mod = if (name == list.first()) Modifier.focusRequester(first) else Modifier
                             BrowserRow((if (share.isEmpty()) "🖧  " else "📁  ") + name, mod) {
+                                entries = null; error = null
                                 if (share.isEmpty()) share = name else path = if (path.isEmpty()) name else "$path/$name"
                             }
                         }

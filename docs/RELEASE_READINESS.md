@@ -1,6 +1,6 @@
 # Marquee 1.0 readiness
 
-Baseline: Build 186 (successful CI run 50211942521). Candidate: Build 187. The checklist applies to the candidate, not earlier builds.
+Baseline: Build 187 (successful CI run 50349462279). Candidate: Build 188. The checklist applies to the candidate, not earlier builds.
 
 ## Automated gates
 
@@ -39,6 +39,9 @@ Baseline: Build 186 (successful CI run 50211942521). Candidate: Build 187. The c
 
 - [ ] Use disposable movie fixtures with a missing or unreadable external subtitle, then a healthy second subtitle. Verify only the confirmed failing source is omitted, playback retries at the same position, and the library/files/saved track choice are unchanged. Test a true video IO failure: it must still present normal recovery rather than being misidentified as a subtitle failure. Verify the automatic recovery limit and explicit Refresh subtitles retry.
 - [ ] Play an offline downloaded video where associated NAS subtitles are absent locally and disconnect the network. Verify playback remains local; Refresh subtitles should only use local copies. Repeat negative delay, timing reset, rapid timing adjustments, seeking and paused NAS error retry. Confirm remaining subtitles and audio/video play correctly on the Shield.
+
+- [ ] Upgrade from 187 with multiple SMB media folders (including movies and TV) and saved viewing history. Open Settings → NAS connections, confirm existing addresses appear, test login, reconnect and sign-in failure. Replace the old address after testing the new IP and credentials; verify all source IDs, media paths, playback, progress and collections. If one folder is inaccessible, Test & save must leave settings unchanged. Repeat when one media folder already points at the new address and ensure all affected folders are tested. Remove only the unused old connection; verify its password is forgotten and current folders/media files remain unchanged.
+- [ ] Test a NAS that permits direct SMB folder access but denies SRVSVC share enumeration. Confirm successful direct-folder checks and manual share-name entry. A failed folder listing must not allow selecting the inaccessible folder; retry and Up must work. Check actual Shield D-pad and touch navigation in the manager and dialogs.
 
 ## Signing continuity
 

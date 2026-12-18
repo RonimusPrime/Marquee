@@ -24,6 +24,7 @@ enum class FallbackMode(val label: String) { ASK("Ask"), AUTO("Switch to my exte
 @Serializable
 data class AppSettings(
     val sources: List<Source> = emptyList(),
+    val nasConnections: List<NasConnection> = emptyList(),
     val tmdbKey: String = "",
     val player: PlayerChoice = PlayerChoice.BUILT_IN,
     /** Package + label when [player] is APP. */
@@ -206,14 +207,24 @@ class SettingsStore(context: Context) {
 
     fun hasPassword(host: String, username: String): Boolean = secrets.get(secretKey(host, username)) != null
 
-    /** Credentials for a host come from the first source on that host that has a username. */
-    fun credentialsFor(host: String): SmbCredentials {
-        val src = current.sources.firstOrNull { it.host.equals(host, true) && it.username.isNotBlank() }
-            ?: return SmbCredentials.GUEST
-        return SmbCredentials(src.username, secrets.get(secretKey(src.host, src.username)).orEmpty(), src.domain)
+    fun nasConnections(): List<NasConnection> = NasConnections.visible(current, secrets.keys())
+
+    @Synchronized
+    fun removeNasConnection(host: String) {
+        update { NasConnections.remove(it, host) }
+        val prefix = "${NasConnections.key(host)}|"
+        secrets.removeMatching { it.startsWith(prefix) }
     }
 
-    private fun secretKey(host: String, username: String) = "${host.lowercase()}|${username.lowercase()}"
+    /** Explicit NAS logins or the legacy folder login for a host. */
+    fun credentialsFor(host: String): SmbCredentials {
+        val login = NasConnections.configured(current).firstOrNull { NasConnections.key(it.host) == NasConnections.key(host) }
+            ?: return SmbCredentials.GUEST
+        if (login.username.isBlank()) return SmbCredentials.GUEST
+        return SmbCredentials(login.username, password(login.host, login.username).orEmpty(), login.domain)
+    }
+
+    private fun secretKey(host: String, username: String) = "${NasConnections.key(host)}|${username.lowercase()}"
 
     companion object {
         private const val KEY = "app_settings_v2"
@@ -251,6 +262,17 @@ class SecretBox(private val prefs: android.content.SharedPreferences) {
         val blob = cipher.iv + ct
         prefs.edit().putString(name, Base64.encodeToString(blob, Base64.NO_WRAP)).apply()
         plain[name] = value
+    }
+
+    @Synchronized
+    fun keys(): Set<String> = prefs.all.keys.toSet()
+
+    @Synchronized
+    fun removeMatching(predicate: (String) -> Boolean) {
+        val names = prefs.all.keys.filter(predicate)
+        val editor = prefs.edit()
+        names.forEach { name -> editor.remove(name); plain.remove(name) }
+        editor.apply()
     }
 
     /** All stored secrets, decrypted; entries that can't be decrypted are skipped. */

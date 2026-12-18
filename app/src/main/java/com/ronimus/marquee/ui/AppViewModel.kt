@@ -8,6 +8,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ronimus.marquee.MarqueeApp
 import com.ronimus.marquee.data.AppSettings
+import com.ronimus.marquee.data.NasConnection
+import com.ronimus.marquee.data.NasConnections
+import com.ronimus.marquee.smb.SmbBrowser
 import com.ronimus.marquee.data.FallbackMode
 import com.ronimus.marquee.data.HomeTab
 import com.ronimus.marquee.data.Rows
@@ -2348,6 +2351,72 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun updateSettings(transform: (AppSettings) -> AppSettings) = c.settings.update(transform)
 
+    fun nasConnections(): List<NasConnection> = c.settings.nasConnections()
+
+    /** Test real media-folder access on a fresh session, not merely mDNS discovery. */
+    private suspend fun checkNas(login: NasConnection, credentials: SmbCredentials, folders: List<Source>): String =
+        withContext(Dispatchers.IO) {
+            SmbBrowser(login.host, credentials).use { browser ->
+                browser.testAuthentication()
+                if (folders.isEmpty()) {
+                    val shares = try {
+                        browser.listShares()
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (shares == null) "Connected, but share listing is not permitted. Enter a known share name when adding a media folder."
+                    else "Connected. ${shares.size} visible shares. Add a media folder to verify access."
+                } else {
+                    folders.distinctBy { it.share.lowercase() to it.path.lowercase() }.forEach { folder ->
+                        try {
+                            browser.listFolders(folder.share, folder.path)
+                        } catch (e: Exception) {
+                            throw IllegalStateException("Connected, but can't open ${folder.share}/${folder.path}. Check share names and folder permissions. ${e.message.orEmpty()}", e)
+                        }
+                    }
+                    "Connected. All ${folders.size} linked media folders are accessible."
+                }
+            }
+        }
+
+    suspend fun manageNas(old: NasConnection?, next: NasConnection, typedPassword: String, save: Boolean): String {
+        val snapshot = settings.value
+        NasConnections.validate(snapshot, old, next, nasConnections())
+        val affected = NasConnections.affected(snapshot, old, next)
+        val credentials = browserCredentials(next.host, next.username, typedPassword, next.domain)
+        val result = checkNas(next, credentials, affected)
+        if (save) {
+            // Refuse to apply an outdated test if sources changed while the network request ran.
+            check(settings.value.sources == snapshot.sources && settings.value.nasConnections == snapshot.nasConnections) {
+                "Connections changed during the test. Please reopen the manager and try again."
+            }
+            if (next.username.isNotBlank()) c.settings.setPassword(next.host, next.username, credentials.password)
+            c.settings.update { NasConnections.save(it, old, next) }
+            // Finish reconnect/rescan even if the manager is dismissed after settings are saved.
+            viewModelScope.launch(Dispatchers.IO) {
+                if (old != null && !old.host.equals(next.host, true)) c.smb.invalidate(old.host)
+                c.smb.invalidate(next.host)
+                rescan(waitForCurrent = true)
+            }
+        }
+        return result
+    }
+
+    suspend fun reconnectNas(login: NasConnection): String {
+        withContext(Dispatchers.IO) { c.smb.invalidate(login.host) }
+        val result = checkNas(login, browserCredentials(login.host, login.username, "", login.domain),
+            NasConnections.folders(settings.value, login.host))
+        rescan(waitForCurrent = true)
+        return result
+    }
+
+    suspend fun removeNas(login: NasConnection) {
+        c.settings.removeNasConnection(login.host)
+        withContext(Dispatchers.IO) { c.smb.invalidate(login.host) }
+    }
+
     fun saveSource(source: Source, password: String?) {
         if (password != null && source.username.isNotBlank()) c.settings.setPassword(source.host, source.username, password)
         // Same NAS, renamed share: carry watch progress over. Only when no other folder still uses the old name.
@@ -2357,13 +2426,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             c.userState.migrateShare(before.share, source.share)
             c.offline.migrateShare(before.share, source.share)
         }
-        c.settings.update { s ->
+        c.settings.update { original ->
+            val s = NasConnections.withRegistered(original)
             val others = s.sources.filterNot { it.id == source.id }
             val idx = s.sources.indexOfFirst { it.id == source.id }
-            s.copy(sources = if (idx < 0) others + source else others.toMutableList().apply { add(idx, source) })
+            val updated = s.copy(sources = if (idx < 0) others + source else others.toMutableList().apply { add(idx, source) })
+            if (source.type == SourceType.SMB) {
+                val login = NasConnection(source.host, source.username, source.domain)
+                NasConnections.save(updated, login, login)
+            } else updated
         }
-        c.smb.invalidate(source.host)
-        rescan()
+        viewModelScope.launch(Dispatchers.IO) {
+            if (before?.type == SourceType.SMB) c.smb.invalidate(before.host)
+            if (source.type == SourceType.SMB) c.smb.invalidate(source.host)
+            rescan(waitForCurrent = true)
+        }
     }
 
     // --- a NAS share that was renamed
@@ -2415,7 +2492,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun deleteSource(id: String) {
-        c.settings.update { s -> s.copy(sources = s.sources.filterNot { it.id == id }) }
+        c.settings.update { s -> NasConnections.withRegistered(s).copy(sources = s.sources.filterNot { it.id == id }) }
         rescan()
     }
 
@@ -2445,8 +2522,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun lastSmbSource(): Source? = settings.value.sources.lastOrNull { it.type == SourceType.SMB && it.host.isNotBlank() }
 
     /** Login already used for this host by another folder, if any. */
-    fun savedLoginFor(host: String): Source? =
-        settings.value.sources.firstOrNull { it.type == SourceType.SMB && it.host.equals(host.trim(), true) && it.username.isNotBlank() }
+    fun savedLoginFor(host: String): NasConnection? =
+        NasConnections.configured(settings.value).firstOrNull { NasConnections.key(it.host) == NasConnections.key(host) }
 
     /** Credentials for the folder picker: what's typed, else the saved password for that host/user. */
     fun browserCredentials(host: String, user: String, typedPassword: String, domain: String): SmbCredentials =

@@ -63,6 +63,7 @@ import java.util.UUID
 
 private sealed interface SettingsDialog {
     data class EditSource(val source: Source?) : SettingsDialog
+    data object NasConnections : SettingsDialog
     data object TmdbKey : SettingsDialog
     data object OmdbKey : SettingsDialog
     data object DefaultPlayer : SettingsDialog
@@ -142,6 +143,9 @@ fun SettingsScreen(vm: AppViewModel) {
             lastSectionIndex = index
             section = name
         }) {
+
+        section("NAS connections")
+        item { SettingRow("Manage NAS connections", "Add, test, reconnect, replace or remove stored NAS logins") { dialog = SettingsDialog.NasConnections } }
 
         section("Media folders")
         settings.sources.forEachIndexed { i, src ->
@@ -693,6 +697,7 @@ fun SettingsScreen(vm: AppViewModel) {
     }
 
     when (val d = dialog) {
+        SettingsDialog.NasConnections -> NasConnectionsDialog(vm) { dialog = null }
         is SettingsDialog.EditSource -> SourceDialog(vm, d.source) { dialog = null }
         SettingsDialog.TmdbKey -> TextDialog("TMDB API key", "Free from themoviedb.org → Settings → API. A v3 key or a v4 read token both work.", settings.tmdbKey) { v ->
             if (v != null) { vm.updateSettings { it.copy(tmdbKey = v.trim()) }; vm.rescan() }
@@ -822,13 +827,14 @@ private fun SourceDialog(vm: AppViewModel, existing: Source?, onClose: () -> Uni
     val context = LocalContext.current
     // A new folder starts from the last NAS connection so its login is reused, not re-asked.
     val template = remember { existing ?: vm.lastSmbSource() }
-    var host by remember { mutableStateOf(template?.host ?: "") }
+    val registered = remember { if (template == null) vm.nasConnections().firstOrNull { vm.savedLoginFor(it.host) != null } else vm.savedLoginFor(template.host) }
+    var host by remember { mutableStateOf(template?.host ?: registered?.host.orEmpty()) }
     var share by remember { mutableStateOf(existing?.share ?: "") }
     var path by remember { mutableStateOf(existing?.path ?: "") }
     var kind by remember { mutableStateOf(existing?.kind ?: SourceKind.MOVIES) }
-    var user by remember { mutableStateOf(template?.username ?: "") }
+    var user by remember { mutableStateOf(registered?.username ?: template?.username.orEmpty()) }
     var password by remember { mutableStateOf("") }
-    var domain by remember { mutableStateOf(template?.domain ?: "") }
+    var domain by remember { mutableStateOf(registered?.domain ?: template?.domain.orEmpty()) }
     var discovering by remember { mutableStateOf(false) }
     var browsing by remember { mutableStateOf(false) }
     var type by remember { mutableStateOf(existing?.type ?: SourceType.SMB) }
@@ -840,7 +846,8 @@ private fun SourceDialog(vm: AppViewModel, existing: Source?, onClose: () -> Uni
     // Re-evaluated as host/user change: typing a host you already use picks up its saved login.
     val hadPassword = remember(host, user) { user.isNotBlank() && vm.hasPassword(host, user) }
     LaunchedEffect(host) {
-        if (existing == null && user.isBlank()) vm.savedLoginFor(host)?.let { user = it.username; domain = it.domain }
+        password = ""
+        vm.savedLoginFor(host)?.let { user = it.username; domain = it.domain }
     }
 
     // "\\nas\share\Movies" pasted from Windows fills all three fields.
@@ -879,10 +886,16 @@ private fun SourceDialog(vm: AppViewModel, existing: Source?, onClose: () -> Uni
                     if (found.isEmpty()) Text("Searching… (NAS units that advertise SMB over Bonjour/mDNS appear here)", color = TextDim, fontSize = 13.sp)
                     found.forEach { nas -> ActionButton("${nas.name} — ${nas.host}", null, { host = nas.host; discovering = false }) }
                 }
-                OutlinedTextField(user, { user = it.trim() }, label = { Text("Username (blank for guest)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                if (existing == null) vm.nasConnections().filter { !it.host.equals(host, true) }.forEach { login ->
+                    ActionButton("Use saved NAS: ${login.host}", null, { host = login.host; user = login.username; domain = login.domain; password = "" })
+                }
+                OutlinedTextField(user, { user = it.trim(); password = "" }, label = { Text("Username (blank for guest)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(password, { password = it }, label = { Text(if (hadPassword) "Password (saved — leave blank to keep)" else "Password") },
                     singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+                if (user.isNotBlank() && !hadPassword && password.isEmpty()) Text("Enter the password for this NAS address. Saved passwords from another address are not reused.", color = TextDim, fontSize = 12.sp)
+                if (vm.savedLoginFor(host) != null) Text("This login is shared by all media folders on this NAS.", color = TextDim, fontSize = 12.sp)
+                if (existing != null && !existing.host.equals(host, true)) Text("To move every media folder to a new address, use Settings → NAS connections → Replace NAS address.", color = TextDim, fontSize = 12.sp)
                 OutlinedTextField(domain, { domain = it.trim() }, label = { Text("Domain/workgroup (usually blank)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 ActionButton(
                     if (share.isEmpty()) "Browse the NAS for the folder…" else "Browse… (${share}${if (path.isEmpty()) "" else "/$path"})",
@@ -898,7 +911,7 @@ private fun SourceDialog(vm: AppViewModel, existing: Source?, onClose: () -> Uni
             }
         },
         confirmButton = {
-            TextButton(enabled = if (type == SourceType.LOCAL) treeUri.isNotBlank() else host.isNotBlank() && share.isNotBlank(), onClick = {
+            TextButton(enabled = if (type == SourceType.LOCAL) treeUri.isNotBlank() else com.ronimus.marquee.data.NasConnections.validHost(host) && share.isNotBlank() && '|' !in user && (user.isBlank() || hadPassword || password.isNotEmpty()), onClick = {
                 if (type == SourceType.LOCAL) {
                     vm.saveSource(Source(sourceId, "local", sourceId, "", kind, type = SourceType.LOCAL, treeUri = treeUri, displayName = folderName), null)
                 } else {
@@ -1072,6 +1085,7 @@ private val AUDIO_LANGS = listOf(
 
 /** What each section holds, for the list Settings opens on. */
 private val SECTION_HINTS = mapOf(
+    "NAS connections" to "Saved NAS logins, connection tests and IP address changes",
     "Media folders" to "NAS shares and local folders Marquee reads",
     "Profiles" to "Who's watching, kids profiles, parental PIN",
     "Phones and tablets" to "Controlling this TV from a tablet",
