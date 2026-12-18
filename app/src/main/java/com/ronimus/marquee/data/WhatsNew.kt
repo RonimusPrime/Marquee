@@ -8,6 +8,11 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(186, listOf(
+            "Downloaded subtitles are added to the live player and its track menu as soon as their sources are available. No full library rescan or app restart is needed.",
+            "Playback Options → Subtitles → Refresh subtitles checks only the current video's folder. Existing subtitle choices, delay/stretch and playback position are preserved; loading new tracks may briefly buffer.",
+            "Subtitle refresh and track discovery status are included in Playback Doctor reports. Numbered subtitle files now retain their language, and downloads cannot overwrite another download's library record.",
+        )),
         Entry(185, listOf(
             "Selecting a TV season now opens its episode list. On Android TV, pressing OK moves focus to the first episode; moving across posters alone does not switch seasons.",
             "Season posters and labels are selectable, and the episode header identifies the selected season. Season actions follow the same selection.",

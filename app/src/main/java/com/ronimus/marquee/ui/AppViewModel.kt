@@ -293,6 +293,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         c.library.addSubtitle(fileKey, result.language, bytes)
     }
 
+    suspend fun refreshSubtitles(fileKey: String): List<String> = c.library.refreshSubtitles(fileKey)
+
     fun hasGithubToken() = c.settings.githubToken.isNotBlank()
 
     fun setGithubToken(token: String) {
@@ -1728,7 +1730,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     if (f.host == com.ronimus.marquee.smb.LocalFs.HOST) continue
                     if ((tried[f.key] ?: 0L) > now - 30 * 86_400_000L) continue
                     val ext = f.fileName.substringAfterLast('.').lowercase()
-                    val sideLangs = f.subtitles.map { it.substringBeforeLast('.').substringAfterLast('.') }
+                    val sideLangs = com.ronimus.marquee.data.SubtitleDiscovery.playable(f.subtitles).map { com.ronimus.marquee.data.SubtitleDiscovery.language(f.fileName, it) }
                     val lang = if (ext == "mkv" || ext == "webm") {
                         val t = cache[f.key]?.takeIf { it.size == f.size } ?: readTracks(f)?.let { tr ->
                             CachedTracks(f.size, tr.filter { it.isAudio }.map { "${it.language}:${it.channels}:${it.codec}" },

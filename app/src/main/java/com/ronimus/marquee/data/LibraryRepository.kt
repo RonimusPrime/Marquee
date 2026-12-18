@@ -653,34 +653,73 @@ class LibraryRepository(
         updated
     }
 
-    /**
-     * Saves a downloaded subtitle next to the video ("Movie.en.srt", or "Movie.en.2.srt" if taken)
-     * and records it on the file. Returns the new subtitle's path within the share.
-     */
-    suspend fun addSubtitle(fileKey: String, language: String, bytes: ByteArray): String = withContext(Dispatchers.IO) {
+    private fun Library.video(fileKey: String): VideoFile? =
+        movies.firstNotNullOfOrNull { m -> m.allFiles.firstOrNull { it.key == fileKey } }
+            ?: shows.firstNotNullOfOrNull { s -> s.episodes.firstOrNull { it.file.key == fileKey }?.file }
+
+    /** Only changes subtitle paths on the exact video; keep other edits, editions and episodes. */
+    @Synchronized
+    private fun publishSubtitlePaths(file: VideoFile, paths: List<String>): List<String> {
         val lib = _library.value
-        val file = lib.movies.firstNotNullOfOrNull { m -> m.allFiles.firstOrNull { it.key == fileKey } }
-            ?: lib.shows.flatMap { it.episodes }.firstOrNull { it.file.key == fileKey }?.file
-            ?: throw IllegalStateException("Video no longer in the library")
-        fs.requireNas(file.host, "Saving downloaded subtitles")
-        val stem = file.path.substringBeforeLast('.')
-        val lang = language.lowercase().filter { it.isLetter() }.take(3).ifEmpty { "und" }
-        var path = "$stem.$lang.srt"
-        var n = 2
-        while (pool.exists(file.host, file.share, path)) path = "$stem.$lang.${n++}.srt"
-        pool.writeAtomically(file.host, file.share, path, bytes)
-        val updatedFile = file.copy(subtitles = file.subtitles + path)
-        publish(lib.copy(
-            movies = lib.movies.map { m ->
-                when {
-                    m.file.key == fileKey -> m.copy(file = updatedFile)
-                    m.versions.any { it.key == fileKey } -> m.copy(versions = m.versions.map { if (it.key == fileKey) updatedFile else it })
-                    else -> m
-                }
-            },
-            shows = lib.shows.map { s -> s.copy(episodes = s.episodes.map { e -> if (e.file.key == fileKey) e.copy(file = updatedFile) else e }) },
-        ))
-        path
+        val latest = lib.video(file.key)?.takeIf { it.host == file.host && it.share == file.share && it.path == file.path }
+            ?: throw IllegalStateException("Video changed while refreshing subtitles")
+        if (latest.subtitles == paths) return paths
+        val updated = latest.copy(subtitles = paths)
+        fun movie(m: Movie): Movie = when {
+            m.file.key == file.key -> m.copy(file = updated)
+            m.versions.any { it.key == file.key } -> m.copy(versions = m.versions.map { if (it.key == file.key) updated else it })
+            else -> m
+        }
+        fun show(s: Show): Show = if (s.episodes.any { it.file.key == file.key })
+            s.copy(episodes = s.episodes.map { if (it.file.key == file.key) it.copy(file = updated) else it }) else s
+        // Renames are overlaid by publish(); keep their copies current too.
+        remaps.replaceAll { _, r -> r.copy(movie = movie(r.movie)) }
+        showRemaps.replaceAll { _, r -> r.copy(show = show(r.show)) }
+        publish(lib.copy(movies = lib.movies.map(::movie), shows = lib.shows.map(::show)))
+        // The next incremental scan must not reintroduce the pre-download subtitle list.
+        sourceCache.entries.forEach { entry ->
+            if (entry.key.id == file.sourceId) entry.setValue(entry.value.map { (src, f) ->
+                src to if (f.key == file.key) f.copy(subtitles = paths) else f
+            })
+        }
+        return paths
+    }
+
+    /** Re-read only this video's folder, not metadata or the rest of the library. A failed listing
+     * leaves the previous record intact. Serialize with scans and other subtitle writes. */
+    suspend fun refreshSubtitles(fileKey: String): List<String> = withContext(Dispatchers.IO) {
+        scanLock.withLock {
+            val file = _library.value.video(fileKey) ?: error("Video no longer in the library")
+            val dir = file.path.substringBeforeLast('/', "")
+            val entries = fs.list(file.host, file.share, dir)
+            val nested = if (SubtitleDiscovery.isSingleVideo(entries)) entries
+                .filter { it.isDirectory && it.name.lowercase() in SubtitleDiscovery.directories }
+                .flatMap { folder ->
+                    val path = if (dir.isEmpty()) folder.name else "$dir/${folder.name}"
+                    fs.list(file.host, file.share, path)
+                        .filter { !it.isDirectory && FilenameParser.isSubtitle(it.name) }
+                        .map { "${folder.name}/${it.name}" }
+                } else emptyList()
+            publishSubtitlePaths(file, SubtitleDiscovery.paths(file.path, entries, nested))
+        }
+    }
+
+    /** Saves a downloaded subtitle next to the video and publishes the exact new path. */
+    suspend fun addSubtitle(fileKey: String, language: String, bytes: ByteArray): String = withContext(Dispatchers.IO) {
+        scanLock.withLock {
+            val file = _library.value.video(fileKey) ?: error("Video no longer in the library")
+            fs.requireNas(file.host, "Saving downloaded subtitles")
+            require(bytes.isNotEmpty()) { "Downloaded subtitle is empty" }
+            val stem = file.path.substringBeforeLast('.')
+            val lang = language.lowercase().filter { it.isLetter() }.take(3).ifEmpty { "und" }
+            var path = "$stem.$lang.srt"
+            var n = 2
+            while (pool.exists(file.host, file.share, path)) path = "$stem.$lang.${n++}.srt"
+            pool.writeAtomically(file.host, file.share, path, bytes)
+            val latest = _library.value.video(fileKey) ?: error("Video no longer in the library")
+            publishSubtitlePaths(file, (latest.subtitles + path).distinct())
+            path
+        }
     }
 
     /** Width × height of a NAS image from its first 64 KB, or null if it can't be read. */
@@ -1471,7 +1510,7 @@ class LibraryRepository(
         private const val MAX_DEPTH = 6
         const val RENAME_LOG = ".marquee/rename-log.txt"
         private val RESOLUTIONS = setOf("4K", "1080p", "720p", "480p")
-        val SUBS_DIRS = setOf("subs", "subtitles", "sub")
+        val SUBS_DIRS = SubtitleDiscovery.directories
         /** "-logo", "-poster", "-fanart"… at the end of an artwork file's name. */
         private val ART_SUFFIX = Regex("""(?i)-(logo|clearlogo|poster|fanart|backdrop|banner|thumb|landscape|clearart|disc|discart)$""")
         private fun isStrayArtName(name: String): Boolean {

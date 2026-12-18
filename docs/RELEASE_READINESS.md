@@ -1,6 +1,6 @@
 # Marquee 1.0 readiness
 
-Baseline: Build 184 (successful CI run 49957911998). Candidate: Build 185. The checklist applies to the candidate, not earlier builds.
+Baseline: Build 185 (successful CI run 49970359111). Candidate: Build 186. The checklist applies to the candidate, not earlier builds.
 
 ## Automated gates
 
@@ -33,6 +33,9 @@ Baseline: Build 184 (successful CI run 49957911998). Candidate: Build 185. The c
 
 - [ ] On Shield reproduce rapid seek scrubbing, decoder refusal, stalled NAS reads, seek cancellation, and navigation away during preview decoding. Verify playback remains available and failed previews do not crash the app; repeat one-off backdrop capture after a failed frame.
 - [ ] Save two playback diagnostics and a crash report to the NAS; verify distinct Windows-safe filenames with UTC timestamps and correct recorded crash time where available.
+
+- [ ] With a movie playing from the NAS, add matching subtitle files externally and use Options → Subtitles → Refresh subtitles. Confirm that all supported files appear without leaving playback, and that new tracks are individually selectable. Repeat with a manual OpenSubtitles download and an automatic download; confirm the track menu updates if already open.
+- [ ] Test download completion after switching episodes or selecting Off. Confirm no selection changes on the wrong episode, that saved files remain discoverable, and that Off remains in effect. Test paused playback, positive/negative delay and stretch, duplicate-language downloads, and an unreachable NAS. Verify saved Playback Doctor diagnostics report discovery status without logging subtitle content.
 
 ## Signing continuity
 
