@@ -48,7 +48,9 @@ class LocalFs(private val context: Context, private val treeUriFor: (sourceId: S
             DocumentsContract.Document.COLUMN_LAST_MODIFIED,
         )
         val out = mutableListOf<Child>()
-        resolver.query(uri, cols, null, null, null)?.use { c ->
+        val cursor = resolver.query(uri, cols, null, null, null)
+            ?: throw FileNotFoundException("Device folder could not be listed")
+        cursor.use { c ->
             while (c.moveToNext()) {
                 out += Child(
                     id = c.getString(0), name = c.getString(1) ?: continue,

@@ -758,7 +758,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val down = probeNas(hosts)
                 // Also check the current settings, in case a host edit raced the last probe result.
                 if (nasHosts(settings.value) != hosts) return@collectLatest
+                val recovered = _nasDown.value.filter { old -> down.none { it.equals(old, true) } }
                 _nasDown.value = down
+                // Repair a partial scan promptly when a NAS wakes up, but honor the normal
+                // playback-aware debounce rather than starting a scan during a movie.
+                settings.value.sources.filter { src -> src.type == SourceType.SMB &&
+                    recovered.any { it.equals(src.host, true) } }.forEach { c.rescanSoon(it.id) }
                 kotlinx.coroutines.withTimeoutOrNull(if (down.isEmpty()) 60_000L else 10_000L) { nasRecheck.receive() }
             }
         }
@@ -2525,7 +2530,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun deleteSource(id: String) {
         c.settings.update { s -> NasConnections.withRegistered(s).copy(sources = s.sources.filterNot { it.id == id }) }
-        rescan()
+        rescan(waitForCurrent = true)
     }
 
     // --- device folder picker (Storage Access Framework)

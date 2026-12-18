@@ -66,7 +66,7 @@ class AppContainer(app: Application) {
                         }
                     } ?: continue
                     try {
-                        library.scan(batch.takeIf { it.isNotEmpty() })
+                        library.scan(batch.takeIf { it.isNotEmpty() }, waitForCurrent = true)
                         userState.syncNow()
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e

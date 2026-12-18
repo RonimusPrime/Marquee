@@ -1,6 +1,6 @@
 # Marquee 1.0 readiness
 
-Baseline: Build 189 (successful CI run 50369322653). Candidate: Build 190. The checklist applies to the candidate, not earlier builds.
+Baseline: Build 190 (CI run 50371454691; APK published after all automated validation gates passed). Candidate: Build 191. The checklist applies to the candidate, not earlier builds.
 
 ## Automated gates
 
@@ -50,6 +50,10 @@ Baseline: Build 189 (successful CI run 50369322653). Candidate: Build 190. The c
 - [ ] With two NAS units, take one offline during a media scan, then browse, start playback, seek and read artwork on the healthy NAS. Confirm connection establishment and session recovery on one host do not block the other host's cache. Real hardware/network timing still requires measurement.
 - [ ] Disconnect and reconnect a NAS while video, optional subtitles, artwork and a background scan have outstanding reads. Verify a late error from the old generation cannot invalidate the replacement, and actual interruption still supports normal recovery. Test internal player, external streaming and offline download reads. Explicit user reconnect and credential changes intentionally retire the currently cached session; resume using the normal retry flow.
 - [ ] Change an unreachable NAS address while the reachability banner is present. Verify obsolete addresses disappear and the correct host status returns; repeat with several hosts and an explicit reconnect. Port 445 reachability is not proof of authentication or share access.
+
+- [ ] Scan a disposable NAS fixture with accessible sibling directories, one inaccessible child folder, and a newly added title. Verify other accessible media refreshes (including confirmed deletions), earlier files from the inaccessible subtree are retained, and a later complete scan reconciles the subtree. Repeat with multiple sources, USB provider failure, denied subtitle/extras subfolders and an interrupted transport. Incomplete source data must not be cached as complete; automatic .nfo writes wait until complete.
+- [ ] Replace a NAS address or remove a media folder while a deep scan or metadata refresh is in progress. Verify the scan restarts with current definitions, retained files on a partially reachable replacement NAS use its new address and the same history keys, and old removed folders are absent after the resulting scan. Never treat inaccessible folders as confirmed media deletion.
+- [ ] Take a NAS offline, verify the library is retained, then restore it while watching a movie. Confirm the reachability recovery schedules a debounced rescan after playback, the previous complete-scan timestamp is retained while coverage is partial, and the subsequent complete scan updates it. Physical NAS/provider behavior still requires acceptance.
 
 ## Signing continuity
 

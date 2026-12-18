@@ -8,6 +8,11 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(191, listOf(
+            "Partial scans keep earlier titles in unreadable folders while continuing to discover and refresh accessible siblings. A failed NAS transport stops that root's walk, but preserves files already found and previous entries.",
+            "Unreadable subtitle and extras folders keep their previous file references. Incomplete sources are not reused as complete scan results, and automatic .nfo writes wait for a complete scan.",
+            "Changing or removing media folders during a scan restarts with the current definitions. Retained files follow replaced NAS addresses without changing their viewing-history keys; a NAS returning online schedules a playback-aware rescan.",
+        )),
         Entry(190, listOf(
             "SMB connections and recovery locks are now isolated per NAS address. An unreachable NAS no longer holds the connection-cache lock for healthy NAS units.",
             "Playback, external streaming, artwork and other read handles track the exact SMB session generation they used. Multiple late errors from an old connection cannot reset a newer session.",

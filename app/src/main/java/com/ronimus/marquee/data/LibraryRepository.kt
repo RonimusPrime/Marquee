@@ -61,6 +61,7 @@ class LibraryRepository(
     private val _scan = MutableStateFlow<ScanState>(ScanState.Idle)
     val scan: StateFlow<ScanState> = _scan.asStateFlow()
     private val scanLock = Mutex()
+    private class SourcesChangedDuringScan : Exception("Media folders changed during scan")
     // Only successful source walks from this process are eligible for reuse.
     private val sourceCache = HashMap<Source, List<Pair<Source, VideoFile>>>()
 
@@ -101,7 +102,19 @@ class LibraryRepository(
             if (!scanLock.tryLock()) return@withContext
         } else scanLock.lock()
         try {
-            runScan(changedSourceIds)
+            var requested = changedSourceIds
+            while (true) {
+                coroutineContext.ensureActive()
+                try {
+                    runScan(requested)
+                    break
+                } catch (_: SourcesChangedDuringScan) {
+                    // A replacement/removal during an active scan must not leave the old library
+                    // as the final result. Restart with a fresh full snapshot under this scan lock.
+                    requested = null
+                    progress(ScanState.Scanning("Media folders changed — restarting scan", 0))
+                }
+            }
         } catch (e: CancellationException) {
             _scan.value = ScanState.Done(listOf("Scan cancelled"))
             throw e
@@ -150,42 +163,60 @@ class LibraryRepository(
     }
 
     private suspend fun runScan(changedSourceIds: Set<String>?) {
+        val sources = settings.current.sources
+        fun requireCurrentSources() {
+            if (settings.current.sources != sources) throw SourcesChangedDuringScan()
+        }
         pullNasMatches()
+        requireCurrentSources()
         synchronized(nfoCache) { nfoCache.clear() }
         val scanStartedMs = System.currentTimeMillis()
-        val sources = settings.current.sources
         sourceCache.keys.retainAll(sources.toSet())
         val incremental = changedSourceIds != null && !settings.current.writeNfo && remaps.isEmpty() && showRemaps.isEmpty() && deletedKeys.isEmpty()
         if (!incremental) sourceCache.clear()
         val warnings = mutableListOf<String>()
         val files = mutableListOf<Pair<Source, VideoFile>>()
         val missing = mutableListOf<Source>()
-        val failedSourceIds = mutableSetOf<String>()
+        val coverage = ScanCoverage()
+        var skippedWarnings = 0
+        fun reportGap(src: Source, path: String, e: Exception) {
+            coverage.mark(src, path)
+            val location = "${src.host}/${src.share}/$path"
+            Log.w(TAG, "scan listing failed for $location", e)
+            if (warnings.size < 20) warnings += "$location: ${e.message ?: e.javaClass.simpleName}"
+            else skippedWarnings++
+        }
         for (src in sources) {
             coroutineContext.ensureActive()
+            requireCurrentSources()
             val cached = if (incremental && src.id !in changedSourceIds.orEmpty()) sourceCache[src] else null
             if (cached != null) { files.addAll(cached); continue }
             sourceCache.remove(src)
             progress(ScanState.Scanning("Reading ${src.label}", files.size))
+            val scanned = mutableListOf<Pair<Source, VideoFile>>()
             try {
-                val scanned = mutableListOf<Pair<Source, VideoFile>>()
-                walk(src, src.path.trim('/'), 0, scanned)
-                sourceCache[src] = scanned.toList()
-                files.addAll(scanned)
+                walk(src, src.path.trim('/'), 0, scanned, guard = ::requireCurrentSources, onGap = { path, e -> reportGap(src, path, e) })
+                if (coverage.complete(src)) sourceCache[src] = scanned.toList()
+            } catch (e: SourcesChangedDuringScan) {
+                throw e
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                failedSourceIds += src.id
-                Log.w(TAG, "scan failed for ${src.label}", e)
-                warnings += "${src.label}: ${e.message}"
+                // Stop walking a failed transport instead of timing out on every remaining
+                // folder. Keep discovered files and retain earlier entries across the root.
+                reportGap(src, src.path.trim('/'), e)
                 if (generateSequence<Throwable>(e) { it.cause }.any { it is com.ronimus.marquee.smb.ShareMissingException }) missing += src
             }
+            files.addAll(scanned)
         }
+        requireCurrentSources()
         _missingShares.value = missing
+        if (skippedWarnings > 0) warnings += "$skippedWarnings additional unreadable folders."
+        if (coverage.incomplete) warnings += "Partial scan: previous media in unreadable folders was retained. Accessible folders were refreshed."
 
         val previous = _library.value
         var lib = try {
-            assemble(files, previous, failedSourceIds)
+            assemble(files, previous, coverage)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -193,20 +224,29 @@ class LibraryRepository(
             _scan.value = ScanState.Done(warnings + "Couldn't build the library: ${e.message}")
             return
         }
+        requireCurrentSources()
         publish(lib)
-        recordSeen(lib, complete = failedSourceIds.isEmpty())
+        requireCurrentSources()
+        recordSeen(lib, complete = !coverage.incomplete)
 
         val key = settings.current.tmdbKey.trim()
         if (key.isEmpty()) {
             warnings += "No TMDB key: posters and descriptions are off (Settings → TMDB)."
         } else {
-            lib = mergeSameFilm(enrich(lib, Tmdb(http, key), warnings))
+            lib = mergeSameFilm(enrich(lib, Tmdb(http, key), warnings, ::requireCurrentSources, coverage))
+            requireCurrentSources()
             publish(lib)
         }
-        if (settings.current.writeNfo && key.isNotEmpty()) {
-            val r = writeNfos(lib = _library.value) { done, total -> progress(ScanState.Scanning("Saving matches to .nfo", done, total)) }
+        if (settings.current.writeNfo && key.isNotEmpty() && !coverage.incomplete) {
+            val r = writeNfos(lib = _library.value) { done, total ->
+                requireCurrentSources()
+                progress(ScanState.Scanning("Saving matches to .nfo", done, total))
+            }
             if (r.failed.isNotEmpty()) warnings += "Couldn't write ${r.failed.size} .nfo file(s): ${r.failed.first()}"
+        } else if (settings.current.writeNfo && coverage.incomplete) {
+            warnings += "Automatic .nfo writes postponed until a complete scan."
         }
+        requireCurrentSources()
         // This scan listed the folders after any earlier rename, so those remaps are now in the data.
         val hadStale = remaps.values.any { it.atMs < scanStartedMs } || showRemaps.values.any { it.atMs < scanStartedMs } || deletedKeys.values.any { it < scanStartedMs }
         remaps.entries.removeIf { it.value.atMs < scanStartedMs }
@@ -217,6 +257,7 @@ class LibraryRepository(
         // .nfo paths written while it ran.
         if (hadStale) {
             val nfoByKey = _library.value.let { cur -> cur.movies.associate { it.file.key to it.file.nfo } + cur.shows.flatMap { s -> s.episodes.map { it.file.key to it.file.nfo } } }
+            requireCurrentSources()
             publish(lib.copy(
                 movies = lib.movies.map { m -> if (m.file.nfo != null) m else m.copy(file = m.file.copy(nfo = nfoByKey[m.file.key])) },
                 shows = lib.shows.map { s -> s.copy(episodes = s.episodes.map { e -> if (e.file.nfo != null) e else e.copy(file = e.file.copy(nfo = nfoByKey[e.file.key])) }) },
@@ -299,10 +340,36 @@ class LibraryRepository(
         depth: Int,
         out: MutableList<Pair<Source, VideoFile>>,
         inherited: Art = Art(null, null),
+        guard: () -> Unit,
+        onGap: (String, Exception) -> Unit,
     ) {
         coroutineContext.ensureActive()
+        guard()
         if (depth > MAX_DEPTH) return
-        val entries = fs.list(src.host, src.share, dir)
+        fun sourceWide(e: Exception): Boolean = generateSequence<Throwable>(e) { it.cause }.take(16).any {
+            it is com.ronimus.marquee.smb.ShareMissingException ||
+                (it is com.ronimus.marquee.smb.SmbAccessException && it.message?.startsWith("Sign-in") == true)
+        } || com.ronimus.marquee.smb.NasRetry.shouldReconnect(e)
+        val entries = try {
+            fs.list(src.host, src.share, dir)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (depth == 0 || sourceWide(e)) throw e
+            onGap(dir, e)
+            return
+        }
+        guard()
+        fun optionalListing(path: String): List<com.ronimus.marquee.smb.SmbEntry> {
+            guard()
+            return try { fs.list(src.host, src.share, path) }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                if (sourceWide(e)) throw e
+                onGap(path, e)
+                emptyList()
+            }
+        }
         val files = entries.filter { !it.isDirectory }
         val subtitleNames = files.filter { FilenameParser.isSubtitle(it.name) }.map { it.name }
         // Release folders often keep subtitles in "Subs/" (English.srt, 2_English.srt). They belong to
@@ -315,7 +382,7 @@ class LibraryRepository(
         val subtitleOwners = subtitleNames.associateWith { SubtitleIdentity.owner(it, videoStems) }
         val looseSubs = if (!singleVideo) emptyList() else subtitleNames.filter { subtitleOwners[it] == null }
         val folderSubs = if (!singleVideo) emptyList() else looseSubs + subsDirs.flatMap { d ->
-            runCatching { fs.list(src.host, src.share, if (dir.isEmpty()) d.name else "$dir/${d.name}") }.getOrDefault(emptyList())
+            optionalListing(if (dir.isEmpty()) d.name else "$dir/${d.name}")
                 .filter { !it.isDirectory && FilenameParser.isSubtitle(it.name) }.map { "${d.name}/${it.name}" }
         }
         val images = files.filter { it.name.substringAfterLast('.').lowercase() in IMAGE_EXTENSIONS }
@@ -334,7 +401,7 @@ class LibraryRepository(
         val dirExtras: List<String> = if (dir.isEmpty() || (!isTv && !singleVideo)) emptyList() else
             entries.filter { it.isDirectory && it.name.lowercase() in EXTRAS_DIRS && !it.name.lowercase().startsWith("sample") }
                 .flatMap { d ->
-                    runCatching { fs.list(src.host, src.share, rel(d.name)) }.getOrDefault(emptyList())
+                    optionalListing(rel(d.name))
                         .filter { !it.isDirectory && FilenameParser.isVideo(it.name) }
                         .sortedBy { it.name.lowercase() }
                         .map { "${rel(d.name)}/${it.name}" }
@@ -348,7 +415,7 @@ class LibraryRepository(
             if (e.name.startsWith('.') || e.name.startsWith('@') || e.name.startsWith('#') || e.name.equals("\$RECYCLE.BIN", true)) continue
             val path = if (dir.isEmpty()) e.name else "$dir/${e.name}"
             if (e.isDirectory) {
-                if (e.name.lowercase() !in EXTRAS_DIRS && e.name.lowercase() !in SUBS_DIRS) walk(src, path, depth + 1, out, forChildren)
+                if (e.name.lowercase() !in EXTRAS_DIRS && e.name.lowercase() !in SUBS_DIRS) walk(src, path, depth + 1, out, forChildren, guard, onGap)
                 continue
             }
             if (!FilenameParser.isVideo(e.name) || FilenameParser.isExtraFile(e.name)) continue
@@ -382,15 +449,26 @@ class LibraryRepository(
      * Builds titles from files. Files from a source that failed to scan this time are carried over
      * from [previous] so an offline NAS doesn't empty the library.
      */
-    private fun assemble(files: List<Pair<Source, VideoFile>>, previous: Library, failedSourceIds: Set<String>): Library {
+    private fun assemble(files: List<Pair<Source, VideoFile>>, previous: Library, coverage: ScanCoverage): Library {
         val prevMeta = previous.titles.associate { it.id to it.meta }
         val prevEpisodes = previous.shows.flatMap { it.episodes }.associateBy { it.file.key }
+        val prevFiles: Map<Pair<String, String>, VideoFile> = if (coverage.incomplete) (previous.movies.flatMap { it.allFiles } +
+            previous.shows.flatMap { show -> show.episodes.map { it.file } }).associateBy { it.sourceId to it.key }
+        else emptyMap()
 
         val movies = LinkedHashMap<String, Movie>()
         val episodesByShow = LinkedHashMap<String, MutableList<Episode>>()
         val showInfo = HashMap<String, Pair<String, Int?>>()
 
-        for ((src, f) in files) {
+        for ((src, fresh) in files) {
+            val prior = prevFiles[src.id to fresh.key]
+            val f = if (prior == null) fresh else {
+                // Don't erase discovered subtitles or extras simply because their optional folder
+                // could not be read. Successful listings remain authoritative.
+                val subs = prior.subtitles.filter { coverage.unreadable(src.id, src.share, it) }
+                val extras = prior.extras.filter { coverage.unreadable(src.id, src.share, it) }
+                fresh.copy(subtitles = (fresh.subtitles + subs).distinct(), extras = (fresh.extras + extras).distinct())
+            }
             val rel = f.path.removePrefix(src.path.trim('/')).trimStart('/')
             val parsed = FilenameParser.parse(rel, preferEpisode = src.kind == SourceKind.TV)
             if (parsed.title.isBlank()) continue
@@ -420,10 +498,10 @@ class LibraryRepository(
             }
         }
 
-        if (failedSourceIds.isNotEmpty()) {
+        if (coverage.incomplete) {
             previous.movies.forEach { old ->
                 val current = movies[old.id]
-                val filesFromFailedSources = old.allFiles.filter { it.sourceId in failedSourceIds }
+                val filesFromFailedSources = old.allFiles.mapNotNull { file -> coverage.retainedSource(file)?.let { carryToSource(file, it) } }
                 if (filesFromFailedSources.isNotEmpty()) {
                     val all = (current?.allFiles.orEmpty() + filesFromFailedSources).distinctBy { it.key }
                         .sortedWith(compareBy<VideoFile> { it.edition != null }.thenByDescending { it.size })
@@ -431,34 +509,53 @@ class LibraryRepository(
                 }
             }
             previous.shows.forEach { s ->
-                s.episodes.filter { it.file.sourceId in failedSourceIds }.forEach { e ->
+                s.episodes.forEach episode@ { e ->
+                    val source = coverage.retainedSource(e.file) ?: return@episode
                     showInfo.putIfAbsent(s.id, s.title to s.year)
-                    episodesByShow.getOrPut(s.id) { mutableListOf() } += e
+                    episodesByShow.getOrPut(s.id) { mutableListOf() } += e.copy(file = carryToSource(e.file, source))
                 }
             }
         }
 
         val shows = episodesByShow.map { (id, eps) ->
             val (title, year) = showInfo.getValue(id)
-            val unique = eps.groupBy { it.season to it.episode }.map { (_, dupes) -> dupes.maxBy { it.file.size } }
+            val unique = eps.distinctBy { it.file.key }.groupBy { it.season to it.episode }.map { (_, dupes) -> dupes.maxBy { it.file.size } }
             val o = overrides[id]
             Show(id, title, year, unique.sortedWith(compareBy({ it.season }, { it.episode })), prevMeta[id]?.takeUnless { o != null && it.tmdbId != o.tmdbId })
         }
-        return Library(movies.values.toList(), shows, System.currentTimeMillis())
+        return Library(movies.values.toList(), shows, if (coverage.incomplete) previous.scannedAtMs else System.currentTimeMillis())
     }
 
-    private suspend fun enrich(lib: Library, tmdb: Tmdb, warnings: MutableList<String>): Library {
+    /** Keep cached file identity and metadata, but do not point retained files at a replaced NAS address. */
+    private fun carryToSource(file: VideoFile, source: Source): VideoFile {
+        if (file.host.equals(source.host, true)) return file
+        fun art(uri: String?): String? = uri?.let { value ->
+            runCatching {
+                val p = SmbUri.parse(android.net.Uri.parse(value))
+                if (p.host.equals(file.host, true) && p.share.equals(file.share, true))
+                    SmbUri.build(source.host, source.share, p.path).toString()
+                else value
+            }.getOrDefault(value)
+        }
+        return file.copy(host = source.host, localPoster = art(file.localPoster), localBackdrop = art(file.localBackdrop))
+    }
+
+    private suspend fun enrich(lib: Library, tmdb: Tmdb, warnings: MutableList<String>, guard: () -> Unit, coverage: ScanCoverage): Library {
         val movies = lib.movies.toMutableList()
         val shows = lib.shows.toMutableList()
-        val total = movies.count { it.meta == null } + shows.count { it.meta == null || it.episodes.any { e -> e.name == null } }
+        val total = movies.count { it.meta == null && it.allFiles.any { f -> coverage.retainedSource(f) == null } } +
+            shows.count { s -> (s.meta == null || s.episodes.any { e -> e.overview == null }) &&
+                s.episodes.any { e -> coverage.retainedSource(e.file) == null } }
         var done = 0
         try {
             for (i in movies.indices) {
-                if (movies[i].meta != null) continue
+                if (movies[i].meta != null || movies[i].allFiles.all { coverage.retainedSource(it) != null }) continue
                 coroutineContext.ensureActive()
+                guard()
                 progress(ScanState.Scanning("Fetching artwork & info", ++done, total))
                 val o = overrides[movies[i].id]
-                val hintId = if (o == null) exactTmdbId(movies[i].file, isTv = false) else null
+                val hintFile = movies[i].allFiles.firstOrNull { coverage.retainedSource(it) == null }
+                val hintId = if (o == null && hintFile != null) exactTmdbId(hintFile, isTv = false) else null
                 val meta = try {
                     when {
                         hintId != null -> tmdb.movieById(hintId)
@@ -477,13 +574,15 @@ class LibraryRepository(
                     continue
                 }
                 movies[i] = movies[i].copy(meta = (meta ?: Meta(tmdbId = 0)).withUserArt(o))
-                if (done % 25 == 0) publish(lib.copy(movies = movies.toList(), shows = shows.toList()))
+                if (done % 25 == 0) { guard(); publish(lib.copy(movies = movies.toList(), shows = shows.toList())) }
             }
             for (i in shows.indices) {
                 val s = shows[i]
+                if (s.episodes.all { coverage.retainedSource(it.file) != null }) continue
                 val needsEpisodes = s.episodes.any { it.overview == null }
                 if (s.meta != null && (s.meta.tmdbId == 0 || !needsEpisodes)) continue
                 coroutineContext.ensureActive()
+                guard()
                 progress(ScanState.Scanning("Fetching artwork & info", ++done, total))
                 val o = overrides[s.id]
                 var meta = s.meta ?: runCatching {
@@ -497,7 +596,7 @@ class LibraryRepository(
                 // No user override and no episode matched TMDB's seasons (or no match yet): the title probably
                 // hit a different show with the same name, so try the next few candidates.
                 // A .nfo or {tmdb-…} tag names the show exactly: trust it over any search.
-                val hintId = if (o == null && meta == null) s.episodes.firstNotNullOfOrNull { exactTmdbId(it.file, isTv = true) } else null
+                val hintId = if (o == null && meta == null) s.episodes.firstNotNullOfOrNull { if (coverage.retainedSource(it.file) == null) exactTmdbId(it.file, isTv = true) else null } else null
                 if (hintId != null) {
                     val m = runCatching { tmdb.showById(hintId) }.getOrNull()
                     if (m != null) {
@@ -517,17 +616,19 @@ class LibraryRepository(
             val needDetails = movies.indices.filter { movies[it].meta?.let { m -> m.tmdbId > 0 && !m.extrasLoaded } == true }
             needDetails.forEachIndexed { n, i ->
                 coroutineContext.ensureActive()
+                guard()
                 progress(ScanState.Scanning("Fetching details", n + 1, needDetails.size))
                 val m = movies[i].meta!!
                 runCatching { tmdb.extras(m, isShow = false) }
                     .onSuccess { movies[i] = movies[i].copy(meta = it.copy(userPoster = m.userPoster, userBackdrop = m.userBackdrop)) }
                     .onFailure { if (it is TmdbAuthException) throw it }
-                if ((n + 1) % 25 == 0) publish(lib.copy(movies = movies.toList(), shows = shows.toList()))
+                if ((n + 1) % 25 == 0) { guard(); publish(lib.copy(movies = movies.toList(), shows = shows.toList())) }
             }
             // Shows too: kids profiles need their TV rating, and Details reads cast and creator from here.
             val showDetails = shows.indices.filter { shows[it].meta?.let { m -> m.tmdbId > 0 && !m.extrasLoaded } == true }
             showDetails.forEach { i ->
                 coroutineContext.ensureActive()
+                guard()
                 val m = shows[i].meta!!
                 runCatching { tmdb.extras(m, isShow = true) }
                     .onSuccess { shows[i] = shows[i].copy(meta = it.copy(userPoster = m.userPoster, userBackdrop = m.userBackdrop)) }
