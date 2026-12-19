@@ -492,7 +492,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     suspend fun artworkChoices(titleId: String) = c.library.artworkChoices(titleId)
 
-    fun setArtwork(titleId: String, poster: String?, backdrop: String?) = c.library.setArtwork(titleId, poster, backdrop)
+    suspend fun setArtwork(titleId: String, poster: String?, backdrop: String?, expectedTmdbId: Int? = null) =
+        withContext(Dispatchers.IO) { c.library.setArtwork(titleId, poster, backdrop, expectedTmdbId) }
 
     fun setWatched(title: Title, watched: Boolean) {
         val keys = when (title) {
@@ -529,7 +530,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun rematch(titleId: String) {
         c.library.forgetMetadata(titleId)
-        rescan()
+        rescan(waitForCurrent = true)
     }
 
     // --- fix match / rename
@@ -1916,7 +1917,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val bytes = java.io.ByteArrayOutputStream().use { out -> soft.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, out); out.toByteArray() }
                 c.smb.writeAtomically(f.host, f.share, path, bytes)
                 val uri = com.ronimus.marquee.smb.SmbUri.build(f.host, f.share, path).toString()
-                withContext(Dispatchers.Main) { c.library.setArtwork(t.id, null, uri) }
+                c.library.setArtwork(t.id, null, uri, t.meta?.tmdbId)
                 path
             }
             result.onSuccess { path ->

@@ -61,7 +61,9 @@ class LibraryRepository(
     private val _scan = MutableStateFlow<ScanState>(ScanState.Idle)
     val scan: StateFlow<ScanState> = _scan.asStateFlow()
     private val scanLock = Mutex()
-    private class SourcesChangedDuringScan : Exception("Media folders changed during scan")
+    private class SourcesChangedDuringScan : Exception("Media folders or restored matches changed during scan")
+    private val metadataEdits = MetadataEdits()
+    @Volatile private var importedOverridesRevision = 0L
     // Only successful source walks from this process are eligible for reuse.
     private val sourceCache = HashMap<Source, List<Pair<Source, VideoFile>>>()
 
@@ -112,7 +114,7 @@ class LibraryRepository(
                     // A replacement/removal during an active scan must not leave the old library
                     // as the final result. Restart with a fresh full snapshot under this scan lock.
                     requested = null
-                    progress(ScanState.Scanning("Media folders changed — restarting scan", 0))
+                    progress(ScanState.Scanning("Media folders or matches changed — restarting scan", 0))
                 }
             }
         } catch (e: CancellationException) {
@@ -144,8 +146,14 @@ class LibraryRepository(
 
     private fun pullNasMatches() {
         val nas = runCatching { readNasMatches() }.onFailure { Log.w(TAG, "reading shared matches", it) }.getOrNull() ?: return
-        val add = nas.filterKeys { it !in overrides }
-        if (add.isNotEmpty()) { overrides = overrides + add; overridesStore.write(overrides) }
+        synchronized(this) {
+            val add = nas.filterKeys { it !in overrides }
+            if (add.isNotEmpty()) {
+                val next = overrides + add
+                overridesStore.write(next)
+                overrides = next
+            }
+        }
     }
 
     // One background thread: callers (e.g. choosing artwork) may be on the main thread, and pushes
@@ -164,8 +172,11 @@ class LibraryRepository(
 
     private suspend fun runScan(changedSourceIds: Set<String>?) {
         val sources = settings.current.sources
+        val (editBaseline, importedBaseline) = synchronized(this) {
+            metadataEdits.snapshot() to importedOverridesRevision
+        }
         fun requireCurrentSources() {
-            if (settings.current.sources != sources) throw SourcesChangedDuringScan()
+            if (settings.current.sources != sources || importedOverridesRevision != importedBaseline) throw SourcesChangedDuringScan()
         }
         pullNasMatches()
         requireCurrentSources()
@@ -225,7 +236,7 @@ class LibraryRepository(
             return
         }
         requireCurrentSources()
-        publish(lib)
+        lib = publishScan(lib, editBaseline, ::requireCurrentSources)
         requireCurrentSources()
         recordSeen(lib, complete = !coverage.incomplete)
 
@@ -233,9 +244,9 @@ class LibraryRepository(
         if (key.isEmpty()) {
             warnings += "No TMDB key: posters and descriptions are off (Settings → TMDB)."
         } else {
-            lib = mergeSameFilm(enrich(lib, Tmdb(http, key), warnings, ::requireCurrentSources, coverage))
+            lib = enrich(lib, Tmdb(http, key), warnings, ::requireCurrentSources, coverage, editBaseline)
             requireCurrentSources()
-            publish(lib)
+            lib = publishScan(lib, editBaseline, ::requireCurrentSources, mergeFilms = true)
         }
         if (settings.current.writeNfo && key.isNotEmpty() && !coverage.incomplete) {
             val r = writeNfos(lib = _library.value) { done, total ->
@@ -258,12 +269,23 @@ class LibraryRepository(
         if (hadStale) {
             val nfoByKey = _library.value.let { cur -> cur.movies.associate { it.file.key to it.file.nfo } + cur.shows.flatMap { s -> s.episodes.map { it.file.key to it.file.nfo } } }
             requireCurrentSources()
-            publish(lib.copy(
+            publishScan(lib.copy(
                 movies = lib.movies.map { m -> if (m.file.nfo != null) m else m.copy(file = m.file.copy(nfo = nfoByKey[m.file.key])) },
                 shows = lib.shows.map { s -> s.copy(episodes = s.episodes.map { e -> if (e.file.nfo != null) e else e.copy(file = e.file.copy(nfo = nfoByKey[e.file.key])) }) },
-            ))
+            ), editBaseline, ::requireCurrentSources)
         }
         _scan.value = ScanState.Done(warnings)
+    }
+
+    /** Merge user commits under the same monitor as publication, before duplicate-film merging. */
+    @Synchronized
+    private fun publishScan(candidate: Library, baseline: Long, guard: () -> Unit, mergeFilms: Boolean = false): Library {
+        guard()
+        val edited = metadataEdits.since(baseline)
+        val protected = MetadataMerge.preserve(candidate, _library.value, edited)
+        val next = if (mergeFilms) mergeSameFilm(protected, edited) else protected
+        publish(next)
+        return next
     }
 
     @Synchronized
@@ -489,7 +511,7 @@ class LibraryRepository(
                 // The main file is the standard cut if there is one, then the largest.
                 val existing = movies[id]
                 if (existing == null) {
-                    val meta = prevMeta[id]?.takeUnless { o != null && it.tmdbId != o.tmdbId }
+                    val meta = prevMeta[id]?.takeUnless { o != null && it.tmdbId != o.tmdbId }?.withUserArt(o)
                     movies[id] = Movie(id, o?.title ?: parsed.title, o?.year ?: parsed.year, f, meta)
                 } else if (existing.allFiles.none { it.key == f.key }) {
                     val all = (existing.allFiles + f).sortedWith(compareBy<VideoFile> { it.edition != null }.thenByDescending { it.size })
@@ -521,7 +543,11 @@ class LibraryRepository(
             val (title, year) = showInfo.getValue(id)
             val unique = eps.distinctBy { it.file.key }.groupBy { it.season to it.episode }.map { (_, dupes) -> dupes.maxBy { it.file.size } }
             val o = overrides[id]
-            Show(id, title, year, unique.sortedWith(compareBy({ it.season }, { it.episode })), prevMeta[id]?.takeUnless { o != null && it.tmdbId != o.tmdbId })
+            val previousMeta = prevMeta[id]
+            val changedMatch = o != null && previousMeta?.tmdbId != o.tmdbId
+            val episodes = if (changedMatch) unique.map(MetadataMerge::clearEpisodeInfo) else unique
+            Show(id, title, year, episodes.sortedWith(compareBy({ it.season }, { it.episode })),
+                previousMeta?.takeUnless { changedMatch }?.withUserArt(o))
         }
         return Library(movies.values.toList(), shows, if (coverage.incomplete) previous.scannedAtMs else System.currentTimeMillis())
     }
@@ -540,7 +566,7 @@ class LibraryRepository(
         return file.copy(host = source.host, localPoster = art(file.localPoster), localBackdrop = art(file.localBackdrop))
     }
 
-    private suspend fun enrich(lib: Library, tmdb: Tmdb, warnings: MutableList<String>, guard: () -> Unit, coverage: ScanCoverage): Library {
+    private suspend fun enrich(lib: Library, tmdb: Tmdb, warnings: MutableList<String>, guard: () -> Unit, coverage: ScanCoverage, editBaseline: Long): Library {
         val movies = lib.movies.toMutableList()
         val shows = lib.shows.toMutableList()
         val total = movies.count { it.meta == null && it.allFiles.any { f -> coverage.retainedSource(f) == null } } +
@@ -574,7 +600,7 @@ class LibraryRepository(
                     continue
                 }
                 movies[i] = movies[i].copy(meta = (meta ?: Meta(tmdbId = 0)).withUserArt(o))
-                if (done % 25 == 0) { guard(); publish(lib.copy(movies = movies.toList(), shows = shows.toList())) }
+                if (done % 25 == 0) { guard(); publishScan(lib.copy(movies = movies.toList(), shows = shows.toList()), editBaseline, guard) }
             }
             for (i in shows.indices) {
                 val s = shows[i]
@@ -601,12 +627,12 @@ class LibraryRepository(
                     val m = runCatching { tmdb.showById(hintId) }.getOrNull()
                     if (m != null) {
                         meta = m
-                        episodes = withEpisodeInfo(s.episodes, s.seasons, m, tmdb)
+                        episodes = withEpisodeInfo(s.episodes.map(MetadataMerge::clearEpisodeInfo), s.seasons, m, tmdb)
                     }
                 }
                 if (hintId == null && o == null && (meta == null || (meta.tmdbId > 0 && matchedEpisodes(episodes) == 0))) {
                     val candidates = runCatching { tmdb.showCandidates(s.title, s.year) }.getOrElse { if (it is TmdbAuthException) throw it else emptyList() }
-                    val scored = candidates.map { m -> m to withEpisodeInfo(s.episodes, s.seasons, m, tmdb) }
+                    val scored = candidates.map { m -> m to withEpisodeInfo(s.episodes.map(MetadataMerge::clearEpisodeInfo), s.seasons, m, tmdb) }
                     val best = scored.maxByOrNull { matchedEpisodes(it.second) } ?: (null to s.episodes)
                     if (best.first != null) { meta = best.first; episodes = best.second }
                 }
@@ -622,7 +648,7 @@ class LibraryRepository(
                 runCatching { tmdb.extras(m, isShow = false) }
                     .onSuccess { movies[i] = movies[i].copy(meta = it.copy(userPoster = m.userPoster, userBackdrop = m.userBackdrop)) }
                     .onFailure { if (it is TmdbAuthException) throw it }
-                if ((n + 1) % 25 == 0) { guard(); publish(lib.copy(movies = movies.toList(), shows = shows.toList())) }
+                if ((n + 1) % 25 == 0) { guard(); publishScan(lib.copy(movies = movies.toList(), shows = shows.toList()), editBaseline, guard) }
             }
             // Shows too: kids profiles need their TV rating, and Details reads cast and creator from here.
             val showDetails = shows.indices.filter { shows[it].meta?.let { m -> m.tmdbId > 0 && !m.extrasLoaded } == true }
@@ -677,29 +703,38 @@ class LibraryRepository(
     }
 
     private fun Meta.withUserArt(o: MatchOverride?): Meta =
-        if (o == null) this else copy(userPoster = o.userPoster ?: userPoster, userBackdrop = o.userBackdrop ?: userBackdrop)
+        if (o == null || o.tmdbId != tmdbId) this else copy(userPoster = o.userPoster, userBackdrop = o.userBackdrop)
 
-    private fun replaceTitle(updated: Title) {
+    /** Must run under this repository's monitor. Remap overlays must carry the same metadata. */
+    @Synchronized
+    private fun replaceMetadata(updated: Title) {
         val lib = _library.value
+        remaps.replaceAll { _, r -> if (r.movie.id == updated.id && updated is Movie)
+            r.copy(movie = MetadataMerge.apply(r.movie, updated) as Movie) else r }
+        showRemaps.replaceAll { _, r -> if (r.show.id == updated.id && updated is Show)
+            r.copy(show = MetadataMerge.apply(r.show, updated) as Show) else r }
         publish(lib.copy(
-            movies = lib.movies.map { if (it.id == updated.id && updated is Movie) updated else it },
-            shows = lib.shows.map { if (it.id == updated.id && updated is Show) updated else it },
+            movies = lib.movies.map { if (it.id == updated.id && updated is Movie) MetadataMerge.apply(it, updated) as Movie else it },
+            shows = lib.shows.map { if (it.id == updated.id && updated is Show) MetadataMerge.apply(it, updated) as Show else it },
         ))
     }
 
-    /** Fetches runtime/certificate/cast/trailer once per title, when its details page opens. */
+    /** Fetch runtime/cast/etc. without holding the publication monitor during the network call. */
     suspend fun loadExtras(titleId: String) = withContext(Dispatchers.IO) {
         val t = _library.value.find(titleId) ?: return@withContext
         val meta = t.meta ?: return@withContext
-        // Details loaded before cast photos/ids were kept are fetched once more.
         if ((meta.extrasLoaded && (meta.people.isNotEmpty() || meta.cast.isEmpty())) || meta.tmdbId <= 0) return@withContext
         val tmdb = tmdbClient() ?: return@withContext
         val full = runCatching { tmdb.extras(meta, t is Show) }.getOrElse { Log.w(TAG, "extras failed", it); return@withContext }
-        // Re-read: the library may have changed while we were fetching.
-        when (val cur = _library.value.find(titleId)) {
-            is Movie -> replaceTitle(cur.copy(meta = full.copy(userPoster = cur.meta?.userPoster, userBackdrop = cur.meta?.userBackdrop)))
-            is Show -> replaceTitle(cur.copy(meta = full.copy(userPoster = cur.meta?.userPoster, userBackdrop = cur.meta?.userBackdrop)))
-            null -> {}
+        synchronized(this@LibraryRepository) {
+            val cur = _library.value.find(titleId) ?: return@synchronized
+            if ((cur is Show) != (t is Show)) return@synchronized
+            val latest = cur.meta ?: return@synchronized
+            val merged = MetadataMerge.details(latest, full) ?: return@synchronized
+            when (cur) {
+                is Movie -> replaceMetadata(cur.copy(meta = merged))
+                is Show -> replaceMetadata(cur.copy(meta = merged))
+            }
         }
     }
 
@@ -710,48 +745,80 @@ class LibraryRepository(
         tmdb.images(id, t is Show)
     }
 
-    /** Saves the user's artwork choice (null keeps the current one) and remembers it across rescans. */
-    fun setArtwork(titleId: String, poster: String?, backdrop: String?) {
-        val t = _library.value.find(titleId) ?: return
+    /** Saves the user's artwork choice (null keeps the current one) across rescans. */
+    @Synchronized
+    fun setArtwork(titleId: String, poster: String?, backdrop: String?, expectedTmdbId: Int? = null) {
+        val t = _library.value.find(titleId) ?: run {
+            if (expectedTmdbId != null) error("Title no longer in the library")
+            return
+        }
+        check(expectedTmdbId == null || t.meta?.tmdbId == expectedTmdbId) {
+            "The match changed while choosing artwork. Reopen Fix Info and choose artwork again."
+        }
+        if (poster == null && backdrop == null) return
         val meta = (t.meta ?: Meta(tmdbId = 0)).let { m -> m.copy(userPoster = poster ?: m.userPoster, userBackdrop = backdrop ?: m.userBackdrop) }
-        val o = overrides[titleId] ?: MatchOverride(meta.tmdbId, t.displayTitle, t.displayYear)
+        val o = overrides[titleId]?.takeIf { it.tmdbId == meta.tmdbId }
+            ?: MatchOverride(meta.tmdbId, t.displayTitle, t.displayYear)
         saveOverride(titleId, o.copy(userPoster = meta.userPoster, userBackdrop = meta.userBackdrop))
+        metadataEdits.changed(titleId)
         when (t) {
-            is Movie -> replaceTitle(t.copy(meta = meta))
-            is Show -> replaceTitle(t.copy(meta = meta))
+            is Movie -> replaceMetadata(t.copy(meta = meta))
+            is Show -> replaceMetadata(t.copy(meta = meta))
         }
     }
 
     fun tmdbClient(): Tmdb? = settings.current.tmdbKey.trim().takeIf { it.isNotEmpty() }?.let { Tmdb(http, it) }
 
     /**
-     * Applies a Fix Match choice: [tmdbId] > 0 pulls that TMDB entry; 0 just sets the title/year
-     * by hand. Saved as an override so later scans keep it.
+     * Fetch the selected match first. Commit only the newest request, onto the current inventory,
+     * so a slow network response cannot restore an earlier library or discard new episodes.
      */
     suspend fun applyMatch(titleId: String, tmdbId: Int, title: String, year: Int?): Title = withContext(Dispatchers.IO) {
-        val lib = _library.value
-        val current = lib.find(titleId) ?: throw IllegalStateException("Title no longer in the library")
-        val tmdb = tmdbClient()
-        val meta: Meta = when {
-            tmdbId == 0 -> Meta(tmdbId = 0, tmdbTitle = title, year = year)
-            tmdb == null -> throw IllegalStateException("Add a TMDB API key in Settings first")
-            current is Show -> tmdb.showById(tmdbId)
-            else -> tmdb.movieById(tmdbId)
+        val (current, ticket) = synchronized(this@LibraryRepository) {
+            val t = _library.value.find(titleId) ?: throw IllegalStateException("Title no longer in the library")
+            t to metadataEdits.beginMatch(titleId)
         }
-        saveOverride(titleId, MatchOverride(tmdbId, meta.tmdbTitle ?: title, meta.year ?: year))
-        // A different match means different artwork; drop any earlier pick.
-        val updated: Title = when (current) {
-            is Movie -> current.copy(title = meta.tmdbTitle ?: title, year = meta.year ?: year, meta = meta)
-            is Show -> current.copy(
-                title = meta.tmdbTitle ?: title, year = meta.year ?: year, meta = meta,
-                episodes = if (tmdb != null) withEpisodeInfo(current.episodes, current.seasons, meta, tmdb) else current.episodes,
-            )
+        try {
+            val tmdb = tmdbClient()
+            val meta: Meta = when {
+                tmdbId == 0 -> Meta(tmdbId = 0, tmdbTitle = title, year = year)
+                tmdb == null -> throw IllegalStateException("Add a TMDB API key in Settings first")
+                current is Show -> tmdb.showById(tmdbId)
+                else -> tmdb.movieById(tmdbId)
+            }
+            val updated: Title = when (current) {
+                is Movie -> current.copy(title = meta.tmdbTitle ?: title, year = meta.year ?: year, meta = meta)
+                is Show -> {
+                    val episodes = if (current.meta?.tmdbId == tmdbId) current.episodes else current.episodes.map(MetadataMerge::clearEpisodeInfo)
+                    current.copy(title = meta.tmdbTitle ?: title, year = meta.year ?: year, meta = meta,
+                        episodes = if (tmdb != null && tmdbId > 0) withEpisodeInfo(episodes, current.seasons, meta, tmdb) else episodes)
+                }
+            }
+            coroutineContext.ensureActive()
+            synchronized(this@LibraryRepository) {
+                check(metadataEdits.isCurrent(titleId, ticket)) { "A newer match was requested. Please reopen Fix Info." }
+                val latest = _library.value.find(titleId) ?: error("Title no longer in the library")
+                check((latest is Show) == (current is Show)) { "Title changed while matching. Please reopen Fix Info." }
+                // Reselecting the same TMDB entry keeps custom art and any details loaded while
+                // the request was running. A different match intentionally clears old artwork.
+                val previousMeta = latest.meta?.takeIf { tmdbId > 0 && it.tmdbId == tmdbId }
+                val chosen = if (previousMeta != null) {
+                    val base = meta.copy(userPoster = previousMeta.userPoster, userBackdrop = previousMeta.userBackdrop)
+                    if (previousMeta.extrasLoaded && !base.extrasLoaded) MetadataMerge.details(base, previousMeta) ?: base else base
+                } else meta
+                val selected = when (updated) {
+                    is Movie -> updated.copy(meta = chosen)
+                    is Show -> updated.copy(meta = chosen)
+                }
+                saveOverride(titleId, MatchOverride(tmdbId, chosen.tmdbTitle ?: title, chosen.year ?: year, chosen.userPoster, chosen.userBackdrop))
+                metadataEdits.changed(titleId)
+                val merged = MetadataMerge.apply(latest, selected)
+                replaceMetadata(merged)
+                _library.value.find(titleId) ?: merged
+            }
+        } finally {
+            metadataEdits.finishMatch(titleId, ticket)
         }
-        publish(lib.copy(
-            movies = lib.movies.map { if (it.id == titleId && updated is Movie) updated else it },
-            shows = lib.shows.map { if (it.id == titleId && updated is Show) updated else it },
-        ))
-        updated
     }
 
     private fun Library.video(fileKey: String): VideoFile? =
@@ -930,14 +997,16 @@ class LibraryRepository(
         }
         val gone = movie.allFiles.filter { v -> v.host == f.host && v.share == f.share && v.path in moved }
         if (gone.isNotEmpty()) {
-            gone.forEach { deletedKeys[it.key] = System.currentTimeMillis() }
-            val goneKeys = gone.map { it.key }.toSet()
-            val left = movie.allFiles.filter { it.key !in goneKeys }
-            val lib = _library.value
-            // Versions that weren't deleted keep the film, led by the first of them.
-            publish(lib.copy(movies = lib.movies.mapNotNull { m ->
-                if (m.id != movie.id) m else left.firstOrNull()?.let { next -> m.copy(file = next, versions = left.drop(1)) }
-            }))
+            synchronized(this@LibraryRepository) {
+                gone.forEach { deletedKeys[it.key] = System.currentTimeMillis() }
+                val goneKeys = gone.map { it.key }.toSet()
+                val lib = _library.value
+                // Keep current editions that weren't moved, including ones found after the dialog opened.
+                publish(lib.copy(movies = lib.movies.mapNotNull { m ->
+                    val left = m.allFiles.filterNot { it.key in goneKeys }
+                    left.firstOrNull()?.let { next -> m.copy(file = next, versions = left.drop(1)) }
+                }))
+            }
         }
         failure?.let {
             if (it is CancellationException) throw it
@@ -1066,14 +1135,18 @@ class LibraryRepository(
      * a 2019 and a 2020 copy) become one title with versions. Doubtful matches are never merged, so a
      * wrong match can't swallow another film.
      */
-    private fun mergeSameFilm(lib: Library): Library {
+    private fun mergeSameFilm(lib: Library, edited: Set<String>): Library {
         val groups = lib.movies.filter { (it.meta?.tmdbId ?: 0) > 0 && confident(it) }
             .groupBy { it.meta!!.tmdbId }.values.filter { it.size > 1 }
         if (groups.isEmpty()) return lib
         val drop = mutableSetOf<String>()
         val replace = mutableMapOf<String, Movie>()
         for (ms in groups) {
-            val keep = ms.firstOrNull { it.year == it.meta?.year } ?: ms.first()
+            // Prefer the user's explicit choice rather than dropping its artwork/identity
+            // when a second filename for the same film is discovered.
+            val keep = ms.firstOrNull { it.id in edited }
+                ?: ms.firstOrNull { overrides[it.id]?.tmdbId == it.meta?.tmdbId }
+                ?: ms.firstOrNull { it.year == it.meta?.year } ?: ms.first()
             val all = ms.flatMap { it.allFiles }.distinctBy { it.key }
                 .sortedWith(compareBy<VideoFile> { it.edition != null }.thenByDescending { it.size })
             replace[keep.id] = keep.copy(file = all.first(), versions = all.drop(1))
@@ -1108,7 +1181,20 @@ class LibraryRepository(
         return if (shared) null else dir
     }
 
-    private fun writeNfoFor(t: Title): NfoOutcome {
+    private val nfoWriteLock = Any()
+
+    private fun sameFile(a: VideoFile, b: VideoFile): Boolean =
+        a.sourceId == b.sourceId && a.host.equals(b.host, true) && a.share.equals(b.share, true) && a.path == b.path
+
+    /** Serialize .nfo updates; stale requests cannot overwrite a later match's on-disk record. */
+    private fun writeNfoFor(requested: Title): NfoOutcome = synchronized(nfoWriteLock) {
+        val t = _library.value.find(requested.id) ?: return@synchronized NfoOutcome.Skipped("title no longer in the library")
+        if (t.meta?.tmdbId != requested.meta?.tmdbId || (t is Show) != (requested is Show) ||
+            !sameFile(t.file(), requested.file())) return@synchronized NfoOutcome.Skipped("title changed before .nfo write")
+        writeCurrentNfo(t)
+    }
+
+    private fun writeCurrentNfo(t: Title): NfoOutcome {
         val m = t.meta
         if (m == null || m.tmdbId <= 0) return NfoOutcome.Skipped("no TMDB match to save")
         val f = t.file()
@@ -1117,7 +1203,8 @@ class LibraryRepository(
         val year = m.year ?: t.year
         val (path, isShow) = when (t) {
             is Movie -> (f.nfo?.takeIf { pool.exists(f.host, f.share, it) } ?: (f.path.substringBeforeLast('.') + ".nfo")) to false
-            is Show -> (t.episodes.firstNotNullOfOrNull { e -> e.file.nfo?.takeIf { it.substringAfterLast('/').equals("tvshow.nfo", true) } }
+            is Show -> (t.episodes.filter { it.file.host.equals(f.host, true) && it.file.share.equals(f.share, true) }
+                .firstNotNullOfOrNull { e -> e.file.nfo?.takeIf { it.substringAfterLast('/').equals("tvshow.nfo", true) } }
                 ?: showOwnFolder(t)?.let { "$it/tvshow.nfo" }
                 ?: return NfoOutcome.Skipped("episodes aren't in a folder of their own")) to true
         }
@@ -1127,14 +1214,33 @@ class LibraryRepository(
             NfoWriter.Result.Unchanged -> return NfoOutcome.Unchanged
             is NfoWriter.Result.Skip -> return NfoOutcome.Skipped("existing ${path.substringAfterLast('/')} ${r.reason}; left alone")
         }
+        val beforeWrite = _library.value.find(t.id)
+        if (beforeWrite == null || beforeWrite.meta?.tmdbId != m.tmdbId || !sameFile(beforeWrite.file(), f))
+            return NfoOutcome.Skipped("title changed before .nfo write")
         pool.writeAtomically(f.host, f.share, path, text.encodeToByteArray())
         synchronized(nfoCache) { nfoCache.remove("${f.host}/${f.share}/$path") }
-        if (t is Movie) remaps.replaceAll { _, r -> if (r.movie.id == t.id) r.copy(movie = r.movie.copy(file = r.movie.file.copy(nfo = path))) else r }
-        val lib = _library.value
-        publish(when (t) {
-            is Movie -> lib.copy(movies = lib.movies.map { if (it.id == t.id) it.copy(file = it.file.copy(nfo = path)) else it })
-            is Show -> lib.copy(shows = lib.shows.map { s -> if (s.id == t.id) s.copy(episodes = s.episodes.map { e -> e.copy(file = e.file.copy(nfo = path)) }) else s })
-        })
+        // Publish only the newly written sidecar path, never a title snapshot captured before IO.
+        synchronized(this) {
+            val lib = _library.value
+            val current = lib.find(t.id)
+            if (current != null && current.meta?.tmdbId == m.tmdbId && sameFile(current.file(), f)) {
+                fun movie(v: Movie): Movie = if (v.id != t.id) v else v.copy(
+                    file = v.file.let { if (sameFile(it, f)) it.copy(nfo = path) else it },
+                    versions = v.versions.map { if (sameFile(it, f)) it.copy(nfo = path) else it })
+                val parent = path.substringBeforeLast('/', "")
+                fun show(v: Show): Show = if (v.id != t.id) v else v.copy(episodes = v.episodes.map { e ->
+                    val file = e.file
+                    if (file.host.equals(f.host, true) && file.share.equals(f.share, true) &&
+                        (parent.isEmpty() || file.path.startsWith("$parent/", true))) e.copy(file = file.copy(nfo = path)) else e
+                })
+                remaps.replaceAll { _, r -> r.copy(movie = movie(r.movie)) }
+                showRemaps.replaceAll { _, r -> r.copy(show = show(r.show)) }
+                publish(when (t) {
+                    is Movie -> lib.copy(movies = lib.movies.map(::movie))
+                    is Show -> lib.copy(shows = lib.shows.map(::show))
+                })
+            }
+        }
         return NfoOutcome.Written(path)
     }
 
@@ -1398,14 +1504,20 @@ class LibraryRepository(
     fun exportOverrides(): Map<String, MatchOverride> = overrides
 
     /** Restore: merge backed-up matches over current ones and persist. */
+    @Synchronized
     fun importOverrides(values: Map<String, MatchOverride>) {
-        overrides = overrides + values
-        overridesStore.write(overrides)
+        val next = overrides + values
+        overridesStore.write(next)
+        overrides = next
+        importedOverridesRevision++
+        values.keys.forEach(metadataEdits::cancelMatch)
     }
 
+    @Synchronized
     private fun saveOverride(id: String, o: MatchOverride) {
-        overrides = overrides + (id to o)
-        overridesStore.write(overrides)
+        val next = overrides + (id to o)
+        overridesStore.write(next)
+        overrides = next
         pushNasMatches()
     }
 
@@ -1598,13 +1710,16 @@ class LibraryRepository(
         ShowRenameResult(updated, keyMap, show.id)
     }
 
-    /** Clears stored metadata for one title so the next scan re-matches it. */
+    /** Clears stored metadata so a queued scan refreshes even if another scan was active. */
+    @Synchronized
     fun forgetMetadata(titleId: String) {
-        val lib = _library.value
-        publish(lib.copy(
-            movies = lib.movies.map { if (it.id == titleId) it.copy(meta = null) else it },
-            shows = lib.shows.map { if (it.id == titleId) it.copy(meta = null) else it },
-        ))
+        val current = _library.value.find(titleId) ?: return
+        metadataEdits.cancelMatch(titleId)
+        metadataEdits.changed(titleId)
+        when (current) {
+            is Movie -> replaceMetadata(current.copy(meta = null))
+            is Show -> replaceMetadata(current.copy(meta = null, episodes = current.episodes.map(MetadataMerge::clearEpisodeInfo)))
+        }
     }
 
     companion object {

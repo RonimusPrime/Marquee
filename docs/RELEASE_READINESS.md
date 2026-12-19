@@ -1,6 +1,6 @@
 # Marquee 1.0 readiness
 
-Baseline: Build 190 (CI run 50371454691; APK published after all automated validation gates passed). Candidate: Build 191. The checklist applies to the candidate, not earlier builds.
+Baseline: Build 191 (CI run 50372931818; automated validation gates passed). Candidate: Build 192. The checklist applies to the candidate, not earlier builds.
 
 ## Automated gates
 
@@ -54,6 +54,10 @@ Baseline: Build 190 (CI run 50371454691; APK published after all automated valid
 - [ ] Scan a disposable NAS fixture with accessible sibling directories, one inaccessible child folder, and a newly added title. Verify other accessible media refreshes (including confirmed deletions), earlier files from the inaccessible subtree are retained, and a later complete scan reconciles the subtree. Repeat with multiple sources, USB provider failure, denied subtitle/extras subfolders and an interrupted transport. Incomplete source data must not be cached as complete; automatic .nfo writes wait until complete.
 - [ ] Replace a NAS address or remove a media folder while a deep scan or metadata refresh is in progress. Verify the scan restarts with current definitions, retained files on a partially reachable replacement NAS use its new address and the same history keys, and old removed folders are absent after the resulting scan. Never treat inaccessible folders as confirmed media deletion.
 - [ ] Take a NAS offline, verify the library is retained, then restore it while watching a movie. Confirm the reachability recovery schedules a debounced rescan after playback, the previous complete-scan timestamp is retained while coverage is partial, and the subsequent complete scan updates it. Physical NAS/provider behavior still requires acceptance.
+
+- [ ] Start a deep metadata scan, then change a movie match or custom artwork. Verify the explicit choice remains after partial and final scan publication and restart, including discovery of another edition. Repeat with a slow match lookup and a later selection, and confirm the older response cannot replace it.
+- [ ] Fix a multi-season show's match while its episode list is being refreshed. Verify new seasons remain visible, removed files stay absent, the old show's descriptions and stills are cleared, and only the correct show's metadata is used. Open Details while matching and verify stale cast/runtime does not reappear.
+- [ ] Request Refresh Metadata during a scan; verify a subsequent scan runs. Restore a backup with different matches or artwork during scanning; confirm the scan restarts and the restored choices are used. On a disposable NAS fixture, test overlapping Fix Info and automatic .nfo writes and verify the resulting sidecar matches the final selection.
 
 ## Signing continuity
 

@@ -8,6 +8,11 @@ object WhatsNew {
     data class Entry(val build: Int, val lines: List<String>)
 
     val entries: List<Entry> = listOf(
+        Entry(192, listOf(
+            "Fix Info and artwork changes are protected from an in-progress library scan. A slow match or cast lookup cannot replace a newer selection; newly found movie editions and TV episodes remain in the library.",
+            "Changing a show's match clears episode information from the old match. Refresh Metadata queues a scan even when one is already running.",
+            "NAS .nfo writes are serialized and recheck the current title and file before writing. A late write updates sidecar references without replacing newly scanned media.",
+        )),
         Entry(191, listOf(
             "Partial scans keep earlier titles in unreadable folders while continuing to discover and refresh accessible siblings. A failed NAS transport stops that root's walk, but preserves files already found and previous entries.",
             "Unreadable subtitle and extras folders keep their previous file references. Incomplete sources are not reused as complete scan results, and automatic .nfo writes wait for a complete scan.",

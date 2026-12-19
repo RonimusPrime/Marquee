@@ -75,7 +75,7 @@ fun FixMatchDialog(vm: AppViewModel, title: Title, initialQuery: String? = null,
         scope.launch {
             busy = true
             error = null
-            try { block() } catch (e: Exception) { error = e.message ?: e.javaClass.simpleName } finally { busy = false }
+            try { block() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { error = e.message ?: e.javaClass.simpleName } finally { busy = false }
         }
     }
 
@@ -170,8 +170,10 @@ fun FixMatchDialog(vm: AppViewModel, title: Title, initialQuery: String? = null,
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             ActionButton("Save artwork", null, {
-                                vm.setArtwork(s.title.id, poster, backdrop)
-                                afterArtwork(vm.library.value.find(s.title.id) ?: s.title)
+                                task {
+                                    vm.setArtwork(s.title.id, poster, backdrop, s.title.meta?.tmdbId)
+                                    afterArtwork(vm.library.value.find(s.title.id) ?: s.title)
+                                }
                             }, primary = poster != null || backdrop != null)
                             ActionButton("Keep current", null, { afterArtwork(s.title) })
                         }
